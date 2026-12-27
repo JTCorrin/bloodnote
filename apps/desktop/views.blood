@@ -30,11 +30,40 @@ priv fn drop(mut v: ui.View<Msg>, level: u64) {
 }
 
 priv fn insert_bar(at: u64, mut v: ui.View<Msg>) {
-    v.row("insert-$at", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+    v.row("insert-$at", ui.Box { h: .Fixed(25.0), align: .Center, gap: 6.0 }) { mut v =>
         v.space()
         action(mut v, "code", "+ Code", .Insert { at, kind: .Code })
         action(mut v, "md", "+ Markdown", .Insert { at, kind: .Markdown })
         v.space()
+    }
+}
+
+priv fn lesson_list(s: State, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { hover_bg: .Some(grey(35)), radius: 4.0 })
+    v.row("course", ui.Box { style, align: .Center, h: .Fixed(25.0) }) { mut v =>
+        v.text("label", "LEARN BLOOD", v.style(text(12.0, ui.FACE_MONO, grey(183))))
+        v.space()
+        v.canvas("chevron", ui.Size { w: 18.0, h: 14.0 }) { mut c, _ =>
+            let stroke = ui.canvas.StrokeStyle { width: 1.5, ink: grey(183) }
+            if s.lessons_open {
+                c.line(ui.canvas.Pt.new(4.0, 5.0), ui.canvas.Pt.new(8.0, 9.0), stroke)
+                c.line(ui.canvas.Pt.new(8.0, 9.0), ui.canvas.Pt.new(12.0, 5.0), stroke)
+            } else {
+                c.line(ui.canvas.Pt.new(6.0, 3.0), ui.canvas.Pt.new(10.0, 7.0), stroke)
+                c.line(ui.canvas.Pt.new(10.0, 7.0), ui.canvas.Pt.new(6.0, 11.0), stroke)
+            }
+        }
+    }
+    v.on_click(.ToggleLessons)
+    v.describe_click_label(if s.lessons_open { "Collapse Learn Blood" } else { "Expand Learn Blood" })
+    if s.lessons_open {
+        v.scroll("lessons", ui.Box { h: .Fill }) { mut v =>
+            v.col("topics", ui.Box { gap: 5.0 }) { mut v =>
+                for i in 0..s.lessons.len() {
+                    action(mut v, "lesson-$i", s.lessons[i], .Learn(i))
+                }
+            }
+        }
     }
 }
 
@@ -123,14 +152,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                     }
                 }
             }
-            v.text("course", "LEARN BLOOD", muted)
-            v.scroll("lessons", ui.Box { h: .Fill }) { mut v =>
-                v.col("topics", ui.Box { gap: 5.0 }) { mut v =>
-                    for i in 0..s.lessons.len() {
-                        action(mut v, "lesson-$i", s.lessons[i], .Learn(i))
-                    }
-                }
-            }
+            lesson_list(s, mut v)
             v.text("version", "Blood  0.0.25", muted)
         }
         v.col("work", ui.Box { h: .Fill, gap: 15.0, pad: ui.Insets.all(24.0) }) { mut v =>
@@ -156,11 +178,22 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                 }
             }
             v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
-                v.col("cells", ui.Box { gap: 8.0 }) { mut v =>
+                v.col("cells", ui.Box { gap: 4.0 }) { mut v =>
                     if s.book.cells.is_empty() { insert_bar(0, mut v) }
                     for i in 0..s.book.cells.len() {
                         cell(s, i, mut v)
-                        insert_bar(i + 1, mut v)
+                        v.on_input { move ev =>
+                            match ev.kind {
+                                .Down { button: .Left, .. } => .Send(.Select(i))
+                                _ => .Pass
+                            }
+                        }
+                        if s.selected == i {
+                            insert_bar(i + 1, mut v)
+                        } else if i + 1 < s.book.cells.len() {
+                            // Keep pointer targets still as selection moves between cells.
+                            v.spacer("gap-$i", .Fill, .Fixed(25.0))
+                        }
                     }
                 }
             }

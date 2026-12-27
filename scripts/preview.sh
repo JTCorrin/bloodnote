@@ -10,7 +10,7 @@ sleep 5
 kill -0 "$pid"
 import -window root "$RUNNER_TEMP/preview.png"
 # The expression in the starter notebook should produce 42 when clicked.
-xdotool mousemove 259 343 click 1
+xdotool mousemove 259 327 click 1
 for n in {1..30}; do
   if grep -q '"42"' "$HOME/Blood Notes/Notes 1.bnotes" 2>/dev/null; then break; fi
   sleep 1
@@ -20,7 +20,7 @@ grep -q '"42"' "$HOME/Blood Notes/Notes 1.bnotes"
 # Exercise focus, the native clipboard, multiline replacement and undo.
 window=$(xdotool search --name 'Blood Notes' | head -1)
 xdotool windowfocus "$window"
-xdotool mousemove 372 375 click 1
+xdotool mousemove 372 359 click 1
 sleep 0.4
 printf 'double(\n    23\n)' | xclip -selection clipboard
 xdotool key --delay 100 ctrl+a ctrl+v
@@ -45,20 +45,20 @@ printf 'fn greet() -> str {\n    "Ready\\n"\n}' > "$RUNNER_TEMP/greet.txt"
 xclip -selection clipboard < "$RUNNER_TEMP/greet.txt"
 xdotool key --delay 100 ctrl+a ctrl+v
 sleep 1
-xdotool mousemove 259 343 click 1
+xdotool mousemove 259 327 click 1
 for n in {1..30}; do
   if grep -q 'ok: check' "$file"; then break; fi
   sleep 1
 done
 grep -q 'ok: check' "$file"
-xdotool mousemove 858 343 click 1
+xdotool mousemove 858 327 click 1
 sleep 0.5
 timeout 5 xclip -selection clipboard -o | cmp - "$RUNNER_TEMP/greet.txt"
-xdotool mousemove 372 375 click 1
+xdotool mousemove 372 359 click 1
 printf 'missing()' | xclip -selection clipboard
 xdotool key --delay 100 ctrl+a ctrl+v
 sleep 1
-xdotool mousemove 259 343 click 1
+xdotool mousemove 259 327 click 1
 for n in {1..30}; do
   if grep -q 'unbound_name' "$file"; then break; fi
   sleep 1
@@ -66,7 +66,7 @@ done
 sleep 0.5
 import -window root "$RUNNER_TEMP/error.png"
 grep -q 'unbound_name' "$file"
-xdotool mousemove 998 406 click 1
+xdotool mousemove 998 390 click 1
 sleep 0.5
 timeout 5 xclip -selection clipboard -o > "$RUNNER_TEMP/copied.txt"
 python3 - "$file" "$RUNNER_TEMP/copied.txt" <<'PY'
@@ -83,7 +83,7 @@ xdotool key --delay 100 ctrl+a ctrl+v shift+Return
 sleep 1
 import -window root "$RUNNER_TEMP/rendered.png"
 grep -q 'Revised' "$file"
-xdotool mousemove 592 169 click 1
+xdotool mousemove 592 165 click 1
 sleep 0.5
 printf 'double(5)' | xclip -selection clipboard
 xdotool key ctrl+v
@@ -96,17 +96,25 @@ assert cells[0]['source'] == '# Revised\nBody text', cells
 assert cells[1]['kind'] == 'Code' and cells[1]['source'] == 'double(5)', cells
 assert cells[2]['id'] == 2, cells
 PY
+# Select rendered Markdown without editing it, then collapse and reopen Learn Blood.
+xdotool mousemove 325 100 click 1
+sleep 0.5
+xdotool mousemove 65 430 click 1
+sleep 0.5
+import -window root "$RUNNER_TEMP/collapsed.png"
+xdotool mousemove 65 715 click 1
+sleep 0.5
 # Change an exercise, reset it, then use undo to recover the attempt.
-xdotool mousemove 70 523 click 1
+xdotool mousemove 70 528 click 1
 sleep 1
-xdotool mousemove 390 250 click 1
+xdotool mousemove 390 242 click 1
 printf 'fn attempt() {}' | xclip -selection clipboard
 xdotool key --delay 100 ctrl+a ctrl+v
 sleep 1
 practice="$HOME/Blood Notes/Notes 2.bnotes"
 import -window root "$RUNNER_TEMP/exercise.png"
 grep -q 'fn attempt' "$practice"
-xdotool mousemove 753 217 click 1
+xdotool mousemove 753 209 click 1
 sleep 1
 grep -q 'fn double' "$practice"
 xdotool key ctrl+z

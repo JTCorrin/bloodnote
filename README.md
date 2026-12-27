@@ -24,7 +24,8 @@ The app runs locally. **Only run code you trust.** Cell programs run with your a
 
 ## Practice with the lessons
 
-Open a lesson under **Learn Blood** and choose **Hint** to get a pointer for
+Click **Learn Blood** to collapse or expand the lessons. The sidebar remembers
+your choice until you quit. Open a lesson and choose **Hint** to get a pointer for
 the current exercise. Edit an original Code cell to reveal **Reset cell**.
 Reset restores just that cell. Undo brings back your attempt. New practice
 copies remember the lesson when you reopen them, even if you rename the title.
@@ -35,7 +36,8 @@ paste into a new Code cell. You decide when to run it.
 
 ## Define and call a function
 
-Use **+ Code** or **+ Markdown** below a block to insert a cell there.
+Select a block to reveal **+ Code** and **+ Markdown** directly below it.
+The new cell gets focus immediately. Single-click rendered Markdown to select it.
 A new notebook starts with Code. Paste this function and run it.
 
 ```blood

@@ -6,8 +6,8 @@ priv enum Msg {
     Delete { index: u64 }, Up { index: u64 }, Down { index: u64 },
     RenderMarkdown { id: u64 }, Copy { index: u64, output: bool },
     Input { id: u64, ev: ui.InputEvent, advance: f32, width: u64 },
-    Focus { target: ui.Id },
-    Learn { index: u64 }, ToggleHint, Reset { index: u64 },
+    Focus { target: ui.Id }, Select { index: u64 },
+    Learn { index: u64 }, ToggleLessons, ToggleHint, Reset { index: u64 },
     Reference, Search { query: str }, CopyExample { index: u64 }
 }
 
@@ -22,6 +22,7 @@ priv struct State {
     all: bool = false
     tick: u64 = 0
     lessons: Vec<str> = []
+    lessons_open: bool = true
     show_hint: bool = false
     show_reference: bool = false
     query: str = ""
@@ -31,6 +32,7 @@ priv struct State {
     trusted: bool = false
     backup_needed: bool = false
     confirm: Option<u64> = .None
+    // Notebook selection survives editor blur, including clicks on the insert buttons.
     selected: u64 = 0
     buffers: Vec<editor.Buffer> = []
     focused: u64 = 0
@@ -108,9 +110,14 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         if ok && s.all { launch(mut s, mut jobs, i + 1) } else { s.all = false }
         return
     }
-    // Copy and focus changes are safe even while edits are paused.
+    // Sidebar layout, copy and focus changes are safe even while edits are paused.
+    if msg is .ToggleLessons {
+        s.lessons_open = !s.lessons_open
+        return
+    }
     if msg is .Copy { index, output } {
         if index >= s.book.cells.len() { return }
+        s.selected = index
         let .Some(value) = copy_text(s.book.cells[index], output) else { return }
         copy_value(mut s, value)
         return
@@ -130,9 +137,16 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
     }
     if s.confirm.is_some() && !(msg is .Confirm | .Dismiss | .Cancel) { return }
     match move msg {
-        .Tick | .Copy { .. } => return
+        .Tick | .Copy { .. } | .ToggleLessons => return
         .Save => { let _ = save(mut s); return }
-        .Run(i) => { s.all = false; launch(mut s, mut jobs, i); return }
+        .Select(i) => { if i < s.book.cells.len() { s.selected = i }; return }
+        .Run(i) => {
+            if i >= s.book.cells.len() { return }
+            s.selected = i
+            s.all = false
+            launch(mut s, mut jobs, i)
+            return
+        }
         .All => { s.all = true; launch(mut s, mut jobs, 0); return }
         .Confirm => {
             let .Some(i) = s.confirm else { return }
@@ -154,6 +168,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             if s.dirty && !save(mut s) { return }
             let generation = s.generation + 1
             let next = fresh(s.folder, s.scratch)
+            next.lessons_open = s.lessons_open
             next.book = notebook.lesson(index)
             s = move next
             s.generation = generation
@@ -164,6 +179,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             if s.dirty && !save(mut s) { return }
             let generation = s.generation + 1
             let next = fresh(s.folder, s.scratch)
+            next.lessons_open = s.lessons_open
             s = move next
             s.book = notebook.Notebook { title: "Untitled" }
             s.book.append(.Code, "")
@@ -198,11 +214,13 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         .Insert { .. } | .Reset(_) => return
         .Delete(i) => {
             if i >= s.book.cells.len() { return }
+            if s.focused == s.book.cells[i].id { s.focused = 0 }
             if buffer_index(s.buffers, s.book.cells[i].id) is .Some(k) {
                 let _ = s.buffers.swap_remove(k) ?? { return }
             }
             s.book.delete(i)
-            s.selected = 0
+            if i < s.selected { s.selected -= 1 }
+            else if s.selected == s.book.cells.len() && s.selected > 0 { s.selected -= 1 }
         }
         .Up(i) => { if i > 0 { s.book.swap(i, i - 1); s.selected = i - 1 } }
         .Down(i) => { if i + 1 < s.book.cells.len() { s.book.swap(i, i + 1); s.selected = i + 1 } }

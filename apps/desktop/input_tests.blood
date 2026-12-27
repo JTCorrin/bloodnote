@@ -52,12 +52,14 @@ test "copy uses exact source and saved diagnostic even beyond the preview" {
     assert copy_text(c, true) is .Some(error) && error == message
 }
 
-test "rendered Markdown ignores a single click and text until double-click" {
+test "a single click selects rendered Markdown and double-click edits it" {
     provide { ui.WindowHost } {
         let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        s.selected = 2
         let ev = ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: 5.0, y: 1.0,
             rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 }
         let _ = handle_input(mut s, 1, ev, 9.0, 80)
+        assert s.selected == 0 && s.focused == 0
         ev.kind = .Text("ignored")
         assert !handle_input(mut s, 1, ev, 9.0, 80) && s.focused == 0
         ev.kind = .Down { button: .Left, clicks: 2 }
@@ -83,5 +85,87 @@ test "insert focuses the new editor in the middle and keeps the following cell" 
         route(mut scene, mut s, .Commit { text: "# Inserted" })
         assert s.dirty && s.book.cells[1].source == "# Inserted"
         assert s.book.cells[2].id == 2 && s.focused == 5
+    }
+}
+
+priv fn assert_insert_at(scene: ui.Scene<Msg>, cells: ui.Id, at: u64, count: u64) {
+    for i in 0..=count {
+        let bar = cells.child("insert-$i")
+        assert scene.rect_of(bar.child("code")).is_some() == (i == at)
+        assert scene.rect_of(bar.child("md")).is_some() == (i == at)
+    }
+}
+
+test "one insert bar follows keyboard focus, rendered Markdown and a new cell" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        let cells = ui.key("window").child("work").child("scroll").child("cells")
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert_insert_at(scene, cells, 1, 4)
+        let second = cells.child("cell-0-2").child("source")
+        let before = scene.rect_of(second) ?? ui.Rect.zero()
+        route(mut scene, mut s, .Focus(second))
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert_insert_at(scene, cells, 2, 4)
+        assert scene.rect_of(second) is .Some(after) && after == before
+        route(mut scene, mut s, .Key { key: .Up, mods: ui.Mods { cmd: true } })
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert s.focused == 0 && !s.dirty
+        assert_insert_at(scene, cells, 1, 4)
+        ui.dispatch_with(mut scene, mut s, .Insert { at: 1, kind: .Code }, draw, enqueue)
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert_insert_at(scene, cells, 2, 5)
+    }
+}
+
+test "collapsing Learn Blood frees space for files and survives notebook changes" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("blood-notes-sidebar")?
+        defer dir.close_quiet()
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let s = fresh(dir.path(), dir.path())
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        let rail = ui.key("window").child("sidebar")
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(rail.child("lessons")).is_some()
+        let files = scene.rect_of(rail.child("files")) ?? ui.Rect.zero()
+        update(mut s, .ToggleLessons, mut jobs)
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert !s.dirty && scene.rect_of(rail.child("course")).is_some()
+        assert scene.rect_of(rail.child("lessons")).is_none()
+        assert scene.rect_of(rail.child("files")) is .Some(more) && more.bottom() > files.bottom()
+        update(mut s, .New, mut jobs)
+        assert !s.lessons_open
+        update(mut s, .ToggleLessons, mut jobs)
+        assert s.lessons_open
+    }
+}
+
+test "deleting a selected last cell moves selection back and an empty notebook can insert" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        update(mut s, .Select(3), mut jobs)
+        update(mut s, .Delete(3), mut jobs)
+        assert s.selected == 2
+        update(mut s, .Delete(0), mut jobs)
+        assert s.selected == 1
+        update(mut s, .Delete(1), mut jobs)
+        update(mut s, .Delete(0), mut jobs)
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let cells = ui.key("window").child("work").child("scroll").child("cells")
+        assert_insert_at(scene, cells, 0, 0)
     }
 }

@@ -98,6 +98,7 @@ priv fn handle_input(mut s: State, id: u64, ev: ui.InputEvent, advance: f32, wid
         return false
     }
     if s.book.cells[i].kind == .Markdown && s.focused != id {
+        if ev.kind is .Focus | .Down { .. } { s.selected = i }
         if ev.kind is .Down { clicks, .. } && clicks >= 2 {
             let _ = select_cell(mut s, i)
             s.focused = id
