@@ -29,11 +29,13 @@ priv fn drop(mut v: ui.View<Msg>, level: u64) {
     }
 }
 
-/// A hint only. The compiler still sees the exact source and the chosen cell kind.
-priv fn suggest_definitions(item: notebook.Cell) -> bool {
-    if !(item.kind is .Expression | .Code) { return false }
-    let source = item.source.trim()
-    source.starts_with("fn ") || source.starts_with("pub fn ") || source.starts_with("priv fn ")
+priv fn insert_bar(at: u64, mut v: ui.View<Msg>) {
+    v.row("insert-$at", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+        v.space()
+        action(mut v, "code", "+ Code", .Insert { at, kind: .Code })
+        action(mut v, "md", "+ Markdown", .Insert { at, kind: .Markdown })
+        v.space()
+    }
 }
 
 priv fn cell(s: State, i: u64, mut v: ui.View<Msg>) {
@@ -44,6 +46,12 @@ priv fn cell(s: State, i: u64, mut v: ui.View<Msg>) {
     let small = v.style(text(12.0, ui.FACE_MONO, grey(166)))
     let parent = v.scope_id()
     let id = item.id
+    if item.kind == .Markdown && s.focused != id {
+        v.col("cell-${s.generation}-$id", ui.Box { pad: ui.Insets.xy(14.0, 8.0) }) { mut v =>
+            source_view(s, i, parent, mut v)
+        }
+        return
+    }
     v.col("cell-${s.generation}-$id", ui.Box { style: frame, gap: 7.0, pad: ui.Insets.all(14.0) }) { mut v =>
         v.row("top", ui.Box { gap: 6.0, align: .Center }) { mut v =>
             if item.kind != .Markdown {
@@ -53,12 +61,10 @@ priv fn cell(s: State, i: u64, mut v: ui.View<Msg>) {
                 }
                 v.on_click(if busy { Msg.Cancel } else { Msg.Run(i) })
                 v.describe_click_label(if busy { "Stop execution" } else { "Run cell" })
+            } else {
+                action(mut v, "render", "Render", .RenderMarkdown(id))
             }
-            let label = match item.kind {
-                .Markdown => "Markdown", .Code => "Code", .Expression => "Expression",
-                .Definitions => "Definitions", .Test => "Test",
-            }
-            v.text("kind", "  $label  [$id]", small)
+            v.text("kind", "  [$id]", small)
             v.space()
             action(mut v, "copy-source", "Copy source", .Copy { index: i, output: false })
             if i > 0 { action(mut v, "up", "↑", .Up(i)) }
@@ -66,12 +72,6 @@ priv fn cell(s: State, i: u64, mut v: ui.View<Msg>) {
             action(mut v, "delete", "Delete", .Delete(i))
         }
         source_view(s, i, parent, mut v)
-        if suggest_definitions(item) {
-            v.row("hint", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-                action(mut v, "promote", "Use Definitions", .UseDefinitions(i))
-                v.text("explain", "Define the function here, then call it in an Expression below.", small)
-            }
-        }
         if item.output is .Some(out) {
             let color = if out.stale { grey(145) } else if out.ok { grey(232) } else { ui.Color.srgb(255, 137, 137, 1.0) }
             let result = v.style(text(14.0, ui.FACE_MONO, color))
@@ -147,16 +147,13 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                 }
             }
             v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
-                v.col("cells", ui.Box { gap: 14.0 }) { mut v =>
-                    for i in 0..s.book.cells.len() { cell(s, i, mut v) }
+                v.col("cells", ui.Box { gap: 8.0 }) { mut v =>
+                    if s.book.cells.is_empty() { insert_bar(0, mut v) }
+                    for i in 0..s.book.cells.len() {
+                        cell(s, i, mut v)
+                        insert_bar(i + 1, mut v)
+                    }
                 }
-            }
-            v.row("add", ui.Box { gap: 6.0 }) { mut v =>
-                action(mut v, "md", "+ Markdown", .Add(.Markdown))
-                action(mut v, "fn", "+ Definitions", .Add(.Definitions))
-                action(mut v, "expr", "+ Expression", .Add(.Expression))
-                action(mut v, "code", "+ Code", .Add(.Code))
-                action(mut v, "test", "+ Test", .Add(.Test))
             }
             v.text("status", "${s.file}   /   ${s.status}", muted)
         }

@@ -1,6 +1,7 @@
 namespace notebook
 
 @derive(Copy, Eq, Show, std.Json)
+/// Definitions, Expression and Test remain decodable for version 1 notebooks.
 pub enum Kind { Markdown, Definitions, Expression, Code, Test }
 
 @derive(std.Json)
@@ -53,30 +54,27 @@ priv fn invalidate(mut n: Notebook, start: u64, downstream: bool) {
 
 pub fn Notebook.edit(mut n: Notebook, i: u64, move source: str) {
     if n.cells[i].source == source { return }
+    let shared = n.cells[i].shares()
     n.cells[i].source = move source
-    let shared = n.cells[i].kind == .Definitions
-    invalidate(mut n, i, shared)
+    let downstream = shared || n.cells[i].shares()
+    invalidate(mut n, i, downstream)
 }
 
-/// Keep the editor and source intact. The old result belongs to a different program.
-pub fn Notebook.use_definitions(mut n: Notebook, i: u64) {
-    if i >= n.cells.len() { return }
-    if !(n.cells[i].kind is .Expression | .Code) { return }
-    n.cells[i].kind = .Definitions
-    n.cells[i].output = .None
-    invalidate(mut n, i + 1, true)
+pub fn Notebook.insert(mut n: Notebook, i: u64, kind: Kind) {
+    n.cells.insert(i, Cell { id: n.next_id, kind, source: "" }) ?? { return }
+    n.next_id += 1
 }
 
 pub fn Notebook.delete(mut n: Notebook, i: u64) {
     if i >= n.cells.len() { return }
     let old = n.cells.remove(i) ?? { return }
-    if old.kind == .Definitions { invalidate(mut n, i, true) }
+    if old.shares() { invalidate(mut n, i, true) }
 }
 
 pub fn Notebook.swap(mut n: Notebook, a: u64, b: u64) {
     if a >= n.cells.len() || b >= n.cells.len() { return }
     n.cells.swap(a, b)
-    if n.cells[a].kind == .Definitions || n.cells[b].kind == .Definitions {
+    if n.cells[a].shares() || n.cells[b].shares() {
         invalidate(mut n, std.num.min(a, b), true)
     }
 }
@@ -84,9 +82,9 @@ pub fn Notebook.swap(mut n: Notebook, a: u64, b: u64) {
 pub fn starter() -> Notebook {
     let n = Notebook { title: "First steps" }
     n.append(.Markdown, "# Functions and values\nChange the multiplier, then run the expression again.")
-    n.append(.Definitions, "pub fn double(x: u64) -> u64 { x * 2 }")
-    n.append(.Expression, "double(21)")
-    n.append(.Test, "test \"double a number\" { assert double(21) == 42 }")
+    n.append(.Code, "pub fn double(x: u64) -> u64 { x * 2 }")
+    n.append(.Code, "double(21)")
+    n.append(.Code, "test \"double a number\" { assert double(21) == 42 }")
     n
 }
 
@@ -113,16 +111,17 @@ test "duplicate identity is invalid and a removed definition invalidates outputs
     assert !n.valid()
 }
 
-test "promoting a cell preserves identity and invalidates only later results" {
+test "insert keeps IDs and invalidates later output when a function appears or disappears" {
     let n = starter()
-    let result = Output { text: "ok", ok: true, elapsed_ms: 10 }
-    n.cells[1].output = .Some(result.clone())
-    n.cells[2].output = .Some(Output { text: "syntax_error", ok: false, elapsed_ms: 10 })
+    n.insert(2, .Code)
+    assert n.valid() && n.cells[2].id == 5 && n.cells[3].id == 3
+    let result = Output { text: "42", ok: true, elapsed_ms: 10 }
     n.cells[3].output = .Some(result.clone())
+    n.edit(2, "let x = 1u64")
+    assert n.cells[3].output is .Some(a) && !a.stale
     n.edit(2, "fn answer() -> u64 { 42 }")
-    n.use_definitions(2)
-    assert n.cells[1].output is .Some(before) && !before.stale
-    assert n.cells[2].id == 3 && n.cells[2].kind == .Definitions
-    assert n.cells[2].source == "fn answer() -> u64 { 42 }" && n.cells[2].output.is_none()
-    assert n.cells[3].output is .Some(after) && after.stale
+    assert n.cells[3].output is .Some(b) && b.stale
+    n.cells[3].output = .Some(result.clone())
+    n.edit(2, "")
+    assert n.cells[3].output is .Some(c) && c.stale
 }

@@ -20,56 +20,56 @@ pub fn lesson(index: u64) -> Notebook {
         3 => {
             n.title = "04  Control flow"
             n.append(.Markdown, "# Ranges\nPredict the total, then change .. to ..= to include the endpoint.")
-            n.append(.Definitions, "pub fn total() -> u64 {\n    let sum: u64 = 0\n    for i in 1..5 { sum += i }\n    sum\n}")
-            n.append(.Expression, "total()")
+            n.append(.Code, "pub fn total() -> u64 {\n    let sum: u64 = 0\n    for i in 1..5 { sum += i }\n    sum\n}")
+            n.append(.Code, "total()")
         }
         4 => {
             n.title = "05  Structs and enums"
             n.append(.Markdown, "# Represent the choices\nAdd a Running variant. Which function needs another branch?")
-            n.append(.Definitions, "pub enum Status { Ready, Done }\npub struct Job { pub status: Status }\npub fn label(j: Job) -> str {\n    match j.status { .Ready => \"Start\", .Done => \"Finished\" }\n}")
-            n.append(.Expression, "label(Job { status: .Ready })")
+            n.append(.Code, "pub enum Status { Ready, Done }\npub struct Job { pub status: Status }\npub fn label(j: Job) -> str {\n    match j.status { .Ready => \"Start\", .Done => \"Finished\" }\n}")
+            n.append(.Code, "label(Job { status: .Ready })")
         }
         5 => {
             n.title = "06  Ownership"
             n.append(.Markdown, "# Borrow or move\nRemove mut at the call site and read the diagnostic. Restore it to pass.")
-            n.append(.Definitions, "pub fn rename(mut title: str) { title.push(\" notes\") }")
-            n.append(.Test, "test \"change a title\" {\n    let title = \"Blood\"\n    rename(mut title)\n    assert title == \"Blood notes\"\n}")
+            n.append(.Code, "pub fn rename(mut title: str) { title.push(\" notes\") }")
+            n.append(.Code, "test \"change a title\" {\n    let title = \"Blood\"\n    rename(mut title)\n    assert title == \"Blood notes\"\n}")
         }
         6 => {
             n.title = "07  Failures"
             n.append(.Markdown, "# A fallback value\nRemove ?? 5 to see which failures the parser can raise.")
-            n.append(.Definitions, "pub fn minutes(s: str) -> u64 { std.num.parse_u64(s.trim()) ?? 5 }")
-            n.append(.Expression, "minutes(\" 25 \")")
-            n.append(.Expression, "minutes(\"later\")")
+            n.append(.Code, "pub fn minutes(s: str) -> u64 { std.num.parse_u64(s.trim()) ?? 5 }")
+            n.append(.Code, "minutes(\" 25 \")")
+            n.append(.Code, "minutes(\"later\")")
         }
         7 => {
             n.title = "08  Services"
             n.append(.Markdown, "# Inject a filesystem\nMemFs keeps the file inside this test. Change the text and predict the result.")
-            n.append(.Definitions, "pub fn title() -> str needs { std.sys.Fs } { std.sys.Fs.read_text(\"name\") ?? \"Untitled\" }")
-            n.append(.Test, "test \"in memory\" {\n    provide { std.sys.MemFs } {\n        std.sys.write_text(\"name\", \"Notes\")?\n        assert title() == \"Notes\"\n    }\n}")
+            n.append(.Code, "pub fn title() -> str needs { std.sys.Fs } { std.sys.Fs.read_text(\"name\") ?? \"Untitled\" }")
+            n.append(.Code, "test \"in memory\" {\n    provide { std.sys.MemFs } {\n        std.sys.write_text(\"name\", \"Notes\")?\n        assert title() == \"Notes\"\n    }\n}")
         }
         8 => {
             n.title = "09  Tests"
             n.append(.Markdown, "# Catch a regression\nChange the expected value to 7, run the test, then fix it.")
-            n.append(.Test, "test \"three pairs\" { assert 3u64 * 2 == 6 }")
+            n.append(.Code, "test \"three pairs\" { assert 3u64 * 2 == 6 }")
         }
         9 => {
             n.title = "10  Concurrency"
             n.append(.Markdown, "# Race two tasks\nThe first task to finish wins. Swap the delays and rerun.")
-            n.append(.Test, "test \"first response\" {\n    provide { std.tasks.Tasks.Deterministic } {\n        let answer = race {\n            { std.tasks.sleep(std.time.millis(20))?; 1u64 },\n            { std.tasks.sleep(std.time.millis(5))?; 2u64 },\n        }\n        assert answer == 2\n    }\n}")
+            n.append(.Code, "test \"first response\" {\n    provide { std.tasks.Tasks.Deterministic } {\n        let answer = race {\n            { std.tasks.sleep(std.time.millis(20))?; 1u64 },\n            { std.tasks.sleep(std.time.millis(5))?; 2u64 },\n        }\n        assert answer == 2\n    }\n}")
         }
         10 => {
             n.title = "11  UI state"
             n.append(.Markdown, "# Draw the run button\nA view derives a label from state. Compare this with apps/desktop/views.blood.")
-            n.append(.Definitions, "pub fn button(running: bool) -> str { if running { \"Stop\" } else { \"Run\" } }")
-            n.append(.Expression, "button(false)")
-            n.append(.Expression, "button(true)")
+            n.append(.Code, "pub fn button(running: bool) -> str { if running { \"Stop\" } else { \"Run\" } }")
+            n.append(.Code, "button(false)")
+            n.append(.Code, "button(true)")
         }
         _ => {
             n.title = "12  Inside Blood Notes"
             n.append(.Markdown, "# Model, View, Update\nThe view sends a message. The controller matches it and changes the model.")
-            n.append(.Definitions, "pub enum Msg { Run, Cancel }\npub fn update(mut busy: bool, msg: Msg) {\n    match msg { .Run => busy = true, .Cancel => busy = false }\n}")
-            n.append(.Test, "test \"cancel a run\" {\n    let busy = false\n    update(mut busy, .Run)\n    assert busy\n    update(mut busy, .Cancel)\n    assert !busy\n}")
+            n.append(.Code, "pub enum Msg { Run, Cancel }\npub fn update(mut busy: bool, msg: Msg) {\n    match msg { .Run => busy = true, .Cancel => busy = false }\n}")
+            n.append(.Code, "test \"cancel a run\" {\n    let busy = false\n    update(mut busy, .Run)\n    assert busy\n    update(mut busy, .Cancel)\n    assert !busy\n}")
         }
     }
     move n

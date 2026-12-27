@@ -17,6 +17,10 @@ priv fn source_view(s: State, i: u64, parent: ui.Id, mut v: ui.View<Msg>) {
     if item.kind != .Markdown {
         v.on_key(.Enter, ui.Mods { shift: true }, .Run(i))
         v.on_key(.Enter, ui.Mods { cmd: true }, .Run(i))
+    } else if s.focused == id {
+        v.on_key(.Enter, ui.Mods { shift: true }, .RenderMarkdown(id))
+        v.on_key(.Enter, ui.Mods { cmd: true }, .RenderMarkdown(id))
+        v.on_key(.Escape, ui.Mods {}, .RenderMarkdown(id))
     }
     if i > 0 {
         let target = parent.child("cell-${s.generation}-${s.book.cells[i - 1].id}").child("source")

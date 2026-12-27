@@ -2,9 +2,9 @@ namespace desktop
 
 priv enum Msg {
     Run { index: u64 }, All, Cancel, Tick, Save, New, Confirm, Dismiss,
-    Open { index: u64 }, Title { text: str }, Add { kind: notebook.Kind },
+    Open { index: u64 }, Title { text: str }, Insert { at: u64, kind: notebook.Kind },
     Delete { index: u64 }, Up { index: u64 }, Down { index: u64 },
-    UseDefinitions { index: u64 }, Copy { index: u64, output: bool },
+    RenderMarkdown { id: u64 }, Copy { index: u64, output: bool },
     Input { id: u64, ev: ui.InputEvent, advance: f32, width: u64 },
     Focus { target: ui.Id },
     Learn { index: u64 }
@@ -156,7 +156,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             let next = fresh(s.folder, s.scratch)
             s = move next
             s.book = notebook.Notebook { title: "Untitled" }
-            s.book.append(.Expression, "")
+            s.book.append(.Code, "")
             s.generation = generation
         }
         .Open(i) => {
@@ -180,15 +180,11 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             return
         }
         .Title(text) => s.book.title = move text
-        .UseDefinitions(i) => {
-            if i >= s.book.cells.len() || !suggest_definitions(s.book.cells[i]) { return }
-            s.book.use_definitions(i)
-            s.selected = i
+        .RenderMarkdown(id) => {
+            if s.focused == id { s.focused = 0 }
+            return
         }
-        .Add(kind) => {
-            s.selected = s.book.cells.len()
-            s.book.append(kind, "")
-        }
+        .Insert { .. } => return
         .Delete(i) => {
             if i >= s.book.cells.len() { return }
             if buffer_index(s.buffers, s.book.cells[i].id) is .Some(k) {
@@ -204,6 +200,10 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             if !handle_input(mut s, id, ev, advance, width) { return }
         }
     }
+    edited(mut s)
+}
+
+priv fn edited(mut s: State) {
     s.dirty = true
     s.status = "Edited"
     s.deadline = std.perf.now_ns() + 400000000
@@ -251,6 +251,17 @@ priv fn shell(_s: State, mut sh: ui.app.Shell<u64, Msg>) {
 
 priv fn receive(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if msg is .Focus(target) { cmds.focus(target); return }
+    // The target must exist in the same UI turn as the focus command.
+    if msg is .Insert { at, kind } {
+        if s.active.is_some() || s.confirm.is_some() || at > s.book.cells.len() { return }
+        s.book.insert(at, kind)
+        let _ = select_cell(mut s, at)
+        s.focused = s.book.cells[at].id
+        edited(mut s)
+        let cells = ui.key("window").child("work").child("scroll").child("cells")
+        cmds.focus(cells.child("cell-${s.generation}-${s.focused}").child("source"))
+        return
+    }
     s.messages.push(move msg)
 }
 

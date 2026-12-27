@@ -73,6 +73,8 @@ jobs:
             ${{ runner.temp }}/preview.png
             ${{ runner.temp }}/editing.png
             ${{ runner.temp }}/error.png
+            ${{ runner.temp }}/rendered.png
+            ${{ runner.temp }}/insert.png
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
@@ -88,5 +90,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum Blood-Notes-* > SHA256SUMS.txt
-          printf "%s\n" "Copy full errors, output and cell source. Choose **Use Definitions** to turn a function pasted into an Expression or Code cell into a shared definition. Includes Blood 0.0.25. See the [installation guide](https://github.com/JTCorrin/bloodnote#try-the-preview)." "" "Apple Silicon requires macOS 15+ and Xcode Command Line Tools 16.3+. The app is ad hoc signed and has no Apple notarization. Linux needs Clang, LLD and a Vulkan driver. Only run trusted notebooks." > notes.md
+          printf "%s\n" "Insert Code or Markdown below any cell. Code automatically handles declarations, statements, values and tests. Double-click rendered Markdown to edit. Includes Blood 0.0.25. See the [installation guide](https://github.com/JTCorrin/bloodnote#try-the-preview)." "" "Apple Silicon requires macOS 15+ and Xcode Command Line Tools 16.3+. The app is ad hoc signed and has no Apple notarization. Linux needs Clang, LLD and a Vulkan driver. Only run trusted notebooks." > notes.md
           gh release create "$GITHUB_REF_NAME" Blood-Notes-* SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file notes.md --generate-notes --prerelease

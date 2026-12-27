@@ -91,6 +91,16 @@ priv fn handle_input(mut s: State, id: u64, ev: ui.InputEvent, advance: f32, wid
         if buffer_index(s.buffers, id) is .Some(k) { s.buffers[k].dragging = false }
         return false
     }
+    if s.book.cells[i].kind == .Markdown && s.focused != id {
+        if ev.kind is .Down { clicks, .. } && clicks >= 2 {
+            let _ = select_cell(mut s, i)
+            s.focused = id
+        } else if ev.kind is .Key { key: .Enter, .. } {
+            let _ = select_cell(mut s, i)
+            s.focused = id
+        }
+        return false
+    }
     let k = select_cell(mut s, i)
     s.focused = id
     let rev = s.buffers[k].doc.rev()

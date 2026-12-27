@@ -52,7 +52,7 @@ priv fn paragraphs(source: str) -> Vec<Paragraph> {
 
 priv fn preview(source: str, width: u64, mut v: ui.View<Msg>) {
     let blocks = paragraphs(source)
-    if blocks.is_empty() { v.label_styled("Click to write Markdown", v.style(text(15.0, ui.FACE_REGULAR, grey(150)))) }
+    if blocks.is_empty() { v.label_styled("Double-click to write Markdown", v.style(text(15.0, ui.FACE_REGULAR, grey(150)))) }
     for i in 0..blocks.len() {
         let p = blocks[i]
         let font = if p.heading > 0 { text(if p.heading == 1 { 21.0 } else { 17.0 }, ui.FACE_SEMIBOLD, grey(242)) }

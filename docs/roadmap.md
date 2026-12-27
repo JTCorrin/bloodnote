@@ -20,6 +20,6 @@ The UI and compiler run on the same machine. The notebook and execution packages
 3. Check that running requires trust, that the changed line survives and that a failed test displays output.
 4. Cancel a long-running cell. Run another expression to verify that the runner recovered.
 5. Check the release's SHA256SUMS.txt against the archives, then execute the bundled program with `--smoke` from outside the source tree.
-6. Run the README's `greet` declaration as an Expression, copy the error, then choose **Use Definitions**. Run `greet()` below it and copy the result.
+6. Run the README's `greet` declaration, insert Code below and run `greet()`. Insert Markdown, render it and double-click to edit again.
 
 A version tag such as `v0.1.0-alpha.1` starts the release workflow. Both native jobs must pass before publishing an explicitly marked prerelease.

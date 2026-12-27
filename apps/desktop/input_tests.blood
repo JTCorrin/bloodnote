@@ -42,7 +42,7 @@ test "cell editor commits multiline source, navigates and preserves undo by cell
 }
 
 test "copy uses exact source and saved diagnostic even beyond the preview" {
-    let c = notebook.Cell { id: 1, kind: .Expression, source: "fn greet() -> str {\n    \"Ready\\n\"\n}" }
+    let c = notebook.Cell { id: 1, kind: .Code, source: "fn greet() -> str {\n    \"Ready\\n\"\n}" }
     assert copy_text(c, false) is .Some(code) && code == c.source
     assert copy_text(c, true).is_none()
     let message = "Cell 1, line 1\n"
@@ -52,14 +52,36 @@ test "copy uses exact source and saved diagnostic even beyond the preview" {
     assert copy_text(c, true) is .Some(error) && error == message
 }
 
-test "function hints are specific to declarations in expression and code cells" {
-    let c = notebook.Cell { id: 1, kind: .Expression, source: "  fn greet() -> str { \"Ready\" }" }
-    assert suggest_definitions(c)
-    c.kind = .Definitions
-    assert !suggest_definitions(c)
-    c.kind = .Code
-    c.source = "pub fn greet() {}"
-    assert suggest_definitions(c)
-    c.source = "greet()"
-    assert !suggest_definitions(c)
+test "rendered Markdown ignores a single click and text until double-click" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        let ev = ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: 5.0, y: 1.0,
+            rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 }
+        let _ = handle_input(mut s, 1, ev, 9.0, 80)
+        ev.kind = .Text("ignored")
+        assert !handle_input(mut s, 1, ev, 9.0, 80) && s.focused == 0
+        ev.kind = .Down { button: .Left, clicks: 2 }
+        let _ = handle_input(mut s, 1, ev, 9.0, 80)
+        assert s.focused == 1
+        ev.kind = .Text("## ")
+        assert handle_input(mut s, 1, ev, 9.0, 80)
+        assert s.book.cells[0].source.starts_with("## # Functions")
+        ev.kind = .Blur
+        let _ = handle_input(mut s, 1, ev, 9.0, 80)
+        assert s.focused == 0
+    }
+}
+
+test "insert focuses the new editor in the middle and keeps the following cell" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        ui.dispatch_with(mut scene, mut s, .Insert { at: 1, kind: .Markdown }, draw, enqueue)
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        route(mut scene, mut s, .Commit { text: "# Inserted" })
+        assert s.dirty && s.book.cells[1].source == "# Inserted"
+        assert s.book.cells[2].id == 2 && s.focused == 5
+    }
 }

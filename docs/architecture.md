@@ -49,10 +49,10 @@ system clipboard test in `scripts/preview.sh`.
 manage cell identity, order, source and output validity. The package has no host
 capabilities. [Lessons](../pkg/notebook/lessons.blood) use those same methods.
 
-For a function pasted into an Expression or Code cell, the view offers **Use Definitions**.
-The controller calls `Notebook.use_definitions` only when you choose it. The cell keeps its
-ID, source and editing history. Its previous result is cleared and later results become
-stale because their next run will include the new declaration.
+[Code classification](../pkg/notebook/code.blood) uses Blood's syntax lexer to
+identify declaration, test and local lines. The notebook checks both the old
+and new text on edit. Adding or removing a declaration makes later results stale.
+Stable IDs keep editor history attached when a new block is inserted in the middle.
 
 **Try it.** Change a Markdown cell and observe which results stay fresh.
 Then edit a definition. Follow the difference through `Notebook.edit` and `invalidate`.
@@ -60,9 +60,10 @@ Then edit a definition. Follow the difference through `Notebook.edit` and `inval
 ## 5. A pure planner builds a program
 
 [The planner](../pkg/execution/planner.blood) builds a scratch package's source.
-It records the original cell and line for each generated line. A function definition
-goes at the top level. An expression goes inside a call to `std.text.show`.
-A statement cell gets its own main. Earlier statement cells are never replayed.
+It records the original cell and line for each generated line. The planner collects declarations from earlier Code cells
+and the current cell. It wraps the current local lines in a block and displays
+the final value once. A declaration on its own gets checked. Test blocks use
+Blood's test runner. Earlier statements and tests are never replayed.
 
 **Try it.** Replace `double(21)` with `double("abc")`. Find the generated line
 in the diagnostic, then see how `location` maps it back to the cell.

@@ -10,7 +10,7 @@ sleep 5
 kill -0 "$pid"
 import -window root "$RUNNER_TEMP/preview.png"
 # The expression in the starter notebook should produce 42 when clicked.
-xdotool mousemove 259 330 click 1
+xdotool mousemove 259 343 click 1
 for n in {1..30}; do
   if grep -q '"42"' "$HOME/Blood Notes/Notes 1.bnotes" 2>/dev/null; then break; fi
   sleep 1
@@ -20,7 +20,7 @@ grep -q '"42"' "$HOME/Blood Notes/Notes 1.bnotes"
 # Exercise focus, the native clipboard, multiline replacement and undo.
 window=$(xdotool search --name 'Blood Notes' | head -1)
 xdotool windowfocus "$window"
-xdotool mousemove 372 367 click 1
+xdotool mousemove 372 375 click 1
 sleep 0.4
 printf 'double(\n    23\n)' | xclip -selection clipboard
 xdotool key --delay 100 ctrl+a ctrl+v
@@ -40,20 +40,33 @@ import json, sys
 cell = json.load(open(sys.argv[1]))['cells'][2]
 assert cell['source'] == 'double(21)', cell
 PY
-# A function in an Expression should have a copyable diagnostic and an in-place fix.
+# A Code cell accepts a declaration without a mode switch.
 printf 'fn greet() -> str {\n    "Ready\\n"\n}' > "$RUNNER_TEMP/greet.txt"
 xclip -selection clipboard < "$RUNNER_TEMP/greet.txt"
 xdotool key --delay 100 ctrl+a ctrl+v
 sleep 1
-xdotool mousemove 259 330 click 1
+xdotool mousemove 259 343 click 1
 for n in {1..30}; do
-  if grep -q 'syntax_error' "$file"; then break; fi
+  if grep -q 'ok: check' "$file"; then break; fi
+  sleep 1
+done
+grep -q 'ok: check' "$file"
+xdotool mousemove 858 343 click 1
+sleep 0.5
+timeout 5 xclip -selection clipboard -o | cmp - "$RUNNER_TEMP/greet.txt"
+xdotool mousemove 372 375 click 1
+printf 'missing()' | xclip -selection clipboard
+xdotool key --delay 100 ctrl+a ctrl+v
+sleep 1
+xdotool mousemove 259 343 click 1
+for n in {1..30}; do
+  if grep -q 'unbound_name' "$file"; then break; fi
   sleep 1
 done
 sleep 0.5
 import -window root "$RUNNER_TEMP/error.png"
-grep -q 'syntax_error' "$file"
-xdotool mousemove 998 476 click 1
+grep -q 'unbound_name' "$file"
+xdotool mousemove 998 406 click 1
 sleep 0.5
 timeout 5 xclip -selection clipboard -o > "$RUNNER_TEMP/copied.txt"
 python3 - "$file" "$RUNNER_TEMP/copied.txt" <<'PY'
@@ -62,13 +75,24 @@ output = json.load(open(sys.argv[1]))['cells'][2]['output']
 assert not output['ok'] and output['text'].startswith('Cell 3, line 1\n'), output
 assert open(sys.argv[2], 'rb').read() == output['text'].encode(), output
 PY
-xdotool mousemove 858 333 click 1
+# Double-click to edit Markdown, render, then insert between existing cells.
+xdotool mousemove 325 100 click --repeat 2 --delay 90 1
 sleep 0.5
-timeout 5 xclip -selection clipboard -o | cmp - "$RUNNER_TEMP/greet.txt"
-xdotool mousemove 290 444 click 1
-sleep 2
-python3 - "$file" "$RUNNER_TEMP/greet.txt" <<'PY'
+printf '# Revised\nBody text' | xclip -selection clipboard
+xdotool key --delay 100 ctrl+a ctrl+v shift+Return
+sleep 1
+import -window root "$RUNNER_TEMP/rendered.png"
+grep -q 'Revised' "$file"
+xdotool mousemove 592 169 click 1
+sleep 0.5
+printf 'double(5)' | xclip -selection clipboard
+xdotool key ctrl+v
+sleep 1
+import -window root "$RUNNER_TEMP/insert.png"
+python3 - "$file" <<'PY'
 import json, sys
-cell = json.load(open(sys.argv[1]))['cells'][2]
-assert cell['kind'] == 'Definitions' and cell['source'] == open(sys.argv[2]).read(), cell
+cells = json.load(open(sys.argv[1]))['cells']
+assert cells[0]['source'] == '# Revised\nBody text', cells
+assert cells[1]['kind'] == 'Code' and cells[1]['source'] == 'double(5)', cells
+assert cells[2]['id'] == 2, cells
 PY

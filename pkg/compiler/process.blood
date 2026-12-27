@@ -83,26 +83,31 @@ test "run the starter expression with the real compiler" {
     }
 }
 
-test "a function fails in an expression, checks as a definition and runs from a later cell" {
+test "code shares functions, runs a mixed cell once and keeps local variables private" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("blood-notes-greet")?
         defer dir.close_quiet()
         let jobs = Vec.new_linear<Job>()
         defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
         let n = notebook.Notebook { title: "Greetings" }
-        n.append(.Expression, "fn greet() -> str {\n    \"Ready\\n\"\n}")
-        n.append(.Expression, "greet()")
-        for step in 0..3 {
-            if step == 1 { n.use_definitions(0) }
-            jobs.push_linear(start(dir.path(), execution.plan(n, if step == 2 { 1 } else { 0 }))?)
+        n.append(.Code, "fn greet() -> str {\n    \"Ready\\n\"\n}")
+        n.append(.Code, "greet()")
+        n.append(.Code, "fn triple(n: u64) -> u64 { n * 3 }\nlet x = 7u64\nstd.sys.Stdio.write_out(\"x=\")?\ntriple(x)")
+        n.append(.Code, "triple(3)")
+        n.append(.Code, "test \"twice\" { assert triple(2) == 6 }\ntriple(1)")
+        n.append(.Code, "triple(x)")
+        for step in 0..n.cells.len() {
+            jobs.push_linear(start(dir.path(), execution.plan(n, step))?)
             loop {
                 if poll(mut jobs) is .Some(out) {
-                    if step == 0 {
-                        assert !out.ok && out.text.starts_with("Cell 1, line 1\n")
-                        assert out.text.contains("main.blood:4:1")
+                    if step == 5 {
+                        assert !out.ok && out.text.starts_with("Cell 6, line 1\n")
                     } else {
+                        if !out.ok { dbg(out.text.clone()) }
                         assert out.ok
-                        if step == 2 { assert out.text == "Ready\n" }
+                        if step == 1 { assert out.text == "Ready\n" }
+                        if step == 2 { assert out.text == "x=21" }
+                        if step == 3 { assert out.text == "9" }
                     }
                     break
                 }
@@ -120,7 +125,7 @@ test "run the entire learning collection" {
         for i in 0..notebook.LESSONS {
             let n = notebook.lesson(i)
             for k in 0..n.cells.len() {
-                if n.cells[k].kind == .Markdown || n.cells[k].kind == .Definitions { continue }
+                if n.cells[k].kind == .Markdown { continue }
                 jobs.push_linear(start(dir.path(), execution.plan(n, k))?)
                 loop {
                     if poll(mut jobs) is .Some(out) {

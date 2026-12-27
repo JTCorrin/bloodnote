@@ -24,8 +24,8 @@ The app runs locally. **Only run code you trust.** Cell programs run with your a
 
 ## Define and call a function
 
-A new notebook starts with an **Expression** cell. Paste this function and click
-**Use Definitions** to change the cell in place.
+Use **+ Code** or **+ Markdown** below a block to insert a cell there.
+A new notebook starts with Code. Paste this function and run it.
 
 ```blood
 fn greet() -> str {
@@ -33,18 +33,16 @@ fn greet() -> str {
 }
 ```
 
-Run the Definitions cell to check the declaration. Click **+ Expression** below,
-type `greet()` and run it to see `Ready`. Each run includes the definitions above it.
-
-If you run the declaration as an expression, Blood reports a syntax error at
-`main.blood:4:1` in an otherwise empty notebook. This is the generated file.
-Look at the cell and line shown above the compiler message to find the original source.
+Click **+ Code** below, type `greet()` and run it to see `Ready`.
+You can also put the call on a new line in the original cell. The runner shares
+top-level functions and types with later cells and keeps local variables private.
 
 ## Editing
 
 Click anywhere in a code cell to edit it. Each cell has its own selection and undo history.
-Long lines wrap visually without changing the saved source. Click a Markdown preview to
-edit the source and focus another cell to return to the preview.
+Long lines wrap visually without changing the saved source. Double-click rendered Markdown to
+edit its source. Click **Render**, press Shift Enter or leave the editor to
+return to the borderless preview.
 
 | Action | macOS | Linux |
 | --- | --- | --- |
@@ -67,15 +65,12 @@ The preview supports headings, paragraphs, list items and code blocks. Links app
 
 The drop runs one cell. Click it again or press Escape to cancel. Use Command on Mac or Control on Linux with S to save, N for a new notebook, or Shift+Enter to run all.
 
-| Cell | Meaning |
-| --- | --- |
-| Markdown | Notes with simple heading styling |
-| Definitions | Top-level declarations available to later cells |
-| Expression | An expression whose result implements Show |
-| Code | Statements inside a generated main with standard output |
-| Test | Complete Blood test blocks |
+Code recognizes top-level declarations and test blocks automatically. Start each
+declaration on its own line. Statements run once and the final value is displayed
+using Blood's `Show`. Use typed literals such as `2u64 + 3` if Blood needs a type.
+Opening an older notebook maps all executable cells to Code and retains their
+source and saved outputs.
 
-Every run includes earlier definitions. Variables local to other cells stay private.
 Run all stops at the first failure. Editing is paused during execution. Runs have a 60-second timeout and a 256 KiB output limit.
 
 Notebooks live in `~/Blood Notes/` as versioned JSON files with the extension `.bnotes`.

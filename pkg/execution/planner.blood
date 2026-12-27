@@ -6,38 +6,54 @@ pub struct Plan {
     pub origins: Vec<str>
 }
 
-priv fn append(mut p: Plan, source: str, id: u64) {
-    p.source.push(source)
+priv fn emit(mut p: Plan, line: str, origin: str) {
+    p.source.push(line)
     p.source.push("\n")
-    let line: u64 = 1
-    for _ in source.split("\n") {
-        p.origins.push(if id == 0 { "" } else { "Cell $id, line $line" })
-        line += 1
+    p.origins.push(origin.clone())
+}
+
+priv fn include_lines(mut p: Plan, c: notebook.Cell, roles: Vec<notebook.Role>, wanted: notebook.Role) {
+    let lines = c.source.split("\n")
+    for j in 0..lines.len() {
+        if roles[j] == wanted {
+            emit(mut p, lines[j], "Cell ${c.id}, line ${j + 1}")
+        }
     }
 }
 
 pub fn plan(n: notebook.Notebook, at: u64) -> Plan {
-    let p = Plan { source: "", verb: "run", origins: [] }
-    append(mut p, "namespace scratch", 0)
-    for i in 0..=at {
-        if n.cells[i].kind == .Definitions {
-            append(mut p, n.cells[i].source, n.cells[i].id)
+    let p = Plan { source: "", verb: "check", origins: [] }
+    emit(mut p, "namespace scratch", "")
+    for i in 0..at {
+        let earlier = n.cells[i]
+        if earlier.kind != .Markdown {
+            include_lines(mut p, earlier, notebook.roles(earlier.source), .Shared)
         }
     }
     let c = n.cells[at]
-    match c.kind {
-        .Definitions | .Markdown => p.verb = "check"
-        .Test => {
-            p.verb = "test"
-            append(mut p, c.source, c.id)
+    if c.kind == .Markdown { return p }
+    let roles = notebook.roles(c.source)
+    include_lines(mut p, c, roles, .Shared)
+    let tests = roles.contains(.Test)
+    if tests {
+        p.verb = "test"
+        include_lines(mut p, c, roles, .Test)
+    }
+    if roles.contains(.Local) {
+        // Evaluate once. A unit-valued statement has no result to display.
+        emit(mut p, "priv fn bloodnote_display<T: std.Show>(value: T) needs { std.sys.Stdio } fails { std.sys.IoError } {", "")
+        emit(mut p, "    if std.mem.size_of<T>() > 0 { std.sys.Stdio.write_out(std.text.show(value))? }", "")
+        emit(mut p, "}", "")
+        if tests {
+            emit(mut p, "test \"notebook body\" { provide { std.sys.Host } {", "")
+        } else {
+            p.verb = "run"
+            emit(mut p, "pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {", "")
         }
-        .Code | .Expression => {
-            append(mut p, "pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {", 0)
-            if c.kind == .Expression { append(mut p, "std.sys.Stdio.write_out(std.text.show(", 0) }
-            append(mut p, c.source, c.id)
-            if c.kind == .Expression { append(mut p, "))?", 0) }
-            append(mut p, "}", 0)
-        }
+        emit(mut p, "bloodnote_display({", "")
+        include_lines(mut p, c, roles, .Local)
+        emit(mut p, "})?", "")
+        emit(mut p, if tests { "} }" } else { "}" }, "")
     }
     move p
 }
@@ -53,11 +69,11 @@ pub fn location(p: Plan, diagnostic: str) -> str {
 test "only definitions above the target are visible" {
     let n = notebook.starter()
     n.append(.Code, "let secret = 3u64")
-    n.append(.Expression, "double(3)")
-    n.append(.Definitions, "priv fn later() {}")
+    n.append(.Code, "double(3)")
+    n.append(.Code, "priv fn later() {}")
     let p = plan(n, 5)
     assert p.source.contains("fn double")
     assert !p.source.contains("secret") && !p.source.contains("later")
-    assert location(p, "error main.blood:5:4") == "Cell 6, line 1"
+    assert location(p, "error main.blood:8:4") == "Cell 6, line 1"
     assert plan(n, 3).verb == "test"
 }
