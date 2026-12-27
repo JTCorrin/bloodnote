@@ -100,7 +100,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
     v.row("window", ui.Box { h: .Fill, style: base }) { mut v =>
         v.col("sidebar", ui.Box { w: .Fixed(208.0), h: .Fill, style: rail, pad: ui.Insets.xy(16.0, 24.0), gap: 14.0 }) { mut v =>
             v.row("brand", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                drop(mut v, 0)
+                book_logo(mut v)
                 v.text("name", "Bloodnote", title)
             }
             action(mut v, "new", "+  New notebook", .New)
