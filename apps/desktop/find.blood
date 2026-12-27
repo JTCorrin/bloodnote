@@ -90,8 +90,9 @@ priv fn jump_source(mut s: State, i: u64, start: u64, end: u64, mut cmds: ui.Cmd
     s.focused = s.book.cells[i].id
     s.buffers[k].place(start, false)
     s.buffers[k].place(end, true)
-    let cells = ui.key("window").child("work").child("scroll").child("cells")
-    cmds.focus(cells.child("cell-${s.generation}-${s.focused}").child("source"))
+    let target = source_key(s, i)
+    aim(mut s, i, target, true)
+    cmds.focus(target)
 }
 
 test "find counts repeated source, Markdown and saved output with exact UTF-8 byte positions" {

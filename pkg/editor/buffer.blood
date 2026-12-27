@@ -1,5 +1,9 @@
 namespace editor
 
+/// What the newest undo step holds. Neighbouring keystrokes of one sort undo together.
+@derive(Copy, Eq)
+priv enum Run { Single, Typing, Erasing }
+
 /// Transient editing state, keyed by stable cell id. Only text enters the notebook.
 pub struct Buffer {
     pub id: u64
@@ -7,10 +11,15 @@ pub struct Buffer {
     pub anchor: u64 = 0
     pub caret: u64 = 0
     pub dragging: bool = false
+    priv run: Run = .Single
+    priv run_end: u64 = 0
+    // Document edits in each undo and redo step, newest last.
+    priv undo: Vec<u64> = []
+    priv redo: Vec<u64> = []
 }
 
 pub fn Buffer.new(id: u64, source: str) -> Buffer {
-    Buffer { id, doc: ui.doc.Document.new(source.clone(), ui.doc.HistoryLimit {}) }
+    Buffer { id, doc: ui.doc.Document.new(source.clone(), ui.doc.HistoryLimit { edits: 10000, bytes: 4194304 }) }
 }
 
 pub fn Buffer.selected(b: Buffer) -> str {
@@ -24,21 +33,47 @@ pub fn Buffer.place(mut b: Buffer, at: u64, extend: bool) {
     if !extend { b.anchor = b.caret }
 }
 
-priv fn apply(mut b: Buffer, edit: ui.doc.Edit) {
+priv fn apply(mut b: Buffer, edit: ui.doc.Edit) -> bool {
     let rev = b.doc.rev()
-    let .Some(delta) = b.doc.apply(rev, edit) else { return }
+    let .Some(delta) = b.doc.apply(rev, edit) else { return false }
     b.caret = ui.doc.boundary(b.doc.text(), delta.at + delta.inserted_len, .After)
     b.anchor = b.caret
+    true
+}
+
+/// Commit one document edit. It extends the newest undo step when `joins` is set.
+priv fn commit(mut b: Buffer, move text: str, run: Run, joins: bool) {
+    let range = ui.doc.Selection { anchor: b.anchor, caret: b.caret }
+    if !apply(mut b, .Replace { selection: range, text: move text }) { return }
+    b.redo.clear()
+    if joins && !b.undo.is_empty() {
+        let last = b.undo.len() - 1
+        b.undo[last] += 1
+    } else { b.undo.push(1) }
+    b.run = run
+    b.run_end = b.caret
 }
 
 pub fn Buffer.replace(mut b: Buffer, value: str) {
     let clean = value.replace("\r\n", "\n").replace("\r", "\n")
-    let range = ui.doc.Selection { anchor: b.anchor, caret: b.caret }
-    apply(mut b, .Replace { selection: range, text: move clean })
+    let typed = !clean.is_empty() && clean != "\n" && std.text.next_grapheme(clean, 0) == clean.len()
+    let at = b.caret
+    // Each word is its own step, like most editors.
+    let word = clean != " " && at > 0 && b.doc.text().byte(at - 1) == ' '
+    let joins = typed && b.run == .Typing && b.anchor == at && b.run_end == at && !word
+    commit(mut b, move clean, if typed { .Typing } else { .Single }, joins)
 }
 
 pub fn Buffer.history(mut b: Buffer, redo: bool) {
-    apply(mut b, if redo { ui.doc.Edit.Redo } else { ui.doc.Edit.Undo })
+    let count = if redo { b.redo.pop() ?? { return } } else { b.undo.pop() ?? { return } }
+    let done: u64 = 0
+    for _ in 0..count {
+        if !apply(mut b, if redo { ui.doc.Edit.Redo } else { ui.doc.Edit.Undo }) { break }
+        done += 1
+    }
+    b.run = .Single
+    if done == 0 { return }
+    if redo { b.undo.push(done) } else { b.redo.push(done) }
 }
 
 priv fn Buffer.horizontal(mut b: Buffer, right: bool, extend: bool) {
@@ -52,8 +87,10 @@ priv fn Buffer.horizontal(mut b: Buffer, right: bool, extend: bool) {
 }
 
 pub fn Buffer.erase(mut b: Buffer, forward: bool) {
-    if b.anchor == b.caret { b.horizontal(forward, true) }
-    if b.anchor != b.caret { b.replace("") }
+    if b.anchor != b.caret { b.replace(""); return }
+    let joins = b.run == .Erasing && b.run_end == b.caret
+    b.horizontal(forward, true)
+    if b.anchor != b.caret { commit(mut b, "", .Erasing, joins) }
 }
 
 @derive(Copy)
@@ -175,4 +212,43 @@ test "output previews stop at the row budget and keep graphemes intact" {
     let preview = first_rows(source, 1, 2)
     assert preview.len() == 2 && source[preview[1].start..preview[1].end] == "🩸"
     assert first_rows(source, 1, 0).is_empty()
+}
+
+test "typing undoes by word and a long session returns to its starting text" {
+    let b = Buffer.new(3, "")
+    for word in ["one", " ", "two"] {
+        for i in 0..word.len() { b.replace(word[i..i + 1]) }
+    }
+    b.history(false)
+    assert b.doc.text() == "one "
+    b.history(false)
+    assert b.doc.text().is_empty()
+    b.history(true)
+    b.history(true)
+    assert b.doc.text() == "one two"
+    for _ in 0..500 { b.replace("a") }
+    b.history(false)
+    assert b.doc.text() == "one two"
+}
+
+test "moving the caret, pasting and erasing begin separate undo steps" {
+    let b = Buffer.new(4, "")
+    b.replace("a")
+    b.replace("b")
+    b.place(0, false)
+    b.replace("c")
+    assert b.doc.text() == "cab"
+    b.history(false)
+    assert b.doc.text() == "ab"
+    b.place(2, false)
+    b.replace("pasted")
+    for _ in 0..3 { b.erase(false) }
+    assert b.doc.text() == "abpas"
+    b.history(false)
+    assert b.doc.text() == "abpasted"
+    b.history(false)
+    assert b.doc.text() == "ab"
+    b.replace("!")
+    b.history(true)
+    assert b.doc.text() == "ab!"
 }

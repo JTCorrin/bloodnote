@@ -1,0 +1,97 @@
+namespace desktop
+
+test "two windows starting together never overwrite each other's notebook" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-instances")?
+        defer dir.close_quiet()
+        let root = dir.path()
+        let a = fresh(root, root)
+        let b = fresh(root, root)
+        assert a.file == b.file
+        a.book.title = "From A"
+        b.book.title = "From B"
+        assert save(mut a) && save(mut b)
+        assert a.file == "Notes 1.bnotes" && b.file == "Notes 2.bnotes"
+        // Later saves stay with the file each window created.
+        assert save(mut a) && save(mut b)
+        assert storage.load(std.path.join(root, a.file))?.title == "From A"
+        assert storage.load(std.path.join(root, b.file))?.title == "From B"
+    }
+}
+
+test "renaming an unsaved notebook leaves another window's file alone" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-rename-taken")?
+        defer dir.close_quiet()
+        let root = dir.path()
+        let a = fresh(root, root)
+        let b = fresh(root, root)
+        a.book.title = "From A"
+        b.book.title = "From B"
+        assert save(mut a)
+        b.org.panel = .Some(.Rename)
+        b.org.draft = "Mine"
+        apply_name(mut b)
+        assert b.file == "Mine.bnotes"
+        assert storage.load(std.path.join(root, "Mine.bnotes"))?.title == "From B"
+        assert storage.load(std.path.join(root, "Notes 1.bnotes"))?.title == "From A"
+    }
+}
+
+test "a reopened notebook still saves after its file or workspace disappears" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-gone")?
+        defer dir.close_quiet()
+        let root = dir.path()
+        storage.create_space(root, "Practice")?
+        let path = std.path.join(root, "Practice/Work.bnotes")
+        storage.save(path, notebook.starter())?
+        let s = fresh(root, root)
+        open_path(mut s, "Practice/Work.bnotes")
+        assert s.backup_needed
+        std.sys.Fs.rename(std.path.join(root, "Practice"), std.path.join(root, "Elsewhere"))?
+        s.book.title = "Kept"
+        s.dirty = true
+        assert save(mut s) && !s.dirty
+        assert storage.load(path)?.title == "Kept"
+    }
+}
+
+test "a failed save schedules a retry and holds the window until it succeeds" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-retry")?
+        defer dir.close_quiet()
+        // A regular file in place of the library folder makes every write fail.
+        let folder = std.path.join(dir.path(), "library")
+        std.sys.write_text(folder, "in the way")?
+        let s = fresh(folder, dir.path())
+        assert can_leave(mut s)
+        s.dirty = true
+        assert !can_leave(mut s)
+        assert s.leaving && s.dirty && s.deadline > std.perf.now_ns()
+        std.sys.Fs.remove(folder)?
+        assert can_leave(mut s)
+        assert !s.leaving && !s.dirty && s.deadline == 0
+        assert storage.load(std.path.join(folder, s.file))?.title == "First steps"
+    }
+}
+
+test "a failed close offers retry or discard" {
+    let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+    let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+    let host = ui.FakeShell {}
+    let row = ui.key("window").child("work").child("unsaved")
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(row).is_none()
+    s.leaving = true
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(row.child("retry")).is_some() && scene.rect_of(row.child("discard")).is_some()
+}
+
+test "closing the window is routed through the controller" {
+    let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+    let sh = ui.app.Shell.new<u64, Msg>()
+    shell(s, mut sh)
+    assert sh.items[0].close_msg.is_some()
+}

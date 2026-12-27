@@ -1,0 +1,57 @@
+namespace desktop
+
+/// A deleted cell and its editing history, kept until the app quits.
+priv struct Deleted {
+    cell: notebook.Cell
+    at: u64
+    buffer: Option<editor.Buffer> = .None
+}
+
+priv const DELETED_LIMIT: u64 = 20
+
+priv fn delete_cell(mut s: State, i: u64) {
+    let cell = s.book.cells[i].clone()
+    if s.focused == cell.id { s.focused = 0 }
+    let buffer: Option<editor.Buffer> = .None
+    if buffer_index(s.buffers, cell.id) is .Some(k) {
+        buffer = .Some(s.buffers.swap_remove(k) ?? { return })
+    }
+    s.book.delete(i)
+    if s.deleted.len() == DELETED_LIMIT { let _ = s.deleted.remove(0) ?? { return } }
+    s.deleted.push(Deleted { cell: move cell, at: i, buffer: move buffer })
+    if i < s.selected { s.selected -= 1 }
+    else if s.selected == s.book.cells.len() && s.selected > 0 { s.selected -= 1 }
+}
+
+/// Bring back the most recently deleted cell, close to where it was.
+priv fn restore_cell(mut s: State) -> bool {
+    let Deleted { cell, at, buffer } = s.deleted.pop() ?? { return false }
+    let i = std.num.min(at, s.book.cells.len())
+    s.book.restore(i, move cell)
+    if move buffer is .Some(b) { s.buffers.push(move b) }
+    s.selected = i
+    true
+}
+
+test "a deleted cell returns to its place with its undo history" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        let k = select_cell(mut s, 2)
+        s.buffers[k].place(10, false)
+        s.buffers[k].replace(" + 1")
+        s.book.edit(2, s.buffers[k].doc.to_str())
+        update(mut s, .Delete(2), mut jobs)
+        assert s.book.cells.len() == 3 && s.deleted.len() == 1
+        update(mut s, .Restore, mut jobs)
+        assert s.book.valid() && s.selected == 2 && s.deleted.is_empty()
+        assert s.book.cells[2].id == 3 && s.book.cells[2].source == "double(21) + 1"
+        let again = select_cell(mut s, 2)
+        s.buffers[again].history(false)
+        assert s.buffers[again].doc.text() == "double(21)"
+        for _ in 0..4 { update(mut s, .Delete(0), mut jobs) }
+        for _ in 0..5 { update(mut s, .Restore, mut jobs) }
+        assert s.book.cells.len() == 4 && s.book.valid()
+    }
+}

@@ -7,9 +7,11 @@ priv struct Tab {
     file: str
     trusted: bool = false
     backup_needed: bool = false
+    create_needed: bool = false
     buffers: Vec<editor.Buffer> = []
     selected: u64 = 0
     raw: Set<u64> = Set.new()
+    deleted: Vec<Deleted> = []
     show_hint: bool = false
 }
 
@@ -31,7 +33,9 @@ priv fn activate(mut s: State, index: u64, move incoming: Tab, close: bool) {
         file: std.mem.replace(mut s.file, move incoming.file),
         buffers: std.mem.replace(mut s.buffers, move incoming.buffers),
         raw: std.mem.replace(mut s.raw, move incoming.raw),
-        selected: s.selected, trusted: s.trusted, backup_needed: s.backup_needed, show_hint: s.show_hint
+        deleted: std.mem.replace(mut s.deleted, move incoming.deleted),
+        selected: s.selected, trusted: s.trusted, backup_needed: s.backup_needed,
+        create_needed: s.create_needed, show_hint: s.show_hint
     }
     if !close {
         let slot = if index < s.current { s.current - 1 } else { s.current }
@@ -40,6 +44,7 @@ priv fn activate(mut s: State, index: u64, move incoming: Tab, close: bool) {
     s.current = index
     s.trusted = incoming.trusted
     s.backup_needed = incoming.backup_needed
+    s.create_needed = incoming.create_needed
     s.selected = incoming.selected
     s.show_hint = incoming.show_hint
     s.focused = 0
@@ -72,7 +77,7 @@ priv fn new_tab(mut s: State, move book: notebook.Notebook) needs { std.sys.Fs }
     let id = s.org.library.files.len() + 1
     while s.org.library.files.contains("Notes $id.bnotes") || tab_for(s, "Notes $id.bnotes").is_some() { id += 1 }
     let index = s.tabs.len() + 1
-    activate(mut s, index, Tab { book: move book, file: "Notes $id.bnotes", trusted: true }, false)
+    activate(mut s, index, Tab { book: move book, file: "Notes $id.bnotes", trusted: true, create_needed: true }, false)
 }
 
 priv fn open_file(mut s: State, i: u64) needs { std.sys.Fs } {
