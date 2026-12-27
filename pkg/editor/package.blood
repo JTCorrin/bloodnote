@@ -1,0 +1,5 @@
+Package {
+    name: "editor"
+    caps: []
+    deps: [Dep { name: "ui.doc", source: .Blood }]
+}

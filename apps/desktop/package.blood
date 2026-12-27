@@ -6,6 +6,9 @@ Package {
         Dep { name: "storage" }
         Dep { name: "execution" }
         Dep { name: "compiler" }
+        Dep { name: "editor" }
+        Dep { name: "syntax", source: .Blood }
+        Dep { name: "md", source: .Blood }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
     ]
