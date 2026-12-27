@@ -3,6 +3,7 @@
 set -euo pipefail
 export HOME="$RUNNER_TEMP/preview-home"
 mkdir -p "$HOME"
+unset XDG_CONFIG_HOME XDG_STATE_HOME
 "$RUNNER_TEMP"/Bloodnote-*-linux-x86_64/bloodnote &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
@@ -17,6 +18,26 @@ for n in {1..30}; do
 done
 import -window root "$RUNNER_TEMP/preview.png"
 grep -q '"42"' "$HOME/Bloodnote/Notes 1.bnotes"
+# Switch inferred types off and on again. The log has the run and leaves out the notebook.
+settings="$HOME/.config/bloodnote/settings.json"
+xdotool mousemove 1020 744 click 1
+sleep 0.6
+import -window root "$RUNNER_TEMP/settings.png"
+xdotool mousemove 738 410 click 1
+sleep 0.6
+grep -q 'false' "$settings"
+xdotool mousemove 738 410 click 1
+sleep 0.6
+grep -q 'true' "$settings"
+xdotool key Escape
+sleep 0.4
+xdotool mousemove 956 744 click 1
+sleep 0.6
+import -window root "$RUNNER_TEMP/logs.png"
+xdotool key Escape
+sleep 0.4
+grep -q 'Cell 3: finished' "$HOME/.local/state/bloodnote/bloodnote.log"
+if grep -Eq 'double|Notes 1|did not close' "$HOME/.local/state/bloodnote/bloodnote.log"; then exit 1; fi
 # Exercise focus, the native clipboard, multiline replacement and undo.
 window=$(xdotool search --name 'Bloodnote' | head -1)
 xdotool windowfocus "$window"

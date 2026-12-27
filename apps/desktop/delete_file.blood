@@ -58,11 +58,14 @@ priv fn panel_style(mut v: ui.View<Msg>, pad: f32) -> ui.StyleId {
 }
 
 priv fn file_menu(menu: FileMenu, mut v: ui.View<Msg>) {
+    // Near an edge the menu would open outside the window, and only its invisible cover would show.
+    let x = std.num.max(0.0, std.num.min(menu.x, v.width() - 110.0))
+    let y = std.num.max(0.0, std.num.min(menu.y, v.height() - 50.0))
     cover("file-menu", 0.0, mut v) { mut v =>
         v.col("place", ui.Box.fill()) { mut v =>
-            v.spacer("top", .Fixed(0.0), .Fixed(std.num.max(0.0, menu.y)))
+            v.spacer("top", .Fixed(0.0), .Fixed(y))
             v.row("line", ui.Box { h: .Hug }) { mut v =>
-                v.spacer("left", .Fixed(std.num.max(0.0, menu.x)), .Fixed(0.0))
+                v.spacer("left", .Fixed(x), .Fixed(0.0))
                 v.col("panel", ui.Box { style: panel_style(mut v, 4.0), w: .Hug, h: .Hug }) { mut v =>
                     action(mut v, "delete", "Delete…", .AskDelete(menu.file.clone()))
                 }
@@ -160,6 +163,10 @@ test "the delete menu opens at the pointer and the warning covers the window unt
         click(mut scene, mut s, menu.child("delete"))
         assert s.messages.len() == 1 && s.messages[0] is .AskDelete(_)
         s.messages.clear()
+        s.org.menu = .Some(FileMenu { file: "demo.bnotes", x: 1075.0, y: 775.0 })
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        assert scene.rect_of(menu) is .Some(edge) && edge.x + edge.w <= 1080.0 && edge.bottom() <= 780.0
         s.org.menu = .None
         s.org.doomed = .Some("demo.bnotes")
         scene.invalidate()

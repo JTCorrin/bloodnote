@@ -34,6 +34,7 @@ priv fn spawn(dir: str, move plan: execution.Plan, request: str) -> Job
     let cmd = std.sys.command(binary())
     cmd.cwd = dir.clone()
     cmd.args = [plan.verb.clone(), "--no-color"]
+    if plan.verb == "types" { cmd.args = ["check", "--no-color", "--all-errors"] }
     if plan.verb == "run" { cmd.args.push("scratch.main") }
     if plan.verb == "test" { cmd.args.push("--show-output") }
     if !request.is_empty() { cmd.args = ["lsp"] }
@@ -57,6 +58,20 @@ priv fn spawn(dir: str, move plan: execution.Plan, request: str) -> Job
     Job { folder: move folder, child: move child, started: std.perf.now_ns(), bytes: std.bytes.Bytes.new(), plan: move plan }
 }
 
+/// Draw an SVG in a process of its own. A small file can take minutes, and a run that takes too
+/// long can be stopped. `painter` is this app: see `--draw-svg`.
+pub fn sketch(dir: str, painter: str, drawing: str) -> Job
+    needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(dir, "drawing.svg")
+    std.sys.write_text(path, drawing)?
+    let cmd = std.sys.command(painter)
+    cmd.args = ["--draw-svg", path]
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    child.close_stdin()
+    let plan = execution.Plan { source: "", verb: "draw", origins: [] }
+    Job { folder: dir.clone(), child: move child, started: std.perf.now_ns(), bytes: std.bytes.Bytes.new(), plan: move plan }
+}
+
 pub fn stop(mut pending: Vec<Job>) needs { std.sys.Process } {
     while !pending.is_empty() {
         let job = pending.pop_linear() ?? { return }
@@ -69,6 +84,7 @@ priv const MEDIA_LIMIT: u64 = 2097152
 
 /// A slow machine can need minutes for the first build that includes the UI toolkit.
 priv fn seconds_allowed(job: Job) -> u64 {
+    if job.plan.verb == "draw" { return 20 }
     if job.plan.ui && !job.live && job.plan.verb != "lsp" { 180 } else { 60 }
 }
 
@@ -98,7 +114,8 @@ pub fn poll(mut pending: Vec<Job>) -> Option<notebook.Output> needs { std.sys.Pr
 
     let seconds = seconds_allowed(job)
     let late = job.started != 0 && elapsed > seconds * 1000
-    if late || job.bytes.len() > output_limit(job.bytes.view_of()) {
+    let limit = if job.plan.verb == "draw" { MEDIA_LIMIT } else { output_limit(job.bytes.view_of()) }
+    if late || job.bytes.len() > limit {
         std.sys.IoChild.abort(move job.child)
         return .Some(notebook.Output { text: stopped(late, seconds, job.bytes.view_of()), ok: false, elapsed_ms: elapsed })
     }
@@ -245,6 +262,57 @@ test "stopped runs keep their output and successful output is never relabelled" 
                     else { assert !out.ok && out.text.starts_with("Stopped at 256 KiB of output.\nclue clue") }
                     break
                 }
+            }
+        }
+    }
+}
+
+test "the checker names every kind of inferred type a hint needs" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("blood-notes-types")?
+        defer dir.close_quiet()
+        let jobs = Vec.new_linear<Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let n = notebook.starter()
+        n.append(.Code, "struct P { a: u8 }\nfn u(x: u32) -> u32 { x }\nfn P.go(p: P) -> u8 {\n    let y = p.a\n    let late = 5\n    let _ = u(late)\n    for i in 0..3u16 { let _ = i }\n    let words = \"a b\".split(\" \")\n    let grown = Vec.new()\n    grown.push(P { a: 1 })\n    y\n}\ntest \"t\" { let ok = P { a: 1 }.go() == 1\n assert ok }")
+        n.append(.Code, "let n = 0\nlet items = [7u64, n]\nlet names = \"a b\".split(\" \")\nlet pair = (1u8, \"x\")\nlet p = P { a: 1 }\nlet all = Vec.new<P>()\nlet found = Map.new<str, Vec<u8>>()\nn")
+        let seen = ""
+        for at in [n.cells.len() - 2, n.cells.len() - 1] {
+            let probe = execution.probe(n, at)
+            jobs.push_linear(start(dir.path(), execution.Plan { source: probe.source.clone(), verb: "types", origins: [] })?)
+            let out = loop { if poll(mut jobs) is .Some(out) { break move out } }
+            for h in execution.hints(probe, out.text) {
+                let source = n.cells[at].source
+                let start = h.at
+                while start > 0 && source.byte(start - 1) != ' ' { start -= 1 }
+                seen.push("${source[start..h.at]}${h.text}\n")
+            }
+        }
+        dbg(seen.clone())
+        for want in ["y: u8\n", "late: u32\n", "i: u16\n", "ok: bool\n", "words: Vec<str>\n", "grown: Vec<P>\n", "n: u64\n", "items: [u64; 2]\n", "pair: (u8, str)\n", "p: P\n", "all: Vec<P>\n", "found: Map<str, Vec<u8>>\n"] {
+            assert seen.contains(want)
+        }
+    }
+}
+
+test "zz lessons" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("blood-notes-types")?
+        defer dir.close_quiet()
+        let jobs = Vec.new_linear<Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        for k in 0..notebook.LESSONS {
+            let n = notebook.lesson(k)
+            for at in 0..n.cells.len() {
+                let probe = execution.probe(n, at)
+                if probe.source.is_empty() { continue }
+                jobs.push_linear(start(dir.path(), execution.Plan { source: probe.source.clone(), verb: "types", origins: [] })?)
+                let out = loop { if poll(mut jobs) is .Some(out) { break move out } }
+                let hs = execution.hints(probe, out.text)
+                let line = "lesson $k cell $at names ${probe.names.len()} hints ${hs.len()} ${out.elapsed_ms}ms:"
+                for h in hs { let a = h.at - std.num.min(h.at, 8); line.push(" [${n.cells[at].source[a..h.at]}${h.text}]") }
+                std.sys.Stdio.eprintln(line)
+                if hs.len() < probe.names.len() { std.sys.Stdio.eprintln(out.text[0..std.num.min(900, out.text.len())]) }
             }
         }
     }

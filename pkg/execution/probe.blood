@@ -1,0 +1,286 @@
+namespace execution
+
+/// The type the compiler worked out for a name that has none written after it.
+pub struct Hint {
+    /// Where the name ends in the cell's source.
+    pub at: u64
+    pub text: str
+}
+
+/// A copy of the notebook's code that is only ever checked, never run.
+pub struct Probe {
+    pub source: str = ""
+    /// Where each probed name ends, in the order of the copies.
+    pub names: Vec<u64> = []
+}
+
+/// Blood 0.0.25 has no request for inferred types. Its checker does name a type when a trait is
+/// missing, and it reports one such error per function. So each name gets its own copy of the
+/// function around it, with a call that needs a trait nothing implements.
+/// Replace this file with `textDocument/inlayHint` once the language server answers it.
+priv const HELPER: str = "trait BloodnoteType { fn bloodnote_type(x: Self) -> u8 }\nfn bloodnote_type<T: BloodnoteType>(v: T) {}\nfn bloodnote_words<T>() {}\n"
+priv const MARK: str = "bloodnote_type_"
+priv const REFUSED: str = "[check] rejected trait_impl: no impl of `scratch.BloodnoteType` for `"
+
+/// Copies grow with the square of a cell's length.
+priv const SOURCE_LIMIT: u64 = 400000
+
+@derive(Copy)
+priv struct Token {
+    start: u64
+    end: u64
+    line: u64
+    /// Brackets around this token. An opening or closing bracket counts as outside itself.
+    depth: u64
+}
+
+priv fn tokens(source: str) -> Vec<Token> {
+    let lexer = syntax.start("blood")
+    let spans: Vec<syntax.Span> = []
+    let result: Vec<Token> = []
+    let depth: u64 = 0
+    let base: u64 = 0
+    let lines = source.split("\n")
+    for i in 0..lines.len() {
+        syntax.lex_line(mut lexer, lines[i], mut spans)
+        for span in spans {
+            if span.tone is .Space | .Comment { continue }
+            let from = span.start
+            if !(span.tone is .StringLit) {
+                for j in span.start..span.end {
+                    let b = lines[i].byte(j)
+                    let opens = b == '{' || b == '(' || b == '['
+                    let closes = b == '}' || b == ')' || b == ']'
+                    if !opens && !closes && b != ';' && b != ',' { continue }
+                    if j > from { result.push(Token { start: base + from, end: base + j, line: i, depth }) }
+                    if closes && depth > 0 { depth -= 1 }
+                    result.push(Token { start: base + j, end: base + j + 1, line: i, depth })
+                    if opens { depth += 1 }
+                    from = j + 1
+                }
+            }
+            if span.end > from { result.push(Token { start: base + from, end: base + span.end, line: i, depth }) }
+        }
+        base += lines[i].len() + 1
+    }
+    move result
+}
+
+/// The checker can only spell a type that is also written somewhere in the same function.
+/// Mention the common ones, and those the notebook defines, in every copy.
+priv fn vocabulary(source: str) -> str {
+    let names: Vec<str> = ["bool", "str", "u8", "u16", "u32", "u64", "i32", "i64", "f32", "f64"]
+    let t = tokens(source)
+    for k in 1..t.len() {
+        let word = source[t[k - 1].start..t[k - 1].end]
+        if t[k].depth > 0 || (word != "struct" && word != "enum") { continue }
+        // A generic type needs arguments, and a linear one cannot go into a plain list.
+        if k > 1 && source[t[k - 2].start..t[k - 2].end] == "linear" { continue }
+        if t[k].end >= source.len() || source.byte(t[k].end) == '<' { continue }
+        let name = source[t[k].start..t[k].end].clone()
+        if names.len() < 40 && is_name(name) && !names.contains(name) { names.push(move name) }
+    }
+    let result = "bloodnote_words<("
+    for name in names { result.push("Vec<$name>, Option<$name>, Vec<Vec<$name>>, Option<Vec<$name>>, Map<str, $name>, ") }
+    result.push("Map<str, Vec<str>>)>(); ")
+    move result
+}
+
+priv fn is_name(word: str) -> bool {
+    if word.is_empty() || word == "_" { return false }
+    let first = word.byte(0)
+    first == '_' || (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')
+}
+
+/// Whether a statement goes on across the line break between two words.
+priv fn continues(before: str, after: str) -> bool {
+    if before.ends_with("??") || "+-*/%&|^=<>!~,.:".contains(before[before.len() - 1..before.len()]) { return true }
+    for word in ["is", "in", "as", "if", "else", "match", "move", "try"] { if before == word { return true } }
+    for word in ["is", "as", "else", "catch"] { if after == word { return true } }
+    after.starts_with("??") || "+-*/%&|^=<>.".contains(after[0..1])
+}
+
+/// Where a call can follow the statement that starts at token `k`.
+priv fn statement_end(source: str, t: Vec<Token>, k: u64) -> u64 {
+    let depth = t[k].depth
+    let i = k + 1
+    while i < t.len() {
+        if t[i].depth < depth { break }
+        if t[i].depth == depth {
+            if source[t[i].start..t[i].end] == ";" { break }
+            if t[i].line > t[i - 1].line && t[i - 1].depth == depth
+                && !continues(source[t[i - 1].start..t[i - 1].end], source[t[i].start..t[i].end]) { break }
+        }
+        i += 1
+    }
+    t[i - 1].end
+}
+
+/// The function or test around a token: its first and last token.
+priv fn around(source: str, t: Vec<Token>, k: u64) -> Option<(u64, u64)> {
+    let from = k
+    loop {
+        if t[from].depth == 0 {
+            let word = source[t[from].start..t[from].end]
+            if word == "fn" || word == "test" { break }
+            for other in ["impl", "trait", "service", "extern", "struct", "enum", "const"] { if word == other { return .None } }
+        }
+        if from == 0 { return .None }
+        from -= 1
+    }
+    for i in k..t.len() {
+        if t[i].depth == 0 && source[t[i].start..t[i].end] == "}" { return .Some((from, i)) }
+    }
+    .None
+}
+
+/// The same function under a name of its own, with a call added at `at`.
+priv fn renamed(source: str, t: Vec<Token>, from: u64, to: u64, name: str, at: u64, call: str) -> Option<str> {
+    if from + 1 >= t.len() { return .None }
+    let rest = t[from + 1]
+    let body = "${source[rest.end..at]}$call${source[at..t[to].end]}\n"
+    if source[t[from].start..t[from].end] == "test" { return .Some("test \"$name\"$body") }
+    // A method is written `fn Type.name`. Only the last part changes.
+    let end = rest.start
+    let owner = end
+    while end < source.len() && source.byte(end) != '(' && source.byte(end) != '<' && source.byte(end) != ' ' {
+        if source.byte(end) == '.' { owner = end + 1 }
+        end += 1
+    }
+    if end >= at { return .None }
+    .Some("fn ${source[rest.start..owner]}$name${source[end..at]}$call${source[at..t[to].end]}\n")
+}
+
+/// Names between a keyword and `=` or `in`: one name, or a tuple of them.
+priv fn bound(source: str, t: Vec<Token>, k: u64, stop: str) -> Vec<u64> {
+    let result: Vec<u64> = []
+    for i in k + 1..t.len() {
+        let word = source[t[i].start..t[i].end]
+        if word == stop { return result }
+        if word == "(" || word == ")" || word == "," { continue }
+        if word == "_" { continue }
+        if !is_name(word) || (result.len() > 0 && t[i].depth == t[k].depth) { break }
+        result.push(i)
+    }
+    []
+}
+
+pub fn probe(n: notebook.Notebook, at: u64) -> Probe {
+    let result = Probe {}
+    let c = n.cells[at]
+    if c.kind == .Markdown || !(c.source.contains("let ") || c.source.contains("for ")) { return result }
+    let plan = plan(n, at)
+    // Checking a cell that draws a UI means checking the toolkit, which takes seconds.
+    if plan.ui { return result }
+    let roles = notebook.roles(c.source)
+    let source = c.source
+    let t = tokens(source)
+    let shared = "${plan.source}$HELPER"
+    let words = vocabulary(plan.source)
+    for k in 0..t.len() {
+        let word = source[t[k].start..t[k].end]
+        let loops = word == "for"
+        if word != "let" && !loops { continue }
+        let names = bound(source, t, k, if loops { "in" } else { "=" })
+        if names.is_empty() { continue }
+        let insert = statement_end(source, t, k)
+        if loops {
+            insert = 0
+            for i in k + 1..t.len() {
+                if t[i].depth == t[k].depth && source[t[i].start..t[i].end] == "{" { insert = t[i].end; break }
+            }
+            if insert == 0 { continue }
+        }
+        for name in names {
+            let id = "$MARK${result.names.len()}"
+            let ask = "bloodnote_type(${source[t[name].start..t[name].end]})"
+            let call = if loops { " $words$ask; " } else { "; $words$ask" }
+            let copy = if roles[t[k].line] == .Local {
+                let body = ""
+                let base: u64 = 0
+                let lines = source.split("\n")
+                for j in 0..lines.len() {
+                    let end = base + lines[j].len()
+                    if roles[j] == .Local {
+                        if insert >= base && insert <= end { body.push("${source[base..insert]}$call${source[insert..end]}\n") }
+                        else { body.push("${lines[j]}\n") }
+                    }
+                    base = end + 1
+                }
+                "fn $id() needs { std.sys.Stdio } fails { std.sys.IoError } { bloodnote_display({\n$body})? }\n"
+            } else {
+                let .Some((from, to)) = around(source, t, k) else { continue }
+                renamed(source, t, from, to, id, insert, call) ?? { continue }
+            }
+            if shared.len() + copy.len() > SOURCE_LIMIT { break }
+            shared.push(copy)
+            result.names.push(t[name].end)
+        }
+    }
+    if !result.names.is_empty() { result.source = move shared }
+    move result
+}
+
+/// Names from the standard library and the notebook read better without their package.
+priv fn short(name: str) -> str {
+    let result = ""
+    let at: u64 = 0
+    while at < name.len() {
+        let rest = name[at..name.len()]
+        let inside = at > 0 && (is_name(name[at - 1..at]) || name.byte(at - 1) == '.')
+        if !inside && rest.starts_with("scratch.") { at += 8; continue }
+        if !inside && rest.starts_with("std.") {
+            let end: u64 = 4
+            while end < rest.len() && is_name(rest[end..end + 1]) { end += 1 }
+            // `std.bytes.Bytes` keeps its path. `std.Vec` is written `Vec`.
+            if end >= rest.len() || rest.byte(end) != '.' { at += 4; continue }
+        }
+        let next = std.text.next_grapheme(name, at)
+        result.push(name[at..next])
+        at = next
+    }
+    move result
+}
+
+/// Read the checker's answers. A name it could not describe gets no hint.
+pub fn hints(p: Probe, answer: str) -> Vec<Hint> {
+    let result: Vec<Hint> = []
+    for line in answer.split("\n") {
+        if !line.starts_with(REFUSED) { continue }
+        let rest = line[REFUSED.len()..line.len()]
+        let end = std.text.find(rest, "` (scratch.") ?? { continue }
+        let tail = rest[end..rest.len()]
+        let from = std.text.find(tail, MARK) ?? { continue }
+        let stop = std.text.find(tail, ") at ") ?? { continue }
+        if from + MARK.len() > stop { continue }
+        let index = std.num.parse_u64(tail[from + MARK.len()..stop]) ?? { continue }
+        if index >= p.names.len() { continue }
+        let text = short(rest[0..end])
+        // A unit value says nothing.
+        if text == "()" { continue }
+        result.push(Hint { at: p.names[index], text: ": $text" })
+    }
+    move result
+}
+
+test "each unannotated name is probed inside its own copy" {
+    let n = notebook.Notebook { title: "Test" }
+    n.append(.Code, "struct P { a: u8 }\nfn P.go(p: P) -> u8 {\n    let y = p.a // note\n    let z: u8 = 1\n    y\n}")
+    let p = probe(n, 0)
+    let words = vocabulary(plan(n, 0).source)
+    assert words.contains("Vec<P>, Option<P>, ") && !words.contains("Vec<a>")
+    p.source = p.source.replace(words, "")
+    assert p.names.len() == 1 && n.cells[0].source[0..p.names[0]].ends_with("let y")
+    assert p.source.contains("fn P.bloodnote_type_0(p: P) -> u8 {\n    let y = p.a; bloodnote_type(y) // note")
+    n.append(.Code, "let total = [1, 2]\n    .len()\nfor (i, x) in pairs { x }\nlet .Some(q) = f() else { 1 }\nlet s = if a { 1 }\nelse { 2 }; s")
+    let q = probe(n, 1)
+    q.source = q.source.replace(words, "")
+    assert q.names.len() == 4
+    assert q.source.contains("    .len(); bloodnote_type(total)\n")
+    assert q.source.contains("for (i, x) in pairs { bloodnote_type(i);  x }")
+    assert q.source.contains("else { 2 }; bloodnote_type(s); s")
+    n.append(.Markdown, "let x = 1")
+    n.append(.Code, "impl Show for P { fn show(p: Self) { let y = 1 } }")
+    assert probe(n, 2).source.is_empty() && probe(n, 3).source.is_empty()
+    assert short("std.Map<str, std.Vec<scratch.P>>") == "Map<str, Vec<P>>" && short("std.bytes.Bytes") == "std.bytes.Bytes"
+}

@@ -56,12 +56,12 @@ priv struct Cursor {
     row: u64
 }
 
-priv fn overlay(source: str, line: editor.Row, index: u64, cursor: Cursor, advance: f32, mut v: ui.View<Msg>) {
+priv fn overlay(source: str, line: editor.Row, list: Vec<Ghost>, index: u64, cursor: Cursor, advance: f32, mut v: ui.View<Msg>) {
     let a = std.num.max(line.start, std.num.min(cursor.anchor, cursor.caret))
     let z = std.num.min(line.end, std.num.max(cursor.anchor, cursor.caret))
     if z > a {
-        let left = editor.column(source, line.start, a).to_f32() * advance
-        let w = editor.column(source, a, z).to_f32() * advance
+        let left = (editor.column(source, line.start, a) + pushed(list, a)).to_f32() * advance
+        let w = (editor.column(source, a, z) + pushed(list, z) - pushed(list, a)).to_f32() * advance
         let style = v.style(ui.Style { bg: .Some(ui.Color.srgb(220, 70, 96, 0.38)) })
         v.row("selection", ui.Box { h: .Fill, align: .Center }) { mut v =>
             v.spacer("indent", .Fixed(36.0 + left), .Fill)
@@ -69,7 +69,7 @@ priv fn overlay(source: str, line: editor.Row, index: u64, cursor: Cursor, advan
         }
     }
     if index == cursor.row {
-        let left = editor.column(source, line.start, cursor.caret).to_f32() * advance
+        let left = (editor.column(source, line.start, cursor.caret) + pushed(list, cursor.caret)).to_f32() * advance
         let ink = v.style(ui.Style { bg: .Some(grey(250)) })
         v.row("caret", ui.Box { h: .Fill, align: .Center }) { mut v =>
             v.spacer("indent", .Fixed(36.0 + left), .Fill)
@@ -86,6 +86,7 @@ priv fn draw_source(s: State, item: notebook.Cell, advance: f32, width: u64, mut
         cursor = .Some(Cursor { anchor: s.buffers[k].anchor, caret: at, row: editor.row_index(rows, at) })
     }
     let numbers = v.style(text(12.0, ui.FACE_MONO, grey(132)))
+    let muted = v.style(text(15.0, ui.FACE_MONO, grey(118)))
     let lexer = syntax.start(if item.kind == .Markdown { "" } else { "blood" })
     let spans: Vec<syntax.Span> = []
     let base: u64 = 0
@@ -108,6 +109,7 @@ priv fn draw_source(s: State, item: notebook.Cell, advance: f32, width: u64, mut
         let limit = if token < spans.len() && base + spans[token].start < row.end { token + 1 } else { token }
         if j < shown.from { continue }
         if cursor is .Some(c) && c.row == j { v.spacer(caret_key(c.caret), .Fixed(0.0), .Fixed(0.0)) }
+        let list = ghosts(s, item, row, width)
         v.stack("row-$j", ui.Box { h: .Fixed(ROW) }) { mut v =>
             v.row("tokens", ui.Box { h: .Fill, align: .Center }) { mut v =>
                 v.text_box("number", if first { "${row.number}" } else { "" }, .Fixed(36.0), .Hug, numbers)
@@ -117,9 +119,12 @@ priv fn draw_source(s: State, item: notebook.Cell, advance: f32, width: u64, mut
                     let w = editor.column(item.source, a, z).to_f32() * advance
                     let style = v.style(text(15.0, ui.FACE_MONO, token_ink(spans[t].tone)))
                     v.text_box("token-$t", item.source[a..z], .Fixed(w), .Hug, style)
+                    for g in list {
+                        if g.at > a && g.at == z { v.text_box("type-$t", g.text, .Fixed(g.cols.to_f32() * advance), .Hug, muted) }
+                    }
                 }
             }
-            if cursor is .Some(c) { overlay(item.source, row, j, c, advance, mut v) }
+            if cursor is .Some(c) { overlay(item.source, row, list, j, c, advance, mut v) }
         }
     }
     if shown.to < rows.len() { v.spacer("below", .Fill, .Fixed((rows.len() - shown.to).to_f32() * ROW)) }

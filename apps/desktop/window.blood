@@ -28,6 +28,21 @@ priv fn mix<T: ui.Stamp>(mut mark: u64, value: T) {
     mark = ui.stamp_mix(mark, ui.Stamp.stamp(value))
 }
 
+/// Pictures and previews hold megabytes, and this runs for every frame. Samples from the start,
+/// the end and along the way tell two compressed files apart. Short text is read in full.
+priv fn text_mark(value: str) -> u64 {
+    if value.len() <= 65536 { return ui.Stamp.stamp(value) }
+    let bytes = std.bytes.of_str(value)
+    let mark: u64 = 0
+    mix(mut mark, value.len())
+    let gap = (value.len() - 1024) / 32
+    for i in 0..33u64 {
+        let at = gap * i
+        for j in 0..128u64 { mix(mut mark, std.bytes.load_u64_le(bytes, at + j * 8)) }
+    }
+    mark
+}
+
 /// Identify everything that affects a cell's height. A frame carries the mark it was drawn
 /// with, so a height is only reused for the same content at the same width.
 priv fn cell_mark(s: State, i: u64, width: f32) -> u64 {
@@ -37,7 +52,7 @@ priv fn cell_mark(s: State, i: u64, width: f32) -> u64 {
     mix(mut mark, (item.kind == .Markdown, s.focused == item.id, s.raw.contains(item.id)))
     mix(mut mark, item.source)
     if item.output is .Some(out) {
-        mix(mut mark, out.text)
+        mix(mut mark, text_mark(out.text))
         mix(mut mark, (out.preview.is_empty(), out.drawing.is_empty(), out.ok))
         if preview_texture(s, item.id) is .Some(t) {
             mix(mut mark, (t.size.w.to_u64(), t.size.h.to_u64(), t.loaded && t.image.is_none()))

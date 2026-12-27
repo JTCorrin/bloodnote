@@ -90,7 +90,12 @@ priv fn output_view(s: State, i: u64, out: notebook.Output, small: ui.StyleId, m
     let width = (std.num.max(96.0, work_width(s, v.width()) - 296.0) / advance).to_u64()
     let room = std.num.max(120.0, work_width(s, v.width()) - 284.0)
     if !out.preview.is_empty() { show_frame(s, id, std.num.min(400.0, room), false, mut v) }
-    if !raw && rich is .Picture { show_picture(s, id, out.text.starts_with(SVG) && out.drawing.is_empty(), room, mut v); return }
+    if !raw && rich is .Picture {
+        let undrawn = if !out.text.starts_with(SVG) || !out.drawing.is_empty() { "" }
+            else if s.sketching && s.active == .Some(i) { "Drawing the picture…" } else { "Run the cell to draw this picture." }
+        show_picture(s, id, undrawn, room, mut v)
+        return
+    }
     if !raw && rich is .Sound(seconds) { sound_view(s, id, seconds, small, mut v); return }
     if !raw && rich is .Table(records) {
         draw_table(records, mut v)

@@ -7,7 +7,9 @@ priv fn smoke() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.
     let jobs = Vec.new_linear<compiler.Job>()
     defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
     let s = fresh(dir.path(), dir.path())
+    s.painter = std.sys.Process.self_path() ?? ""
     s.book.append(.Code, "std.sys.Stdio.write_out(\"hello\")?")
+    s.book.append(.Code, "\"image/svg+xml\\n<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20'/></svg>\"")
     update(mut s, .All, mut jobs)
     while s.active.is_some() { update(mut s, .Tick, mut jobs) }
     for i in 1..s.book.cells.len() {
@@ -18,6 +20,7 @@ priv fn smoke() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.
         if !out.ok { std.sys.Stdio.eprintln(out.text); return 1 }
         if i == 2 && out.text.trim() != "42" { return 1 }
         if i == 4 && out.text.trim() != "hello" { return 1 }
+        if i == 5 && decode_picture(out).is_none() { std.sys.Stdio.eprintln("The picture was not drawn."); return 1 }
     }
     update(mut s, .New, mut jobs)
     update(mut s, .CloseTab(0), mut jobs)

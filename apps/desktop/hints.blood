@@ -1,0 +1,225 @@
+namespace desktop
+
+/// Inferred types for one cell, valid only while its source is the one they were found for.
+priv struct Typed {
+    id: u64
+    source: str
+    /// Identifies the code that was checked, including the cells above.
+    stamp: u64
+    hints: Vec<execution.Hint>
+}
+
+priv struct Types {
+    known: Vec<Typed> = []
+    queue: Vec<u64> = []
+    /// When to look at the visible cells again. Zero means nothing is planned.
+    due: u64 = 0
+    frame: u64 = 0
+    generation: u64 = 0
+    probe: execution.Probe = execution.Probe {}
+    asked: u64 = 0
+    asked_stamp: u64 = 0
+    asked_source: str = ""
+}
+
+/// Long enough that a hint does not appear in the middle of a word.
+priv const PAUSE_NS: u64 = 600000000
+priv const LONGEST: u64 = 40
+
+/// A hint as drawn in one row.
+priv struct Ghost {
+    at: u64
+    text: str
+    cols: u64
+}
+
+priv fn typed_index(s: State, id: u64) -> Option<u64> {
+    for k in 0..s.types.known.len() { if s.types.known[k].id == id { return .Some(k) } }
+    .None
+}
+
+/// Hints never change where a line wraps, so they only use the room a row has left.
+priv fn ghosts(s: State, item: notebook.Cell, row: editor.Row, width: u64) -> Vec<Ghost> {
+    let result: Vec<Ghost> = []
+    if !s.settings.hints || item.kind == .Markdown { return result }
+    let .Some(k) = typed_index(s, item.id) else { return result }
+    if s.types.known[k].hints.is_empty() || s.types.known[k].source != item.source { return result }
+    let used = editor.column(item.source, row.start, row.end)
+    let room = if width > used { width - used } else { 0 }
+    for h in s.types.known[k].hints {
+        if h.at <= row.start || h.at > row.end { continue }
+        let cols = editor.column(h.text, 0, h.text.len())
+        let text = h.text.clone()
+        let most = std.num.min(room, LONGEST)
+        if cols > most {
+            if most < 6 { break }
+            let whole = editor.Row { start: 0, end: h.text.len(), number: 1 }
+            text = "${h.text[0..editor.offset(h.text, whole, most - 1)]}…"
+            cols = most
+        }
+        room -= cols
+        result.push(Ghost { at: h.at, text: move text, cols })
+    }
+    move result
+}
+
+/// Columns that hints take up before a place in the source. A caret right after a name stays
+/// next to the name.
+priv fn pushed(list: Vec<Ghost>, at: u64) -> u64 {
+    let total: u64 = 0
+    for g in list { if g.at < at { total += g.cols } }
+    total
+}
+
+/// The column in the source for a column on the screen. A click on a hint means its name.
+priv fn source_column(source: str, row: editor.Row, list: Vec<Ghost>, column: u64) -> u64 {
+    let extra: u64 = 0
+    for g in list {
+        let name = editor.column(source, row.start, g.at)
+        if column <= name + extra { break }
+        if column < name + extra + g.cols { return name }
+        extra += g.cols
+    }
+    column - extra
+}
+
+/// Keep hints next to their names while the text around them changes. One inside the change goes.
+priv fn shift_hints(mut s: State, id: u64, before: str, after: str) {
+    let k = typed_index(s, id) ?? { return }
+    if s.types.known[k].source != before { return }
+    let most = std.num.min(before.len(), after.len())
+    let head: u64 = 0
+    while head < most && before.byte(head) == after.byte(head) { head += 1 }
+    let tail: u64 = 0
+    while tail < most - head && before.byte(before.len() - 1 - tail) == after.byte(after.len() - 1 - tail) { tail += 1 }
+    let kept: Vec<execution.Hint> = []
+    for h in s.types.known[k].hints {
+        if h.at + tail >= before.len() { kept.push(execution.Hint { at: h.at + after.len() - before.len(), text: h.text.clone() }) }
+        else if h.at <= head { kept.push(execution.Hint { at: h.at, text: h.text.clone() }) }
+    }
+    s.types.known[k].hints = move kept
+    s.types.known[k].source = after.clone()
+}
+
+priv fn learn(mut s: State, id: u64, stamp: u64, source: str, move hints: Vec<execution.Hint>) {
+    if typed_index(s, id) is .Some(k) { let _ = try s.types.known.swap_remove(k) }
+    s.types.known.push(Typed { id, source: source.clone(), stamp, hints: move hints })
+}
+
+priv fn forget_types(mut s: State, mut probes: Vec<compiler.Job>) needs { std.sys.Process } {
+    compiler.stop(mut probes)
+    s.types = Types { generation: s.generation }
+}
+
+/// Check one visible cell at a time, in a process of its own, while nothing else runs.
+/// Returns whether the page changed.
+priv fn poll_types(mut s: State, mut probes: Vec<compiler.Job>) -> bool
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if !s.settings.hints || !s.trusted || s.types.generation != s.generation {
+        let shown = !s.types.known.is_empty()
+        if shown || !probes.is_empty() || s.types.generation != s.generation { forget_types(mut s, mut probes) }
+        return shown
+    }
+    let now = std.perf.now_ns()
+    if !probes.is_empty() {
+        let .Some(out) = compiler.poll(mut probes) else { return false }
+        if out.elapsed_ms > 2000 { note(mut s.journal, "Slow: working out types took ${out.elapsed_ms} ms, in the background") }
+        let i = index_of_cell(s, s.types.asked) ?? { return false }
+        // The text moved on. The pause after that edit asks again.
+        if s.book.cells[i].source != s.types.asked_source { return false }
+        let found = execution.hints(s.types.probe, out.text)
+        // Code that does not load yet says nothing about types. Keep what was known.
+        if found.is_empty() && !out.text.contains("trait_impl") && typed_index(s, s.types.asked) is .Some(k)
+            && s.types.known[k].source == s.types.asked_source {
+            s.types.known[k].stamp = s.types.asked_stamp
+            return false
+        }
+        let source = s.types.asked_source.clone()
+        let id = s.types.asked
+        let stamp = s.types.asked_stamp
+        learn(mut s, id, stamp, source, move found)
+        return true
+    }
+    if s.types.frame != s.observed_frame {
+        s.types.frame = s.observed_frame
+        if s.types.due == 0 { s.types.due = now + PAUSE_NS / 2 }
+    }
+    if s.active.is_some() { return false }
+    if s.types.due != 0 && now >= s.types.due {
+        s.types.due = 0
+        s.types.queue.clear()
+        // The queue is taken from its end, so the first cell goes in last.
+        for k in 0..s.book.cells.len() {
+            let i = s.book.cells.len() - 1 - k
+            let id = s.book.cells[i].id
+            let far = s.window is .Some(w) && w.generation == s.generation && w.places.lookup(id) is .Some(p) && p.far
+            if !far && s.book.cells[i].kind != .Markdown { s.types.queue.push(id) }
+        }
+    }
+    loop {
+        let id = s.types.queue.pop() ?? { return false }
+        let i = index_of_cell(s, id) ?? { continue }
+        let probe = execution.probe(s.book, i)
+        let stamp = ui.Stamp.stamp(probe.source)
+        let source = s.book.cells[i].source.clone()
+        if typed_index(s, id) is .Some(k) && s.types.known[k].stamp == stamp && s.types.known[k].source == source { continue }
+        if probe.source.is_empty() { learn(mut s, id, stamp, source, []); continue }
+        let dir = std.path.join(s.scratch, "types")
+        let plan = execution.Plan { source: probe.source.clone(), verb: "types", origins: [] }
+        let job = compiler.start(dir, move plan) ?? {
+            note(mut s.journal, "Working out types failed to start")
+            s.types.queue.clear()
+            return false
+        }
+        probes.push_linear(move job)
+        s.types.probe = move probe
+        s.types.asked = id
+        s.types.asked_stamp = stamp
+        s.types.asked_source = move source
+        return false
+    }
+}
+
+test "hints appear after a pause, follow edits and leave the source and the clicks alone" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-types")?
+        defer dir.close_quiet()
+        let probes = Vec.new_linear<compiler.Job>()
+        defer probes.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let s = fresh(dir.path(), dir.path())
+        let source = "let n = double(4)\nlet s = \"a\"\nn"
+        s.book.append(.Code, source.clone())
+        let last = s.book.cells.len() - 1
+        let id = s.book.cells[last].id
+        s.types.due = 1
+        let begun = std.perf.now_ns()
+        while typed_index(s, id).is_none() && std.perf.now_ns() - begun < 30000000000 { let _ = poll_types(mut s, mut probes) }
+        let first = editor.rows(source, 80)[0]
+        let shown = ghosts(s, s.book.cells[last], first, 80)
+        assert shown.len() == 1 && shown[0].text == ": u64" && shown[0].at == 5
+        assert s.book.cells[last].source == source
+        // `let n: u64 = double(4)`: the caret stays by the name, and clicks land where they look.
+        assert pushed(shown, 5) == 0 && pushed(shown, 6) == 5
+        assert source_column(source, first, shown, 5) == 5 && source_column(source, first, shown, 8) == 5
+        assert source_column(source, first, shown, 10) == 5 && source_column(source, first, shown, 11) == 6
+        // A narrow page shortens a hint or leaves it out.
+        assert ghosts(s, s.book.cells[last], first, 19).is_empty()
+        // Text typed before a name moves its hint. A name being retyped loses it.
+        let edited = "// note\n$source"
+        shift_hints(mut s, id, source, edited)
+        s.book.edit(last, edited.clone())
+        let moved = editor.rows(edited, 80)[1]
+        assert ghosts(s, s.book.cells[last], moved, 80)[0].at == 13
+        s.book.edit(last, "other")
+        assert ghosts(s, s.book.cells[last], editor.rows("other", 80)[0], 80).is_empty()
+        s.book.edit(last, edited.clone())
+        s.settings.hints = false
+        assert ghosts(s, s.book.cells[last], moved, 80).is_empty()
+        assert poll_types(mut s, mut probes) && s.types.known.is_empty()
+        // Code from someone else is not even checked before it is trusted.
+        s.settings.hints = true
+        s.trusted = false
+        s.types.due = 1
+        assert !poll_types(mut s, mut probes) && probes.is_empty()
+    }
+}

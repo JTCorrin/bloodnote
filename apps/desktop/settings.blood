@@ -1,0 +1,112 @@
+namespace desktop
+
+/// Kept outside the notebooks. A missing or damaged file means the defaults. Never put a key or
+/// a password here: the file is plain text.
+@derive(std.Json, Copy)
+priv struct Settings {
+    /// Show the types Blood works out, in grey, next to names without one.
+    hints: bool = true
+}
+
+priv fn settings_file(home: str) -> str needs { std.sys.Env } {
+    std.path.join(private_folder(home, "Library/Application Support/Bloodnote", "XDG_CONFIG_HOME", ".config"), "settings.json")
+}
+
+priv fn load_settings(path: str) -> Settings needs { std.sys.Fs } {
+    let source = std.sys.Fs.read_text(path) ?? { return Settings {} }
+    std.json.decode<Settings>(source) ?? Settings {}
+}
+
+priv fn keep_settings(mut s: State) needs { std.sys.Fs } {
+    // Tests have no settings file.
+    if s.settings_path.is_empty() { return }
+    std.sys.Fs.make_dir_all(std.path.parent(s.settings_path) ?? ".") ?? { s.status = "Could not save the settings."; return }
+    let text = std.json.encode(s.settings)
+    std.sys.Fs.write_atomic(s.settings_path, std.bytes.of_str(text)) ?? { s.status = "Could not save the settings." }
+}
+
+@derive(Copy, Eq)
+priv enum Panel { Settings, Logs }
+
+/// A titled panel in the middle of the window. Escape or a click outside closes it.
+priv fn sheet(key: str, title: str, width: f32, mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    cover(key, 0.6, mut v) { mut v =>
+        v.col("place", ui.Box.fill()) { mut v =>
+            v.spacer("top", .Fixed(0.0), .Fill)
+            v.row("line", ui.Box { h: .Hug }) { mut v =>
+                v.spacer("left", .Fill, .Fixed(0.0))
+                v.col("panel", ui.Box { style: panel_style(mut v, 20.0), w: .Fixed(width), h: .Hug, gap: 14.0 }) { mut v =>
+                    v.describe_dialog()
+                    v.row("head", ui.Box { align: .Center }) { mut v =>
+                        v.text("title", title, v.style(text(16.0, ui.FACE_SEMIBOLD, grey(241))))
+                        v.space()
+                        action(mut v, "close", "Close", .KeepFile)
+                    }
+                    body(mut v)
+                }
+                v.spacer("right", .Fill, .Fixed(0.0))
+            }
+            v.spacer("bottom", .Fixed(0.0), .Fill)
+        }
+    }
+}
+
+priv fn settings_panel(s: State, mut v: ui.View<Msg>) {
+    sheet("settings", "Settings", 480.0, mut v) { mut v =>
+        let label = v.style(text(14.0, ui.FACE_SEMIBOLD, grey(232)))
+        let body = v.style(text(13.0, ui.FACE_REGULAR, grey(186)))
+        let on = s.settings.hints
+        let pill = v.style(ui.Style { bg: .Some(if on { ui.Color.srgb(192, 34, 45, 1.0) } else { grey(58) }), radius: 4.0,
+            pad: ui.Insets.xy(12.0, 5.0), ..text(12.0, ui.FACE_SEMIBOLD, grey(255)) })
+        v.row("types", ui.Box { align: .Center, gap: 14.0 }) { mut v =>
+            v.col("about", ui.Box { gap: 4.0 }) { mut v =>
+                v.text("label", "Show inferred types", label)
+                v.text("note", "Adds the type Blood worked out, in grey, after names without one. It is never part of your code.", body)
+            }
+            v.toggle_on_styled("switch", if on { "On" } else { "Off" }, on, pill) { next => .SetHints(next) }
+        }
+    }
+}
+
+priv fn logs_panel(s: State, mut v: ui.View<Msg>) {
+    let width = std.num.min(820.0, v.width() - 80.0)
+    let height = std.num.max(160.0, v.height() - 330.0)
+    sheet("logs", "Logs", width, mut v) { mut v =>
+        let body = v.style(text(13.0, ui.FACE_REGULAR, grey(186)))
+        let mono = v.style(text(12.0, ui.FACE_MONO, grey(206)))
+        let warn = v.style(text(12.0, ui.FACE_MONO, ui.Color.srgb(240, 186, 128, 1.0)))
+        v.text("note", "What the app has been doing, newest first. It leaves out your code, results and notebook names.", body)
+        v.scroll("lines", ui.Box { h: .Fixed(height) }) { mut v =>
+            v.col("list", ui.Box { gap: 3.0 }) { mut v =>
+                let count = s.journal.lines.len()
+                if count == 0 { v.text("empty", "Nothing yet.", body) }
+                for i in 0..count {
+                    let line = s.journal.lines[count - 1 - i]
+                    let odd = line.contains("Slow: ") || line.contains("did not close") || line.contains("failed")
+                    v.text("line-$i", line, if odd { warn } else { mono })
+                }
+            }
+        }
+        v.text("path", if s.journal.path.is_empty() { "Kept in memory only" } else { s.journal.path }, mono)
+        v.row("choices", ui.Box { align: .Center }) { mut v =>
+            v.text("after", "After a freeze, reopen the app: the log says where it stopped.", body)
+            v.space()
+            action(mut v, "copy", "Copy log", .CopyLogs)
+        }
+    }
+}
+
+test "settings survive a restart and a damaged file falls back to the defaults" {
+    provide { std.sys.MemFs } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        assert load_settings("/home/me/settings.json").hints
+        s.settings_path = "/home/me/settings.json"
+        s.settings.hints = false
+        keep_settings(mut s)
+        assert !load_settings(s.settings_path).hints
+        std.sys.write_text(s.settings_path, "{}")?
+        assert load_settings(s.settings_path).hints
+        std.sys.write_text(s.settings_path, "{\"hints\":")?
+        assert load_settings(s.settings_path).hints
+    }
+}

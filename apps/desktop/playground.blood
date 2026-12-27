@@ -140,7 +140,7 @@ priv fn sync_textures(mut s: State, mut sh: ui.Window) -> bool needs { ui.Window
         let wanted = s.play.drawer == c.id || (!far && loaded < TEXTURE_LIMIT)
         if wanted { loaded += 1 }
         let snapshot = !out.preview.is_empty()
-        let stamp = if snapshot { ui.Stamp.stamp(out.preview) } else { ui.Stamp.stamp(out.text) ^ ui.Stamp.stamp(out.drawing) }
+        let stamp = if snapshot { text_mark(out.preview) } else { text_mark(out.text) ^ text_mark(out.drawing) }
         let old: Option<PreviewTexture> = for k in 0..s.play.textures.len() {
             let t = s.play.textures[k]
             if t.generation == s.generation && t.id == c.id { break .Some(s.play.textures.swap_remove(k) ?? { return false }) }
