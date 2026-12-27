@@ -73,7 +73,7 @@ priv fn output_view(s: State, i: u64, out: notebook.Output, small: ui.StyleId, m
         if !(rich is .Plain) {
             action(mut v, "raw", if raw { "Preview" } else { "Raw text" }, .Raw(id))
         }
-        action(mut v, "copy-output", if out.ok { "Copy output" } else { "Copy error" },
+        icon_action(mut v, "copy-output", .Copy, if out.ok { "Copy output" } else { "Copy error" },
             .Copy { index: i, output: true })
     }
     let advance = std.num.max(6.0, v.measure_text("0000000000", ui.Font.sized(14.0, ui.FACE_MONO)) / 10.0)

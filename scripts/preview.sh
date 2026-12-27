@@ -3,7 +3,7 @@
 set -euo pipefail
 export HOME="$RUNNER_TEMP/preview-home"
 mkdir -p "$HOME"
-"$RUNNER_TEMP"/Blood-Notes-*-linux-x86_64/blood-notes &
+"$RUNNER_TEMP"/Bloodnote-*-linux-x86_64/bloodnote &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
 sleep 5
@@ -12,13 +12,13 @@ import -window root "$RUNNER_TEMP/preview.png"
 # The expression in the starter notebook should produce 42 when clicked.
 xdotool mousemove 259 327 click 1
 for n in {1..30}; do
-  if grep -q '"42"' "$HOME/Blood Notes/Notes 1.bnotes" 2>/dev/null; then break; fi
+  if grep -q '"42"' "$HOME/Bloodnote/Notes 1.bnotes" 2>/dev/null; then break; fi
   sleep 1
 done
 import -window root "$RUNNER_TEMP/preview.png"
-grep -q '"42"' "$HOME/Blood Notes/Notes 1.bnotes"
+grep -q '"42"' "$HOME/Bloodnote/Notes 1.bnotes"
 # Exercise focus, the native clipboard, multiline replacement and undo.
-window=$(xdotool search --name 'Blood Notes' | head -1)
+window=$(xdotool search --name 'Bloodnote' | head -1)
 xdotool windowfocus "$window"
 # Inspect the call, jump to its definition and copy the selected source line.
 xdotool mousemove 303 359 click 1
@@ -37,7 +37,7 @@ printf 'double(\n    23\n)' | xclip -selection clipboard
 xdotool key --delay 100 ctrl+a ctrl+v
 sleep 2
 import -window root "$RUNNER_TEMP/editing.png"
-file="$HOME/Blood Notes/Notes 1.bnotes"
+file="$HOME/Bloodnote/Notes 1.bnotes"
 python3 - "$file" <<'PY'
 import json, sys
 cell = json.load(open(sys.argv[1]))['cells'][2]
@@ -122,17 +122,17 @@ xdotool mousemove 390 283 click 1
 printf 'fn attempt() {}' | xclip -selection clipboard
 xdotool key --delay 100 ctrl+a ctrl+v
 sleep 1
-practice="$HOME/Blood Notes/Notes 2.bnotes"
+practice="$HOME/Bloodnote/Notes 2.bnotes"
 import -window root "$RUNNER_TEMP/exercise.png"
 grep -q 'fn attempt' "$practice"
-xdotool mousemove 753 250 click 1
+xdotool mousemove 734 250 click 1
 sleep 1
 grep -q 'fn double' "$practice"
 xdotool key ctrl+z
 sleep 1
 grep -q 'fn attempt' "$practice"
 # Search the offline reference, then copy the matching example.
-xdotool mousemove 866 42 click 1
+xdotool mousemove 826 42 click 1
 sleep 0.5
 xdotool mousemove 320 95 click 1
 xdotool type --delay 70 'parse_u64'
@@ -143,14 +143,14 @@ sleep 0.5
 timeout 5 xclip -selection clipboard -o > "$RUNNER_TEMP/example.txt"
 grep -Fx 'std.num.parse_u64("later") ?? 5' "$RUNNER_TEMP/example.txt"
 # Return to the first tab and export its complete notebook.
-xdotool mousemove 866 42 click 1
+xdotool mousemove 826 42 click 1
 sleep 0.5
 xdotool mousemove 310 85 click 1
 sleep 0.5
-xdotool mousemove 770 42 click 1
+xdotool mousemove 726 42 click 1
 sleep 1
-grep -q 'double(5)' "$HOME/Blood Notes/Notes 1.md"
-grep -q 'unbound_name' "$HOME/Blood Notes/Notes 1.md"
+grep -q 'double(5)' "$HOME/Bloodnote/Notes 1.md"
+grep -q 'unbound_name' "$HOME/Bloodnote/Notes 1.md"
 # Find a literal, select it in the source and verify the clipboard.
 xdotool key ctrl+f
 sleep 0.5
@@ -175,10 +175,34 @@ xdotool key ctrl+v
 sleep 0.5
 xdotool key ctrl+Return
 for n in {1..30}; do
-  if grep -q '"ok":true' "$HOME/Blood Notes/Notes 3.bnotes" 2>/dev/null; then break; fi
+  if grep -q '"ok":true' "$HOME/Bloodnote/Notes 3.bnotes" 2>/dev/null; then break; fi
   sleep 1
 done
 import -window root "$RUNNER_TEMP/table.png"
 xdotool mousemove 985 204 click 1
 sleep 0.5
 timeout 5 xclip -selection clipboard -o | grep -Fx '[{"item":"Notebook","count":2},{"item":"Pen","count":4}]'
+# Rename the actual file, create a workspace, then drag the renamed notebook into it.
+xdotool mousemove 268 744 click 1
+sleep 0.6
+printf 'Tables' | xclip -selection clipboard
+xdotool key --delay 100 ctrl+a ctrl+v Return
+sleep 1
+import -window root "$RUNNER_TEMP/workspace-rename.png"
+test -f "$HOME/Bloodnote/Tables.bnotes"
+test ! -e "$HOME/Bloodnote/Notes 3.bnotes"
+xdotool mousemove 174 115 click 1
+sleep 0.6
+printf 'Practice' | xclip -selection clipboard
+xdotool key --delay 100 ctrl+v Return
+sleep 1
+import -window root "$RUNNER_TEMP/workspace-create.png"
+test -d "$HOME/Bloodnote/Practice"
+xdotool mousemove 85 274 mousedown 1 sleep 0.2 mousemove 80 220 sleep 0.3 mousemove 80 154
+sleep 0.5
+import -window root "$RUNNER_TEMP/workspace-drag.png"
+xdotool mouseup 1
+sleep 1
+import -window root "$RUNNER_TEMP/workspace.png"
+grep -q 'Notebook' "$HOME/Bloodnote/Practice/Tables.bnotes"
+test ! -e "$HOME/Bloodnote/Tables.bnotes"

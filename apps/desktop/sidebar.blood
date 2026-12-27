@@ -1,0 +1,113 @@
+namespace desktop
+
+priv fn file_row(s: State, key: str, file: str, move msg: Msg, mut v: ui.View<Msg>) {
+    let current = s.file == file
+    let style = v.style(ui.Style {
+        bg: .Some(if current { grey(41) } else { grey(24) }), hover_bg: .Some(grey(50)), radius: 4.0,
+        ..text(12.0, ui.FACE_SEMIBOLD, if current { grey(244) } else { grey(186) })
+    })
+    v.button_box(key, storage.stem(file), .Fill, .Fixed(25.0), style, move msg)
+    v.on_drag { ev => .Some(.DragFile { file: file.clone(), event: ev }) }
+}
+
+priv fn workspace_files(s: State, space: str, mut v: ui.View<Msg>) {
+    let files = s.org.library.files
+    for i in 0..files.len() {
+        if storage.workspace(files[i]) == space {
+            file_row(s, "file-$i", files[i], .Open(i), mut v)
+        }
+    }
+    if !files.contains(s.file) && storage.workspace(s.file) == space {
+        file_row(s, "draft", s.file, .Tab(s.current), mut v)
+    }
+}
+
+priv fn space_label(space: str) -> str {
+    if space.is_empty() { "Notebooks" } else { space.clone() }
+}
+
+priv fn workspace_header(s: State, key: str, space: str, expanded: bool, move msg: Msg, mut v: ui.View<Msg>) {
+    let over = s.org.drop is .Some(dest) && dest == space
+    let style = v.style(ui.Style { bg: .Some(if over { ui.Color.srgb(106, 34, 41, 1.0) } else { grey(18) }),
+        hover_bg: .Some(if over { ui.Color.srgb(106, 34, 41, 1.0) } else { grey(35) }), radius: 4.0 })
+    let label = space_label(space)
+    v.row(key, ui.Box { style, align: .Center, h: .Fixed(25.0) }) { mut v =>
+        v.canvas("chevron", ui.Size { w: 18.0, h: 14.0 }) { mut c, _ =>
+            if expanded {
+                line(mut c, 4.0, 5.0, 8.0, 9.0)
+                line(mut c, 8.0, 9.0, 12.0, 5.0)
+            } else {
+                line(mut c, 6.0, 3.0, 10.0, 7.0)
+                line(mut c, 10.0, 7.0, 6.0, 11.0)
+            }
+        }
+        v.text("label", label, v.style(text(13.0, ui.FACE_SEMIBOLD, grey(207))))
+    }
+    v.on_click(move msg)
+    v.describe_click_label(if expanded { "Collapse $label" } else { "Expand $label" })
+}
+
+priv fn workspace_group(s: State, key: str, space: str, mut v: ui.View<Msg>) {
+    let expanded = !s.org.collapsed.contains(space)
+    v.col(key, ui.Box { gap: 5.0 }) { mut v =>
+        workspace_header(s, "header", space, expanded, .ToggleSpace(space.clone()), mut v)
+        if expanded { workspace_files(s, space, mut v) }
+    }
+}
+
+priv fn sidebar(s: State, mut v: ui.View<Msg>) {
+    v.row("label", ui.Box { align: .Center, h: .Fixed(25.0) }) { mut v =>
+        v.text("workspaces", "WORKSPACES", v.style(text(12.0, ui.FACE_MONO, grey(165))))
+        v.space()
+        icon_action(mut v, "add-workspace", .Plus, "", .Organize(.Create))
+    }
+    v.scroll("files", ui.Box { h: .Fill }) { mut v =>
+        v.col("list", ui.Box { gap: 5.0 }) { mut v =>
+            for i in 0..s.org.library.spaces.len() {
+                workspace_group(s, "space-$i", s.org.library.spaces[i], mut v)
+            }
+            workspace_group(s, "root", "", mut v)
+        }
+    }
+    workspace_header(s, "course", storage.LEARN, s.lessons_open, .ToggleLessons, mut v)
+    if s.lessons_open {
+        v.scroll("lessons", ui.Box { h: .Fill }) { mut v =>
+            v.col("topics", ui.Box { gap: 5.0 }) { mut v =>
+                workspace_files(s, storage.LEARN, mut v)
+                for i in 0..s.lessons.len() {
+                    action(mut v, "lesson-$i", s.lessons[i], .Learn(i))
+                }
+            }
+        }
+    }
+}
+
+priv fn organizer_panel(s: State, panel: LibraryAction, mut v: ui.View<Msg>) {
+    if panel == .Move {
+        v.row("move", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            v.label("Move to")
+            v.scroll("targets", ui.Box { h: .Fixed(86.0) }) { mut v =>
+                v.col("choices", ui.Box { gap: 4.0 }) { mut v =>
+                    action(mut v, "root", space_label(""), .MoveTo(""))
+                    action(mut v, "course", storage.LEARN, .MoveTo(storage.LEARN))
+                    for i in 0..s.org.library.spaces.len() {
+                        let space = s.org.library.spaces[i]
+                        action(mut v, "space-$i", space, .MoveTo(space.clone()))
+                    }
+                }
+            }
+            action(mut v, "dismiss", "Cancel", .ClosePanel)
+        }
+        return
+    }
+    let rename = panel == .Rename
+    v.row("organize", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        v.label(if rename { "Filename" } else { "New workspace" })
+        v.field("entry", if rename { "Notebook name" } else { "Workspace name" }, s.org.draft,
+            ui.FieldSpec {}) { move name => .Draft(move name) }
+        v.on_key(.Enter, ui.Mods {}, .ApplyName)
+        if rename { v.label(".bnotes") }
+        action(mut v, "apply", if rename { "Rename" } else { "Create" }, .ApplyName)
+        action(mut v, "dismiss", "Cancel", .ClosePanel)
+    }
+}

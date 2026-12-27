@@ -169,3 +169,24 @@ test "deleting a selected last cell moves selection back and an empty notebook c
         assert_insert_at(scene, cells, 0, 0)
     }
 }
+
+test "workspace hit testing follows the sidebar including collapsed targets" {
+    let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+    s.org.library.spaces.push("Practice")
+    s.org.library.files.push("Practice/Example.bnotes")
+    let _ = s.org.collapsed.insert("Practice")
+    let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+    scene.prefer(.Instant)
+    let host = ui.FakeShell {}
+    let rail = ui.key("window").child("sidebar")
+    let list = rail.child("files").child("list")
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(list.child("space-0").child("file-0")).is_none()
+    let custom = scene.rect_of(list.child("space-0")) ?? ui.Rect.zero()
+    let root = scene.rect_of(list.child("root")) ?? ui.Rect.zero()
+    let course = scene.rect_of(rail.child("course")) ?? ui.Rect.zero()
+    assert destination(scene, s, custom.x + 5.0, custom.y + 5.0) == .Some("Practice")
+    assert destination(scene, s, root.x + 5.0, root.y + 5.0) == .Some("")
+    assert destination(scene, s, course.x + 5.0, course.y + 5.0) == .Some(storage.LEARN)
+    assert destination(scene, s, 450.0, root.y + 5.0).is_none()
+}

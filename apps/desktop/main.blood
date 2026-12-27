@@ -5,6 +5,8 @@ priv enum Msg {
     Inspect { index: u64 }, HideInspection, Jump { origin: execution.Origin },
     Find, HideFind, FindText { query: str }, StepMatch { back: bool }, GoToMatch,
     Tab { index: u64 }, CloseTab { index: u64 },
+    Organize { action: LibraryAction }, Draft { name: str }, ApplyName, ClosePanel,
+    MoveTo { space: str }, ToggleSpace { space: str }, DragFile { file: str, event: ui.DragEvent },
     Open { index: u64 }, Title { text: str }, Insert { at: u64, kind: notebook.Kind },
     Delete { index: u64 }, Up { index: u64 }, Down { index: u64 },
     RenderMarkdown { id: u64 }, Copy { index: u64, output: bool },
@@ -21,7 +23,7 @@ priv struct State {
     scratch: str
     tabs: Vec<Tab> = []
     current: u64 = 0
-    files: Vec<str> = []
+    org: Organizer = Organizer {}
     status: str = "Ready"
     inspecting: bool = false
     inspection: Option<Inspection> = .None
@@ -51,13 +53,6 @@ priv struct State {
     generation: u64 = 0
 }
 
-priv fn library(folder: str) -> Vec<str> needs { std.sys.Fs } {
-    let entries = std.sys.Fs.list(folder) ?? []
-    let names = [e.name.clone() for e in entries if e.name.ends_with(".bnotes")]
-    names.sort()
-    names
-}
-
 priv fn save(mut s: State) -> bool needs { std.sys.Fs } {
     let path = std.path.join(s.folder, s.file)
     if s.backup_needed {
@@ -73,19 +68,19 @@ priv fn save(mut s: State) -> bool needs { std.sys.Fs } {
     }
     s.status = "Saved"
     s.dirty = false
-    s.files = library(s.folder)
+    s.org.library = storage.scan(s.folder)
     true
 }
 
 priv fn fresh(folder: str, scratch: str) -> State needs { std.sys.Fs } {
-    let files = library(folder)
+    let library = storage.scan(folder)
     let lessons: Vec<str> = []
     for i in 0..notebook.LESSONS { lessons.push(notebook.lesson(i).title.clone()) }
-    let id = files.len() + 1
-    while files.contains("Notes $id.bnotes") { id += 1 }
+    let id = library.files.len() + 1
+    while library.files.contains("Notes $id.bnotes") { id += 1 }
     State {
         book: notebook.starter(), folder: folder.clone(), scratch: scratch.clone(),
-        file: "Notes $id.bnotes", files: move files, lessons: move lessons, trusted: true,
+        file: "Notes $id.bnotes", org: Organizer { library: move library }, lessons: move lessons, trusted: true,
     }
 }
 
@@ -151,12 +146,25 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
     if s.confirm.is_some() && !(msg is .Confirm | .Dismiss | .Cancel) { return }
     match move msg {
         .Tick | .Copy { .. } | .ToggleLessons => return
+        .Organize(_) | .DragFile { .. } => return
+        .Draft(name) => { s.org.draft = move name; return }
+        .ApplyName => { apply_name(mut s); return }
+        .ClosePanel => { s.org.panel = .None; return }
+        .MoveTo(space) => {
+            let from = s.file.clone()
+            move_file(mut s, from, space)
+            return
+        }
+        .ToggleSpace(space) => {
+            if !s.org.collapsed.insert(space.clone()) { let _ = s.org.collapsed.remove(space) }
+            return
+        }
         .Export => {
             let name = storage.export_markdown(s.folder, s.file, s.book) ?? {
                 s.status = "Could not export Markdown. Check folder permissions."
                 return
             }
-            s.status = "Exported ~/Blood Notes/$name"
+            s.status = "Exported ${s.folder}/$name"
             return
         }
         .Raw(id) => {
@@ -257,7 +265,7 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, ui.WindowH
     let dir = std.r#test.TempDir.with_prefix("blood-notes") ?? { return 1 }
     defer dir.close_quiet()
     let home = std.sys.Env.var("HOME") ?? "."
-    let folder = std.path.join(home, "Blood Notes")
+    let folder = storage.library_folder(home) ?? { return 1 }
     std.sys.Fs.make_dir_all(folder) ?? { return 1 }
     let jobs = Vec.new_linear<compiler.Job>()
     defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
@@ -274,6 +282,10 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, ui.WindowH
         let generation = s.generation
         for msg in move messages {
             if s.generation != generation { break }
+            if msg is .DragFile { file, event } {
+                drag_file(mut s, mut runner, file, event)
+                continue
+            }
             update(mut s, move msg, mut jobs)
         }
         if s.active.is_some() { update(mut s, .Tick, mut jobs) }
@@ -290,10 +302,14 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, ui.WindowH
 }
 
 priv fn shell(_s: State, mut sh: ui.app.Shell<u64, Msg>) {
-    sh.window(1, "Blood Notes", 1080.0, 780.0)
+    sh.window(1, "Bloodnote", 1080.0, 780.0)
 }
 
 priv fn receive(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    if msg is .Organize(action) {
+        if s.active.is_none() && s.confirm.is_none() { open_organizer(mut s, action, mut cmds) }
+        return
+    }
     if msg is .Focus(target) { cmds.focus(target); return }
     if msg is .Jump(origin) {
         if s.active.is_none() && s.confirm.is_none() { jump_line(mut s, origin, mut cmds) }

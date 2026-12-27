@@ -38,35 +38,6 @@ priv fn insert_bar(at: u64, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn lesson_list(s: State, mut v: ui.View<Msg>) {
-    let style = v.style(ui.Style { hover_bg: .Some(grey(35)), radius: 4.0 })
-    v.row("course", ui.Box { style, align: .Center, h: .Fixed(25.0) }) { mut v =>
-        v.text("label", "LEARN BLOOD", v.style(text(12.0, ui.FACE_MONO, grey(183))))
-        v.space()
-        v.canvas("chevron", ui.Size { w: 18.0, h: 14.0 }) { mut c, _ =>
-            let stroke = ui.canvas.StrokeStyle { width: 1.5, ink: grey(183) }
-            if s.lessons_open {
-                c.line(ui.canvas.Pt.new(4.0, 5.0), ui.canvas.Pt.new(8.0, 9.0), stroke)
-                c.line(ui.canvas.Pt.new(8.0, 9.0), ui.canvas.Pt.new(12.0, 5.0), stroke)
-            } else {
-                c.line(ui.canvas.Pt.new(6.0, 3.0), ui.canvas.Pt.new(10.0, 7.0), stroke)
-                c.line(ui.canvas.Pt.new(10.0, 7.0), ui.canvas.Pt.new(6.0, 11.0), stroke)
-            }
-        }
-    }
-    v.on_click(.ToggleLessons)
-    v.describe_click_label(if s.lessons_open { "Collapse Learn Blood" } else { "Expand Learn Blood" })
-    if s.lessons_open {
-        v.scroll("lessons", ui.Box { h: .Fill }) { mut v =>
-            v.col("topics", ui.Box { gap: 5.0 }) { mut v =>
-                for i in 0..s.lessons.len() {
-                    action(mut v, "lesson-$i", s.lessons[i], .Learn(i))
-                }
-            }
-        }
-    }
-}
-
 priv fn cell(s: State, i: u64, mut v: ui.View<Msg>) {
     let item = s.book.cells[i]
     let busy = s.active is .Some(k) && k == i
@@ -99,7 +70,7 @@ priv fn cell(s: State, i: u64, mut v: ui.View<Msg>) {
             if item.kind == .Code && s.book.exercise(id) is .Some(original) && original != item.source {
                 action(mut v, "reset", "Reset cell", .Reset(i))
             }
-            action(mut v, "copy-source", "Copy source", .Copy { index: i, output: false })
+            icon_action(mut v, "copy-source", .Copy, "Copy source", .Copy { index: i, output: false })
             if i > 0 { action(mut v, "up", "↑", .Up(i)) }
             if i + 1 < s.book.cells.len() { action(mut v, "down", "↓", .Down(i)) }
             action(mut v, "delete", "Delete", .Delete(i))
@@ -119,40 +90,33 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
     v.key(.Char('n'), ui.Mods { cmd: true }, .New)
     v.key(.Enter, ui.Mods { cmd: true, shift: true }, .All)
     v.key(.Char('f'), ui.Mods { cmd: true }, .Find)
-    v.key(.Escape, ui.Mods {}, if s.finding && s.active.is_none() && s.confirm.is_none() { Msg.HideFind } else { Msg.Cancel })
+    v.key(.Escape, ui.Mods {}, if s.org.panel.is_some() && s.active.is_none() && s.confirm.is_none() { Msg.ClosePanel } else if s.finding && s.active.is_none() && s.confirm.is_none() { Msg.HideFind } else { Msg.Cancel })
     v.row("window", ui.Box { h: .Fill, style: base }) { mut v =>
         v.col("sidebar", ui.Box { w: .Fixed(208.0), h: .Fill, style: rail, pad: ui.Insets.xy(16.0, 24.0), gap: 14.0 }) { mut v =>
             v.row("brand", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                 drop(mut v, 0)
-                v.text("name", "Blood Notes", title)
+                v.text("name", "Bloodnote", title)
             }
             action(mut v, "new", "+  New notebook", .New)
-            v.text("label", "NOTEBOOKS", muted)
-            v.scroll("files", ui.Box { h: .Fill }) { mut v =>
-                v.col("list", ui.Box { gap: 5.0 }) { mut v =>
-                    for i in 0..s.files.len() {
-                        action(mut v, "file-$i", s.files[i], .Open(i))
-                    }
-                }
-            }
-            lesson_list(s, mut v)
+            sidebar(s, mut v)
             v.text("version", "Blood  0.0.25", muted)
         }
         v.col("work", ui.Box { h: .Fill, gap: 15.0, pad: ui.Insets.all(24.0) }) { mut v =>
             v.row("toolbar", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                 v.field("name-${s.generation}", "Notebook title", s.book.title, ui.FieldSpec { style: title }) { move name => .Title(move name) }
-                action(mut v, "find", "Find", .Find)
-                action(mut v, "export", "Export .md", .Export)
+                icon_action(mut v, "find", .Find, "Find", .Find)
+                icon_action(mut v, "export", .Export, "Export .md", .Export)
                 if s.book.lesson_number > 0 {
                     action(mut v, "hint", if s.show_hint { "Hide hint" } else { "Hint" }, .ToggleHint)
                 }
                 action(mut v, "reference", if s.show_reference { "Close reference" } else { "Reference" }, .Reference)
-                action(mut v, "save", "Save", .Save)
+                icon_action(mut v, "save", .Save, "Save", .Save)
                 let accent = v.style(ui.Style { bg: .Some(ui.Color.srgb(192, 34, 45, 1.0)), radius: 4.0,
                     pad: ui.Insets.xy(14.0, 7.0), ..text(13.0, ui.FACE_SEMIBOLD, grey(255)) })
                 if s.active.is_some() { v.button_styled("stop", "Stop", accent, .Cancel) }
-                else { v.button_styled("all", "Run all", accent, .All) }
+                else { icon_action(mut v, "all", .RunAll, "Run all", .All) }
             }
+            if s.org.panel is .Some(panel) { organizer_panel(s, panel, mut v) }
             if s.finding { find_panel(s, mut v) }
             if s.show_reference { reference_panel(s, mut v) }
             if s.show_hint { v.text("lesson-hint", notebook.hint(s.book.lesson_number), muted) }
@@ -184,7 +148,11 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                     }
                 }
             }
-            v.text("status", "${s.file}   /   ${s.status}", muted)
+            v.row("status", ui.Box { h: .Fixed(25.0), align: .Center, gap: 9.0 }) { mut v =>
+                icon_action(mut v, "rename", .Pencil, "Rename", .Organize(.Rename))
+                icon_action(mut v, "move", .Folder, "Move", .Organize(.Move))
+                v.text("path", "${s.file}   /   ${s.status}", muted)
+            }
         }
     }
 }

@@ -1,0 +1,156 @@
+namespace desktop
+
+@derive(Copy, Eq)
+priv enum LibraryAction { Create, Rename, Move }
+
+priv struct Organizer {
+    library: storage.Library = storage.Library {}
+    collapsed: Set<str> = Set.new()
+    panel: Option<LibraryAction> = .None
+    draft: str = ""
+    drop: Option<str> = .None
+}
+
+priv fn open_organizer(mut s: State, action: LibraryAction, mut cmds: ui.Cmds<Msg>) {
+    s.org.panel = .Some(action)
+    s.org.draft = if action == .Rename { storage.stem(s.file) } else { "" }
+    if action != .Move {
+        cmds.focus(ui.key("window").child("work").child("organize").child("entry"))
+    }
+}
+
+priv fn add_space(mut s: State) needs { std.sys.Fs } {
+    let name = s.org.draft.trim().clone()
+    if !storage.valid_name(name) {
+        s.status = "Choose a workspace name without path separators or a leading dot."
+        return
+    }
+    let lower = std.text.lower(name)
+    if lower == "notebooks" || lower == "learn blood" {
+        s.status = "That workspace already exists."
+        return
+    }
+    for existing in s.org.library.spaces {
+        if std.text.lower(existing) == lower { s.status = "That workspace already exists."; return }
+    }
+    storage.create_space(s.folder, name) ?? {
+        s.status = "Cannot create workspace. Check the name and folder permissions."
+        return
+    }
+    s.org.library = storage.scan(s.folder)
+    s.org.panel = .None
+    s.status = "Created $name. Drag a notebook onto the workspace."
+}
+
+priv fn change_path(mut s: State, file: str, space: str, name: str) needs { std.sys.Fs } {
+    let dest = storage.relative(space, name)
+    if file == dest { s.org.panel = .None; return }
+    if !space.is_empty() && space != storage.LEARN && !s.org.library.spaces.contains(space) { return }
+    if tab_for(s, dest).is_some() || s.org.library.files.contains(dest) {
+        s.status = "That filename is already in use."
+        return
+    }
+    if file == s.file && (s.dirty || !s.org.library.files.contains(file)) {
+        if !save(mut s) { return }
+    }
+    if space == storage.LEARN {
+        let path = std.path.join(s.folder, space)
+        if !(std.sys.Fs.exists(path) ?? true) {
+            storage.create_space(s.folder, space) ?? { s.status = "Cannot create Learn Blood folder."; return }
+        }
+    }
+    storage.move_notebook(s.folder, file, dest) ?? {
+        s.status = "File unchanged. Check the name, existing backups and permissions."
+        return
+    }
+    if file == s.file { s.file = dest.clone() }
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].file == file { s.tabs[i].file = dest.clone() }
+    }
+    if space == storage.LEARN { s.lessons_open = true }
+    let _ = s.org.collapsed.remove(space)
+    s.org.library = storage.scan(s.folder)
+    s.org.panel = .None
+    s.status = "Saved as $dest"
+}
+
+priv fn apply_name(mut s: State) needs { std.sys.Fs } {
+    if s.org.panel == .Some(.Create) { add_space(mut s); return }
+    if s.org.panel != .Some(.Rename) { return }
+    let draft = s.org.draft.trim()
+    if !storage.valid_name(draft) || !storage.valid_name(storage.stem(draft)) {
+        s.status = "Choose a filename without path separators or a leading dot."
+        return
+    }
+    let file = s.file.clone()
+    let name = storage.stem(draft)
+    change_path(mut s, file, storage.workspace(file), "$name.bnotes")
+}
+
+priv fn move_file(mut s: State, file: str, space: str) needs { std.sys.Fs } {
+    change_path(mut s, file, space, storage.leaf(file))
+}
+
+/// Use the actual layout, including scroll offsets. Ignore clipped groups.
+priv fn destination(scene: ui.Scene<Msg>, s: State, x: f32, y: f32) -> Option<str> {
+    let rail = ui.key("window").child("sidebar")
+    for key in ["course", "lessons"] {
+        if scene.rect_of(rail.child(key)) is .Some(rect) && rect.contains(x, y) {
+            return .Some(storage.LEARN)
+        }
+    }
+    let viewport = rail.child("files")
+    let .Some(box) = scene.rect_of(viewport) else { return .None }
+    if !box.contains(x, y) { return .None }
+    let list = viewport.child("list")
+    for i in 0..s.org.library.spaces.len() {
+        if scene.rect_of(list.child("space-$i")) is .Some(group) && group.contains(x, y) {
+            return .Some(s.org.library.spaces[i].clone())
+        }
+    }
+    if scene.rect_of(list.child("root")) is .Some(root) && root.contains(x, y) { return .Some("") }
+    .None
+}
+
+priv fn drag_file(mut s: State, mut runner: ui.app.Runner<u64, Msg>, file: str, ev: ui.DragEvent)
+    needs { std.sys.Fs } {
+    s.org.drop = .None
+    if s.active.is_some() || s.confirm.is_some() || ev.kind is .Start | .Cancel { return }
+    if ev.dx * ev.dx + ev.dy * ev.dy < 16.0 {
+        if ev.kind == .End { open_path(mut s, file) }
+        return
+    }
+    let slot = runner.find_slot(1) ?? { return }
+    let window = runner.take_slot(slot) ?? { return }
+    let target = destination(window.session.scene, s, ev.x, ev.y)
+    runner.restore_slot(slot, move window)
+    if ev.kind == .Move { s.org.drop = target.clone(); return }
+    if ev.kind == .End && target is .Some(space) { move_file(mut s, file, space) }
+}
+
+test "organizing a parked notebook updates its tab and subsequent saves stay in its folder" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-workspaces")?
+        defer dir.close_quiet()
+        let s = fresh(dir.path(), dir.path())
+        s.org.draft = "Practice"
+        add_space(mut s)
+        s.org.panel = .Some(.Rename)
+        s.org.draft = "Functions.bnotes"
+        apply_name(mut s)
+        assert s.file == "Functions.bnotes" && s.book.title == "First steps"
+        new_tab(mut s, notebook.lesson(0))
+        move_file(mut s, "Functions.bnotes", "Practice")
+        assert s.tabs[0].file == "Practice/Functions.bnotes"
+        open_path(mut s, "Practice/Functions.bnotes")
+        assert s.current == 0 && s.tabs.len() == 1
+        s.book.title = "Renamed title"
+        assert save(mut s)
+        assert storage.load(std.path.join(s.folder, s.file))?.title == "Renamed title"
+        assert !std.sys.Fs.exists(std.path.join(s.folder, "Functions.bnotes"))?
+        move_file(mut s, "Practice/Functions.bnotes", storage.LEARN)
+        assert s.file == "Learn Blood/Functions.bnotes"
+        move_file(mut s, "Learn Blood/Functions.bnotes", "")
+        assert s.file == "Functions.bnotes"
+    }
+}

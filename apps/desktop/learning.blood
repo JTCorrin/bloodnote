@@ -33,7 +33,7 @@ priv fn reference_panel(s: State, mut v: ui.View<Msg>) {
                         v.row("top", ui.Box { align: .Center }) { mut v =>
                             v.text("heading", t.title, heading)
                             v.space()
-                            action(mut v, "copy", "Copy example", .CopyExample(i))
+                            icon_action(mut v, "copy", .Copy, "Copy example", .CopyExample(i))
                         }
                         v.text("note", t.note, body)
                         let lines = t.example.lines()

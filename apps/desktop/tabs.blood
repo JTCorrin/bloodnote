@@ -46,6 +46,7 @@ priv fn activate(mut s: State, index: u64, move incoming: Tab, close: bool) {
     s.deadline = 0
     s.match_index = 0
     s.inspection = .None
+    s.org.panel = .None
     s.generation += 1
     s.status = "Ready"
 }
@@ -68,15 +69,20 @@ priv fn switch_tab(mut s: State, index: u64, close: bool) needs { std.sys.Fs } {
 
 priv fn new_tab(mut s: State, move book: notebook.Notebook) needs { std.sys.Fs } {
     if s.dirty && !save(mut s) { return }
-    let id = s.files.len() + 1
-    while s.files.contains("Notes $id.bnotes") || tab_for(s, "Notes $id.bnotes").is_some() { id += 1 }
+    let id = s.org.library.files.len() + 1
+    while s.org.library.files.contains("Notes $id.bnotes") || tab_for(s, "Notes $id.bnotes").is_some() { id += 1 }
     let index = s.tabs.len() + 1
     activate(mut s, index, Tab { book: move book, file: "Notes $id.bnotes", trusted: true }, false)
 }
 
 priv fn open_file(mut s: State, i: u64) needs { std.sys.Fs } {
-    if i >= s.files.len() { return }
-    let file = s.files[i].clone()
+    if i >= s.org.library.files.len() { return }
+    let file = s.org.library.files[i].clone()
+    open_path(mut s, file)
+}
+
+priv fn open_path(mut s: State, path: str) needs { std.sys.Fs } {
+    let file = path.clone()
     if tab_for(s, file) is .Some(index) { switch_tab(mut s, index, false); return }
     if s.dirty && !save(mut s) { return }
     let book = storage.load(std.path.join(s.folder, file)) ?? {
