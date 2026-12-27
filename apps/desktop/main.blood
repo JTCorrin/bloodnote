@@ -4,6 +4,7 @@ priv enum Msg {
     Run { index: u64 }, All, Cancel, Tick, Save, New, Confirm, Dismiss,
     Open { index: u64 }, Title { text: str }, Add { kind: notebook.Kind },
     Delete { index: u64 }, Up { index: u64 }, Down { index: u64 },
+    UseDefinitions { index: u64 }, Copy { index: u64, output: bool },
     Input { id: u64, ev: ui.InputEvent, advance: f32, width: u64 },
     Focus { target: ui.Id },
     Learn { index: u64 }
@@ -103,7 +104,15 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         if ok && s.all { launch(mut s, mut jobs, i + 1) } else { s.all = false }
         return
     }
-    // Focus can leave a cell while compilation or a trust prompt pauses edits.
+    // Copy and focus changes are safe even while edits are paused.
+    if msg is .Copy { index, output } {
+        if index >= s.book.cells.len() { return }
+        let .Some(value) = copy_text(s.book.cells[index], output) else { return }
+        s.status = if ui.engine.host_clipboard_write(s.host, value) {
+            "Copied to clipboard"
+        } else { "Could not write to clipboard" }
+        return
+    }
     if msg is .Input { id, ev, advance, width } && ev.kind is .Blur {
         let _ = handle_input(mut s, id, ev, advance, width)
         return
@@ -119,7 +128,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
     }
     if s.confirm.is_some() && !(msg is .Confirm | .Dismiss | .Cancel) { return }
     match move msg {
-        .Tick => return
+        .Tick | .Copy { .. } => return
         .Save => { let _ = save(mut s); return }
         .Run(i) => { s.all = false; launch(mut s, mut jobs, i); return }
         .All => { s.all = true; launch(mut s, mut jobs, 0); return }
@@ -171,6 +180,11 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             return
         }
         .Title(text) => s.book.title = move text
+        .UseDefinitions(i) => {
+            if i >= s.book.cells.len() || !suggest_definitions(s.book.cells[i]) { return }
+            s.book.use_definitions(i)
+            s.selected = i
+        }
         .Add(kind) => {
             s.selected = s.book.cells.len()
             s.book.append(kind, "")

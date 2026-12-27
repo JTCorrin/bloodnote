@@ -65,7 +65,13 @@ pub struct Row {
 
 /// Soft wraps preserve UTF-8 byte ranges and the original source line number.
 pub fn rows(source: str, width: u64) -> Vec<Row> {
+    first_rows(source, width, std.u64.MAX)
+}
+
+/// Bound the work for clipped output previews, even for one very long line.
+pub fn first_rows(source: str, width: u64, limit: u64) -> Vec<Row> {
     let result: Vec<Row> = []
+    if limit == 0 { return result }
     let start: u64 = 0
     let line: u64 = 1
     let at: u64 = 0
@@ -74,6 +80,7 @@ pub fn rows(source: str, width: u64) -> Vec<Row> {
         let newline = source.byte(at) == '\n'
         if newline || (width > 0 && col >= width) {
             result.push(Row { start, end: at, number: line })
+            if result.len() == limit { return result }
             col = 0
             if newline { at += 1; line += 1 }
             start = at
@@ -161,4 +168,11 @@ test "wrapped row starts and trailing empty lines remain addressable" {
     assert lines[1].number == 1 && lines[1].start == 2 && lines[1].end == 6
     assert row_index(lines, 2) == 1
     assert lines[3].start == 8
+}
+
+test "output previews stop at the row budget and keep graphemes intact" {
+    let source = "a🩸b\ncd"
+    let preview = first_rows(source, 1, 2)
+    assert preview.len() == 2 && source[preview[1].start..preview[1].end] == "🩸"
+    assert first_rows(source, 1, 0).is_empty()
 }

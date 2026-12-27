@@ -40,3 +40,35 @@ import json, sys
 cell = json.load(open(sys.argv[1]))['cells'][2]
 assert cell['source'] == 'double(21)', cell
 PY
+# A function in an Expression should have a copyable diagnostic and an in-place fix.
+printf 'fn greet() -> str {\n    "Ready\\n"\n}' > "$RUNNER_TEMP/greet.txt"
+xclip -selection clipboard < "$RUNNER_TEMP/greet.txt"
+xdotool key --delay 100 ctrl+a ctrl+v
+sleep 1
+xdotool mousemove 259 330 click 1
+for n in {1..30}; do
+  if grep -q 'syntax_error' "$file"; then break; fi
+  sleep 1
+done
+sleep 0.5
+import -window root "$RUNNER_TEMP/error.png"
+grep -q 'syntax_error' "$file"
+xdotool mousemove 998 476 click 1
+sleep 0.5
+timeout 5 xclip -selection clipboard -o > "$RUNNER_TEMP/copied.txt"
+python3 - "$file" "$RUNNER_TEMP/copied.txt" <<'PY'
+import json, sys
+output = json.load(open(sys.argv[1]))['cells'][2]['output']
+assert not output['ok'] and output['text'].startswith('Cell 3, line 1\n'), output
+assert open(sys.argv[2], 'rb').read() == output['text'].encode(), output
+PY
+xdotool mousemove 858 333 click 1
+sleep 0.5
+timeout 5 xclip -selection clipboard -o | cmp - "$RUNNER_TEMP/greet.txt"
+xdotool mousemove 290 444 click 1
+sleep 2
+python3 - "$file" "$RUNNER_TEMP/greet.txt" <<'PY'
+import json, sys
+cell = json.load(open(sys.argv[1]))['cells'][2]
+assert cell['kind'] == 'Definitions' and cell['source'] == open(sys.argv[2]).read(), cell
+PY

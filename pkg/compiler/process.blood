@@ -83,6 +83,34 @@ test "run the starter expression with the real compiler" {
     }
 }
 
+test "a function fails in an expression, checks as a definition and runs from a later cell" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("blood-notes-greet")?
+        defer dir.close_quiet()
+        let jobs = Vec.new_linear<Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let n = notebook.Notebook { title: "Greetings" }
+        n.append(.Expression, "fn greet() -> str {\n    \"Ready\\n\"\n}")
+        n.append(.Expression, "greet()")
+        for step in 0..3 {
+            if step == 1 { n.use_definitions(0) }
+            jobs.push_linear(start(dir.path(), execution.plan(n, if step == 2 { 1 } else { 0 }))?)
+            loop {
+                if poll(mut jobs) is .Some(out) {
+                    if step == 0 {
+                        assert !out.ok && out.text.starts_with("Cell 1, line 1\n")
+                        assert out.text.contains("main.blood:4:1")
+                    } else {
+                        assert out.ok
+                        if step == 2 { assert out.text == "Ready\n" }
+                    }
+                    break
+                }
+            }
+        }
+    }
+}
+
 test "run the entire learning collection" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("blood-exercises")?

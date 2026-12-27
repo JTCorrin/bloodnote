@@ -40,3 +40,26 @@ test "cell editor commits multiline source, navigates and preserves undo by cell
         assert s.book.cells[2].source == "double(21)\n"
     }
 }
+
+test "copy uses exact source and saved diagnostic even beyond the preview" {
+    let c = notebook.Cell { id: 1, kind: .Expression, source: "fn greet() -> str {\n    \"Ready\\n\"\n}" }
+    assert copy_text(c, false) is .Some(code) && code == c.source
+    assert copy_text(c, true).is_none()
+    let message = "Cell 1, line 1\n"
+    for _ in 0..65 { message.push("🩸\n") }
+    message.push("at main.blood:4:1\n")
+    c.output = .Some(notebook.Output { text: message.clone(), ok: false, elapsed_ms: 5, stale: true })
+    assert copy_text(c, true) is .Some(error) && error == message
+}
+
+test "function hints are specific to declarations in expression and code cells" {
+    let c = notebook.Cell { id: 1, kind: .Expression, source: "  fn greet() -> str { \"Ready\" }" }
+    assert suggest_definitions(c)
+    c.kind = .Definitions
+    assert !suggest_definitions(c)
+    c.kind = .Code
+    c.source = "pub fn greet() {}"
+    assert suggest_definitions(c)
+    c.source = "greet()"
+    assert !suggest_definitions(c)
+}

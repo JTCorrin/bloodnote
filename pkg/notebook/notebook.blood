@@ -58,6 +58,15 @@ pub fn Notebook.edit(mut n: Notebook, i: u64, move source: str) {
     invalidate(mut n, i, shared)
 }
 
+/// Keep the editor and source intact. The old result belongs to a different program.
+pub fn Notebook.use_definitions(mut n: Notebook, i: u64) {
+    if i >= n.cells.len() { return }
+    if !(n.cells[i].kind is .Expression | .Code) { return }
+    n.cells[i].kind = .Definitions
+    n.cells[i].output = .None
+    invalidate(mut n, i + 1, true)
+}
+
 pub fn Notebook.delete(mut n: Notebook, i: u64) {
     if i >= n.cells.len() { return }
     let old = n.cells.remove(i) ?? { return }
@@ -102,4 +111,18 @@ test "duplicate identity is invalid and a removed definition invalidates outputs
     assert n.cells[1].output is .Some(result) && result.stale
     n.cells[1].id = n.cells[0].id
     assert !n.valid()
+}
+
+test "promoting a cell preserves identity and invalidates only later results" {
+    let n = starter()
+    let result = Output { text: "ok", ok: true, elapsed_ms: 10 }
+    n.cells[1].output = .Some(result.clone())
+    n.cells[2].output = .Some(Output { text: "syntax_error", ok: false, elapsed_ms: 10 })
+    n.cells[3].output = .Some(result.clone())
+    n.edit(2, "fn answer() -> u64 { 42 }")
+    n.use_definitions(2)
+    assert n.cells[1].output is .Some(before) && !before.stale
+    assert n.cells[2].id == 3 && n.cells[2].kind == .Definitions
+    assert n.cells[2].source == "fn answer() -> u64 { 42 }" && n.cells[2].output.is_none()
+    assert n.cells[3].output is .Some(after) && after.stale
 }

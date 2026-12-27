@@ -29,6 +29,13 @@ priv fn drop(mut v: ui.View<Msg>, level: u64) {
     }
 }
 
+/// A hint only. The compiler still sees the exact source and the chosen cell kind.
+priv fn suggest_definitions(item: notebook.Cell) -> bool {
+    if !(item.kind is .Expression | .Code) { return false }
+    let source = item.source.trim()
+    source.starts_with("fn ") || source.starts_with("pub fn ") || source.starts_with("priv fn ")
+}
+
 priv fn cell(s: State, i: u64, mut v: ui.View<Msg>) {
     let item = s.book.cells[i]
     let busy = s.active is .Some(k) && k == i
@@ -53,21 +60,38 @@ priv fn cell(s: State, i: u64, mut v: ui.View<Msg>) {
             }
             v.text("kind", "  $label  [$id]", small)
             v.space()
+            action(mut v, "copy-source", "Copy source", .Copy { index: i, output: false })
             if i > 0 { action(mut v, "up", "↑", .Up(i)) }
             if i + 1 < s.book.cells.len() { action(mut v, "down", "↓", .Down(i)) }
             action(mut v, "delete", "Delete", .Delete(i))
         }
         source_view(s, i, parent, mut v)
+        if suggest_definitions(item) {
+            v.row("hint", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                action(mut v, "promote", "Use Definitions", .UseDefinitions(i))
+                v.text("explain", "Define the function here, then call it in an Expression below.", small)
+            }
+        }
         if item.output is .Some(out) {
             let color = if out.stale { grey(145) } else if out.ok { grey(232) } else { ui.Color.srgb(255, 137, 137, 1.0) }
             let result = v.style(text(14.0, ui.FACE_MONO, color))
             let status = if out.stale { "Stale" } else if out.ok { "Output" } else { "Failed" }
-            v.text("time", "$status   ${out.elapsed_ms} ms", small)
-            let rows = out.text.lines()
-            for row in 0..std.num.min(rows.len(), 60) {
-                v.text("out-$row", rows[row], result)
+            v.row("result-bar", ui.Box { align: .Center }) { mut v =>
+                v.text("time", "$status   ${out.elapsed_ms} ms", small)
+                v.space()
+                action(mut v, "copy-output", if out.ok { "Copy output" } else { "Copy error" },
+                    .Copy { index: i, output: true })
             }
-            if rows.len() > 60 { v.text("more", "Showing first 60 lines", small) }
+            let advance = std.num.max(6.0, v.measure_text("0000000000", ui.Font.sized(14.0, ui.FACE_MONO)) / 10.0)
+            let width = (std.num.max(96.0, v.width() - 296.0) / advance).to_u64()
+            let rows = editor.first_rows(out.text, width, 61)
+            for row in 0..std.num.min(rows.len(), 60) {
+                let line = rows[row]
+                if line.start < out.text.len() { v.text("out-$row", out.text[line.start..line.end], result) }
+            }
+            if rows.len() > 60 && rows[60].start < out.text.len() {
+                v.text("more", "Showing the first 60 rows. Copy to get the full text.", small)
+            }
         }
     }
 }
