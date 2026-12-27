@@ -119,6 +119,7 @@ xdotool mousemove 320 95 click 1
 xdotool type --delay 70 'parse_u64'
 sleep 1
 import -window root "$RUNNER_TEMP/reference.png"
-xdotool mousemove 983 129 click 1
+xdotool mousemove 983 143 click 1
 sleep 0.5
-timeout 5 xclip -selection clipboard -o | grep -q 'parse_u64'
+timeout 5 xclip -selection clipboard -o > "$RUNNER_TEMP/example.txt"
+grep -Fx 'std.num.parse_u64("later") ?? 5' "$RUNNER_TEMP/example.txt"
