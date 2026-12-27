@@ -1,0 +1,149 @@
+namespace desktop
+
+/// Only one worker owns the UI workspace. Inline snapshots can coexist.
+priv struct Playground {
+    drawer: u64 = 0
+    live: u64 = 0
+    generation: u64 = 0
+    width: f32 = 420.0
+    start_width: f32 = 420.0
+    events: Vec<PreviewInput> = []
+    waiting: bool = false
+    textures: Vec<PreviewTexture> = []
+}
+
+@derive(std.Json)
+priv struct PreviewInput {
+    kind: str
+    x: f32 = 0.0
+    y: f32 = 0.0
+    text: str = ""
+    shift: bool = false
+    cmd: bool = false
+}
+
+priv struct PreviewTexture {
+    id: u64
+    generation: u64
+    stamp: u64
+    image: ui.ImageId
+}
+
+priv fn index_of_cell(s: State, id: u64) -> Option<u64> {
+    for i in 0..s.book.cells.len() { if s.book.cells[i].id == id { return .Some(i) } }
+    .None
+}
+
+priv fn end_preview(mut s: State, mut jobs: Vec<compiler.Job>) needs { std.sys.Process } {
+    if s.play.live != 0 { compiler.stop(mut jobs) }
+    s.play.live = 0
+    s.play.events.clear()
+    s.play.waiting = false
+}
+
+priv fn stop_if_changed(mut s: State, mut jobs: Vec<compiler.Job>) needs { std.sys.Process } {
+    if s.play.drawer != 0 && index_of_cell(s, s.play.drawer).is_none() { s.play.drawer = 0 }
+    if s.play.live == 0 { return }
+    if s.play.generation == s.generation && index_of_cell(s, s.play.live) is .Some(i)
+        && s.book.cells[i].output is .Some(out) && !out.stale { return }
+    end_preview(mut s, mut jobs)
+}
+
+/// Advance only on input or a completed frame. An idle preview has no execution timeout.
+priv fn poll_preview(mut s: State, mut jobs: Vec<compiler.Job>) -> bool
+    needs { std.sys.Process, std.sys.Fs } {
+    stop_if_changed(mut s, mut jobs)
+    if s.play.live == 0 { return false }
+    let i = index_of_cell(s, s.play.live) ?? { return false }
+    if !s.play.waiting && !s.play.events.is_empty() {
+        let batch = std.json.encode(s.play.events)
+        s.play.events.clear()
+        if !compiler.interact(mut jobs, batch) {
+            end_preview(mut s, mut jobs)
+            s.status = "Preview stopped. Run the cell to reconnect."
+            return true
+        }
+        s.play.waiting = true
+    }
+    let .Some(out) = compiler.poll(mut jobs) else { return false }
+    s.play.waiting = false
+    if !out.ok {
+        if s.book.cells[i].output is .Some(previous) { out.preview = previous.preview.clone() }
+        end_preview(mut s, mut jobs)
+        s.status = "Preview stopped. See the cell for details."
+    }
+    s.book.cells[i].output = .Some(move out)
+    s.dirty = true
+    s.deadline = std.perf.now_ns() + 400000000
+    true
+}
+
+priv fn decode_frame(png: str) -> Option<image.Image> {
+    if png.is_empty() || png.len() > compiler.FRAME_BYTES * 4 / 3 { return .None }
+    let data = std.enc.base64_decode_vec(std.bytes.of_str(png).view_of(), .Standard) ?? { return .None }
+    let frame = image.png_decode(data, image.Caps { max_pixels: 800 * 440, max_chunks: 256 }, .Libpng) ?? { return .None }
+    if !((frame.w == 800 && frame.h == 440) || (frame.w == 400 && frame.h == 220)) { return .None }
+    .Some(move frame)
+}
+
+priv fn preview_texture(s: State, id: u64) -> Option<ui.ImageId> {
+    for t in s.play.textures {
+        if t.id == id && t.generation == s.generation { return .Some(t.image) }
+    }
+    .None
+}
+
+/// Decode once per visible frame. A reopened notebook only gets an inert texture.
+priv fn sync_textures(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let next: Vec<PreviewTexture> = []
+    let changed = false
+    for i in 0..s.book.cells.len() {
+        let c = s.book.cells[i]
+        if s.play.drawer != c.id && s.window is .Some(w) && w.generation == s.generation
+            && w.places.lookup(c.id) is .Some(p) && p.far { continue }
+        let .Some(out) = c.output else { continue }
+        if out.preview.is_empty() { continue }
+        let stamp = ui.Stamp.stamp(out.preview)
+        let old: Option<PreviewTexture> = for k in 0..s.play.textures.len() {
+            let t = s.play.textures[k]
+            if t.generation == s.generation && t.id == c.id { break .Some(s.play.textures.swap_remove(k) ?? { return false }) }
+        } else { .None }
+        if old is .Some(t) && t.stamp == stamp {
+            next.push(PreviewTexture { id: c.id, generation: s.generation, stamp, image: t.image })
+            continue
+        }
+        let prior = if old is .Some(t) { t.image } else { ui.ImageId.none() }
+        let texture = if decode_frame(out.preview) is .Some(frame) {
+            sh.replace_image(prior, frame.pixels, frame.w.to_u64(), frame.h.to_u64())
+        } else { ui.ImageId.none() }
+        if texture.is_none() { sh.release_image(prior) }
+        next.push(PreviewTexture { id: c.id, generation: s.generation, stamp, image: texture })
+        changed = true
+    }
+    for t in s.play.textures { sh.release_image(t.image); changed = true }
+    s.play.textures = move next
+    changed
+}
+
+test "a saved preview starts paused and a source edit stops live interaction" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = State { book: notebook.lesson(12), folder: ".", file: "demo.bnotes", scratch: "." }
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        s.book.cells[1].output = .Some(notebook.Output { ok: true, elapsed_ms: 5, text: "", preview: "bad!" })
+        assert decode_frame("bad!").is_none() && decode_frame("iVBORw==").is_none()
+        update(mut s, .Expand(2), mut jobs)
+        assert s.play.drawer == 2 && s.play.live == 0 && jobs.is_empty()
+        assert drawer_width(s, 900.0) == 330.0
+        s.play.live = 2
+        update(mut s, .PreviewEvent(PreviewInput { kind: "down" }), mut jobs)
+        assert s.play.events.len() == 1
+        s.book.edit(1, "changed")
+        stop_if_changed(mut s, mut jobs)
+        assert s.play.live == 0 && s.play.events.is_empty()
+        assert s.play.drawer == 2
+        s.book.delete(1)
+        stop_if_changed(mut s, mut jobs)
+        assert s.play.drawer == 0
+    }
+}

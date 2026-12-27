@@ -33,12 +33,12 @@ priv fn mix<T: ui.Stamp>(mut mark: u64, value: T) {
 priv fn cell_mark(s: State, i: u64, width: f32) -> u64 {
     let item = s.book.cells[i]
     let mark: u64 = 0
-    mix(mut mark, (s.generation, item.id, width))
+    mix(mut mark, (s.generation, item.id, work_width(s, width)))
     mix(mut mark, (item.kind == .Markdown, s.focused == item.id, s.raw.contains(item.id)))
     mix(mut mark, item.source)
     if item.output is .Some(out) {
         mix(mut mark, out.text)
-        mix(mut mark, (true, out.ok))
+        mix(mut mark, (out.preview.is_empty(), out.ok))
     }
     if s.inspection is .Some(note) && note.id == item.id {
         mix(mut mark, note.info.signature)
@@ -116,7 +116,9 @@ priv fn observe(s: State, scene: ui.Scene<Msg>, shift: f32) -> Option<(Window, b
 priv fn look(mut s: State, mut runner: ui.app.Runner<u64, Msg>, changed: bool) -> bool needs { ui.WindowHost } {
     let .Some(slot) = runner.find_slot(1) else { return false }
     let .Some(held) = runner.take_slot(slot) else { return false }
+    let refresh = changed || s.observed_frame != held.session.scene.frames
     let step = advance(mut s, mut held.session.scene, changed)
+    if refresh && sync_textures(mut s, mut held.sh) { step.again = true }
     runner.restore_slot(slot, move held)
     if step.focus is .Some(target) {
         let _ = runner.send(mut s, 1, .Focus(target), refocus)

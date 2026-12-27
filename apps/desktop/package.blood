@@ -1,6 +1,7 @@
 Package {
     name: "desktop"
     entry: "desktop.main"
+    test_deps: [Dep { name: "verify", source: .Blood }]
     deps: [
         Dep { name: "notebook" }
         Dep { name: "storage" }
@@ -9,6 +10,7 @@ Package {
         Dep { name: "editor" }
         Dep { name: "syntax", source: .Blood }
         Dep { name: "md", source: .Blood }
+        Dep { name: "image", source: .Blood }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
     ]
