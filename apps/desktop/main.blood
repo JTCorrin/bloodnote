@@ -1,25 +1,224 @@
 namespace desktop
 
-@derive(Copy, Eq) priv enum Msg { Run }
-priv struct State { result: str = "Ready" }
+priv enum Msg {
+    Run { index: u64 }, All, Cancel, Tick, Save, New, Confirm, Dismiss,
+    Open { index: u64 }, Title { text: str }, Add { kind: notebook.Kind },
+    Delete { index: u64 }, Up { index: u64 }, Down { index: u64 },
+    Line { cell: u64, line: u64, value: str },
+    Insert { cell: u64, line: u64 }, Remove { cell: u64, line: u64 },
+    Flush { rev: u64 }
+}
 
-priv fn draw(s: State, mut v: ui.View<Msg>) {
-    v.col("page", ui.Box { pad: ui.Insets.all(24.0) }) { mut v =>
-        v.text("title", "Blood Notes", ui.StyleId.none())
-        v.text("result", s.result, ui.StyleId.none())
-        v.button("run", "Run", .Run)
+priv struct State {
+    book: notebook.Notebook
+    folder: str
+    file: str
+    scratch: str
+    files: Vec<str> = []
+    status: str = "Ready"
+    active: Option<u64> = .None
+    all: bool = false
+    tick: u64 = 0
+    revision: u64 = 0
+    deadline: u64 = 0
+    messages: Vec<Msg> = []
+    dirty: bool = false
+    trusted: bool = false
+    confirm: Option<u64> = .None
+    selected: u64 = 0
+    generation: u64 = 0
+}
+
+priv fn library(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(folder) ?? []
+    let names = [e.name.clone() for e in entries if e.name.ends_with(".bnotes")]
+    names.sort()
+    names
+}
+
+priv fn save(mut s: State) -> bool needs { std.sys.Fs } {
+    storage.save(std.path.join(s.folder, s.file), s.book) ?? {
+        s.status = "Save failed. Check folder permissions."
+        return false
+    }
+    s.status = "Saved"
+    s.dirty = false
+    s.files = library(s.folder)
+    true
+}
+
+priv fn fresh(folder: str, scratch: str) -> State needs { std.sys.Fs } {
+    let files = library(folder)
+    let id = files.len() + 1
+    while files.contains("Notes $id.bnotes") { id += 1 }
+    State {
+        book: notebook.starter(), folder: folder.clone(), scratch: scratch.clone(),
+        file: "Notes $id.bnotes", files: move files, trusted: true,
     }
 }
 
-priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    match msg { .Run => s.result = "Ready to experiment" }
-    move cmds
+priv fn launch(mut s: State, mut jobs: Vec<compiler.Job>, index: u64)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let i = index
+    while i < s.book.cells.len() && s.book.cells[i].kind == .Markdown { i += 1 }
+    if i >= s.book.cells.len() { s.all = false; return }
+    if !s.trusted { s.confirm = .Some(i); return }
+    let job = compiler.start(s.scratch, execution.plan(s.book, i)) ?? {
+        s.status = "Cannot launch Blood. Check your compiler installation."
+        s.all = false
+        return
+    }
+    jobs.push_linear(move job)
+    s.status = "Running cell ${s.book.cells[i].id}"
+    s.active = .Some(i)
+    s.tick = 0
+
+}
+
+priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if msg is .Tick {
+        let .Some(i) = s.active else { return }
+        s.tick += 1
+        let .Some(out) = compiler.poll(mut jobs) else {
+
+            return
+        }
+        let ok = out.ok
+        s.book.cells[i].output = .Some(move out)
+        s.active = .None
+        s.dirty = true
+        if !save(mut s) { s.all = false; return }
+        s.status = if ok { "Finished" } else { "Check the output below" }
+        if ok && s.all { launch(mut s, mut jobs, i + 1) } else { s.all = false }
+        return
+    }
+    if msg is .Flush(rev) {
+        if rev == s.revision && s.dirty { let _ = save(mut s) }
+        return
+    }
+    if s.active.is_some() {
+        if msg is .Cancel {
+            compiler.stop(mut jobs)
+            s.active = .None
+            s.all = false
+            s.status = "Cancelled"
+        }
+        return
+    }
+    match move msg {
+        .Tick | .Flush(_) => return
+        .Save => { let _ = save(mut s); return }
+        .Run(i) => { s.all = false; launch(mut s, mut jobs, i); return }
+        .All => { s.all = true; launch(mut s, mut jobs, 0); return }
+        .Confirm => {
+            let .Some(i) = s.confirm else { return }
+            s.trusted = true
+            s.confirm = .None
+            launch(mut s, mut jobs, i)
+            return
+        }
+        .Cancel | .Dismiss => { s.confirm = .None; s.all = false; return }
+        .New => {
+            if s.dirty && !save(mut s) { return }
+            let generation = s.generation + 1
+            let next = fresh(s.folder, s.scratch)
+            s = move next
+            s.generation = generation
+        }
+        .Open(i) => {
+            let file = s.files[i].clone()
+            if s.dirty && !save(mut s) { return }
+            let book = storage.load(std.path.join(s.folder, file)) ?? {
+                s.status = "Invalid or unsupported notebook"
+                return
+            }
+            s.book = move book
+            s.file = move file
+            s.generation += 1
+            s.selected = 0
+            s.trusted = false
+            s.confirm = .None
+            s.status = "Opened"
+            return
+        }
+        .Title(text) => s.book.title = move text
+        .Add(kind) => {
+            s.selected = s.book.cells.len()
+            s.book.append(kind, "")
+        }
+        .Delete(i) => { s.book.delete(i); s.selected = 0 }
+        .Up(i) => { if i > 0 { s.book.swap(i, i - 1); s.selected = i - 1 } }
+        .Down(i) => { if i + 1 < s.book.cells.len() { s.book.swap(i, i + 1); s.selected = i + 1 } }
+        .Line { cell, line, value } => {
+            let lines = s.book.cells[cell].source.split("\n")
+            lines[line] = move value
+            s.book.edit(cell, std.text.join(lines, "\n"))
+            s.selected = cell
+        }
+        .Insert { cell, line } => {
+            let lines = s.book.cells[cell].source.split("\n")
+            lines.insert(line + 1, "") ?? { return }
+            s.book.edit(cell, std.text.join(lines, "\n"))
+        }
+        .Remove { cell, line } => {
+            let lines = s.book.cells[cell].source.split("\n")
+            let _ = lines.remove(line) ?? ""
+            s.book.edit(cell, std.text.join(lines, "\n"))
+        }
+    }
+    s.revision += 1
+    s.dirty = true
+    s.status = "Edited"
+    s.deadline = std.perf.now_ns() + 400000000
+}
+
+priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, ui.WindowHost } {
+    let dir = std.r#test.TempDir.with_prefix("blood-notes") ?? { return 1 }
+    defer dir.close_quiet()
+    let home = std.sys.Env.var("HOME") ?? "."
+    let folder = std.path.join(home, "Blood Notes")
+    std.sys.Fs.make_dir_all(folder) ?? { return 1 }
+    let jobs = Vec.new_linear<compiler.Job>()
+    defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+    let s = fresh(folder, dir.path())
+    let runner = ui.app.Runner.open<u64, Msg>()
+    defer runner.close()
+    loop {
+        runner.set_idle_wait_ms(if s.active.is_some() { 30 } else { 200 })
+        let live = runner.next(mut s, shell, render, receive)
+        let messages = std.mem.replace(mut s.messages, [])
+        let changed = !messages.is_empty() || s.active.is_some()
+        for msg in move messages { update(mut s, move msg, mut jobs) }
+        if s.active.is_some() { update(mut s, .Tick, mut jobs) }
+        if s.dirty && s.deadline != 0 && std.perf.now_ns() >= s.deadline {
+            s.deadline = 0
+            let _ = save(mut s)
+            changed = true
+        }
+        if !live || runner.open_error_count() > 0 { break }
+        if changed { runner.invalidate_all() }
+    }
+    if s.dirty { let _ = save(mut s) }
+    if runner.open_error_count() > 0 { 2 } else { 0 }
+}
+
+priv fn shell(_s: State, mut sh: ui.app.Shell<u64, Msg>) {
+    sh.window(1, "Blood Notes", 1080.0, 780.0)
+}
+
+priv fn receive(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    s.messages.push(move msg)
+}
+
+priv fn render(_window: u64, s: State, mut v: ui.View<Msg>) {
+    draw(s, mut v)
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost } { ui.run("Blood Notes", 1040.0, 760.0, State {}, draw, on) }
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        if args.contains("--smoke") { smoke() } else { run() }
+    }
 }
 
-test "initial state" {
-    assert State {}.result == "Ready"
-}

@@ -45,13 +45,12 @@ pub fn stop(mut pending: Vec<Job>) needs { std.sys.Process } {
 pub fn poll(mut pending: Vec<Job>) -> Option<notebook.Output> needs { std.sys.Process } {
     let job = pending.pop_linear() ?? { return .None }
     let elapsed = (std.perf.now_ns() - job.started) / 1000000
-    let eof = false
-    for _ in 0..8 {
+    let eof = for _ in 0..8 {
         if (job.child.read_stdout_within(mut job.bytes, 0) ?? 1) == 0 {
-            eof = true
-            break
+            break true
         }
-    }
+    } else { false }
+
     if elapsed > 60000 || job.bytes.len() > 262144 {
         std.sys.IoChild.abort(move job.child)
         return .Some(notebook.Output { text: "Stopped at 60 seconds or 256 KiB output.", ok: false, elapsed_ms: elapsed })

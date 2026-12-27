@@ -1,5 +1,6 @@
 namespace storage
 
+@derive(Copy)
 pub struct InvalidNotebook {}
 
 pub fn load(path: str) -> notebook.Notebook needs { std.sys.Fs }

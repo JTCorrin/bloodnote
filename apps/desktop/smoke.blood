@@ -1,0 +1,37 @@
+namespace desktop
+
+/// Exercise the same runner as the Run All button, without opening a native window.
+priv fn smoke() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let dir = std.r#test.TempDir.with_prefix("blood-notes-smoke") ?? { return 1 }
+    defer dir.close_quiet()
+    let jobs = Vec.new_linear<compiler.Job>()
+    defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+    let s = fresh(dir.path(), dir.path())
+    s.book.append(.Code, "std.sys.Stdio.write_out(\"hello\")?")
+    update(mut s, .All, mut jobs)
+    while s.active.is_some() { update(mut s, .Tick, mut jobs) }
+    for i in 1..s.book.cells.len() {
+        let .Some(out) = s.book.cells[i].output else {
+            std.sys.Stdio.eprintln(s.status)
+            return 1
+        }
+        if !out.ok { std.sys.Stdio.eprintln(out.text); return 1 }
+        if i == 2 && out.text.trim() != "42" { return 1 }
+        if i == 4 && out.text.trim() != "hello" { return 1 }
+    }
+    update(mut s, .Open(0), mut jobs)
+    update(mut s, .All, mut jobs)
+    if s.confirm.is_none() || s.active.is_some() { return 1 }
+    0
+}
+
+test "draw notebook and running cell without a display" {
+    let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+    let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+    let host = ui.FakeShell {}
+    assert scene.step_with(s, mut host, ui.OutlineText {}, draw) is .Rebuild
+    s.active = .Some(2)
+    s.tick = 8
+    scene.invalidate()
+    assert scene.step_with(s, mut host, ui.OutlineText {}, draw) is .Rebuild
+}

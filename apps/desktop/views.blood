@@ -1,0 +1,147 @@
+namespace desktop
+
+priv fn grey(level: u8) -> ui.Color { ui.Color.srgb(level, level, level, 1.0) }
+priv fn red() -> ui.Color { ui.Color.srgb(240, 56, 68, 1.0) }
+priv fn text(size: f32, face: u8, ink: ui.Color) -> ui.Style {
+    ui.Style { color: .Some(ink), font: ui.Font.sized(size, face) }
+}
+
+priv fn action(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    let style = v.style(ui.Style {
+        bg: .Some(grey(29)), hover_bg: .Some(grey(50)), radius: 4.0,
+        pad: ui.Insets.xy(9.0, 5.0), ..text(12.0, ui.FACE_SEMIBOLD, grey(213))
+    })
+    v.button_styled(key, label, style, move msg)
+}
+
+/// Paint the droplet in horizontal slices. The dark silhouette stays visible as it drains.
+priv fn drop(mut v: ui.View<Msg>, level: u64) {
+    v.canvas("drop", ui.Size { w: 24.0, h: 26.0 }) { mut c, _ =>
+        for j in 0..21u64 {
+            let y = j.to_f32()
+            let half = if j < 13 { 0.6 + y * 0.54 } else {
+                std.f32.sqrt(56.25 - (y - 13.0) * (y - 13.0))
+            }
+            let ink = if j < level { ui.Color.srgb(91, 29, 34, 1.0) } else { red() }
+            c.line(ui.canvas.Pt.new(12.0 - half, y + 3.0), ui.canvas.Pt.new(12.0 + half, y + 3.0),
+                ui.canvas.StrokeStyle { width: 1.4, ink })
+        }
+    }
+}
+
+priv fn cell(s: State, i: u64, mut v: ui.View<Msg>) {
+    let item = s.book.cells[i]
+    let busy = s.active is .Some(k) && k == i
+    let border = if busy { red() } else if s.selected == i { grey(114) } else { grey(59) }
+    let frame = v.style(ui.Style { bg: .Some(grey(19)), border: .Some(border), border_w: 1.0, radius: 5.0 })
+    let small = v.style(text(12.0, ui.FACE_MONO, grey(166)))
+    let code = v.style(text(15.0, ui.FACE_MONO, grey(238)))
+    let id = item.id
+    v.col("cell-${s.generation}-$id", ui.Box { style: frame, gap: 7.0, pad: ui.Insets.all(14.0) }) { mut v =>
+        v.row("top", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            if item.kind != .Markdown {
+                v.row("execute", ui.Box { w: .Hug, align: .Center, gap: 3.0 }) { mut v =>
+                    drop(mut v, if busy { s.tick % 21 } else { 0 })
+                    v.text("run", if busy { "Stop" } else { "Run" }, v.style(text(13.0, ui.FACE_SEMIBOLD, red())))
+                }
+                v.on_click(if busy { Msg.Cancel } else { Msg.Run(i) })
+                v.describe_click_label(if busy { "Stop execution" } else { "Run cell" })
+            }
+            let label = match item.kind {
+                .Markdown => "Markdown", .Code => "Code", .Expression => "Expression",
+                .Definitions => "Definitions", .Test => "Test",
+            }
+            v.text("kind", "  $label  [$id]", small)
+            v.space()
+            if i > 0 { action(mut v, "up", "↑", .Up(i)) }
+            if i + 1 < s.book.cells.len() { action(mut v, "down", "↓", .Down(i)) }
+            action(mut v, "delete", "Delete", .Delete(i))
+        }
+        let lines = item.source.split("\n")
+        for j in 0..lines.len() {
+            v.row("line-$j", ui.Box { gap: 5.0, align: .Center }) { mut v =>
+                let style = if item.kind == .Markdown {
+                    v.style(text(if lines[j].starts_with("# ") { 19.0 } else { 15.0 }, ui.FACE_REGULAR, grey(220)))
+                } else { code }
+                v.field("source", "Write here", lines[j], ui.FieldSpec { h: .Fixed(29.0), style }) { move value =>
+                    .Line { cell: i, line: j, value: move value }
+                }
+                v.on_key(.Enter, ui.Mods { shift: true }, .Run(i))
+                v.on_key(.Enter, ui.Mods { cmd: true }, .Run(i))
+                v.on_key(.Enter, ui.Mods {}, .Insert { cell: i, line: j })
+                action(mut v, "add", "+", .Insert { cell: i, line: j })
+                if lines.len() > 1 { action(mut v, "less", "−", .Remove { cell: i, line: j }) }
+            }
+        }
+        if item.output is .Some(out) {
+            let color = if out.stale { grey(145) } else if out.ok { grey(232) } else { ui.Color.srgb(255, 137, 137, 1.0) }
+            let result = v.style(text(14.0, ui.FACE_MONO, color))
+            let status = if out.stale { "Stale" } else if out.ok { "Output" } else { "Failed" }
+            v.text("time", "$status   ${out.elapsed_ms} ms", small)
+            let rows = out.text.lines()
+            for row in 0..std.num.min(rows.len(), 60) {
+                v.text("out-$row", rows[row], result)
+            }
+            if rows.len() > 60 { v.text("more", "Showing first 60 lines", small) }
+        }
+    }
+}
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    let base = v.style(ui.Style { bg: .Some(grey(11)) })
+    let rail = v.style(ui.Style { bg: .Some(grey(18)), border: .Some(grey(49)), border_w: 1.0 })
+    let muted = v.style(text(12.0, ui.FACE_MONO, grey(165)))
+    let title = v.style(text(21.0, ui.FACE_SEMIBOLD, grey(240)))
+    v.key(.Char('s'), ui.Mods { cmd: true }, .Save)
+    v.key(.Char('n'), ui.Mods { cmd: true }, .New)
+    v.key(.Enter, ui.Mods { cmd: true, shift: true }, .All)
+    v.key(.Escape, ui.Mods {}, .Cancel)
+    v.row("window", ui.Box { h: .Fill, style: base }) { mut v =>
+        v.col("sidebar", ui.Box { w: .Fixed(208.0), h: .Fill, style: rail, pad: ui.Insets.xy(16.0, 24.0), gap: 14.0 }) { mut v =>
+            v.row("brand", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                drop(mut v, 0)
+                v.text("name", "Blood Notes", title)
+            }
+            action(mut v, "new", "+  New notebook", .New)
+            v.text("label", "NOTEBOOKS", muted)
+            v.scroll("files", ui.Box { h: .Fill }) { mut v =>
+                v.col("list", ui.Box { gap: 5.0 }) { mut v =>
+                    for i in 0..s.files.len() {
+                        action(mut v, "file-$i", s.files[i], .Open(i))
+                    }
+                }
+            }
+            v.text("version", "Blood  0.0.25", muted)
+        }
+        v.col("work", ui.Box { h: .Fill, gap: 15.0, pad: ui.Insets.all(24.0) }) { mut v =>
+            v.row("toolbar", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.field("name-${s.generation}", "Notebook title", s.book.title, ui.FieldSpec { style: title }) { move name => .Title(move name) }
+                action(mut v, "save", "Save", .Save)
+                let accent = v.style(ui.Style { bg: .Some(ui.Color.srgb(192, 34, 45, 1.0)), radius: 4.0,
+                    pad: ui.Insets.xy(14.0, 7.0), ..text(13.0, ui.FACE_SEMIBOLD, grey(255)) })
+                if s.active.is_some() { v.button_styled("stop", "Stop", accent, .Cancel) }
+                else { v.button_styled("all", "Run all", accent, .All) }
+            }
+            if s.confirm.is_some() {
+                v.row("trust", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.label("This runs native code with your permissions.")
+                    action(mut v, "yes", "Trust and run", .Confirm)
+                    action(mut v, "no", "Cancel", .Dismiss)
+                }
+            }
+            v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
+                v.col("cells", ui.Box { gap: 14.0 }) { mut v =>
+                    for i in 0..s.book.cells.len() { cell(s, i, mut v) }
+                }
+            }
+            v.row("add", ui.Box { gap: 6.0 }) { mut v =>
+                action(mut v, "md", "+ Markdown", .Add(.Markdown))
+                action(mut v, "fn", "+ Definitions", .Add(.Definitions))
+                action(mut v, "expr", "+ Expression", .Add(.Expression))
+                action(mut v, "code", "+ Code", .Add(.Code))
+                action(mut v, "test", "+ Test", .Add(.Test))
+            }
+            v.text("status", "${s.file}   /   ${s.status}", muted)
+        }
+    }
+}

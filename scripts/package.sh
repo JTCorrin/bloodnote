@@ -29,11 +29,13 @@ PLIST
   cp -R toolchain "$app/Contents/Resources/"
   codesign --force --sign - "$app"
   codesign --verify "$app"
+  "$bin/blood-notes" --smoke
   ditto -c -k --keepParent "$app" "$out/$name.zip"
 else
   mkdir "$name"
   cp -R toolchain blood-notes /usr/local/lib/libwgpu_native.so "$name/"
   patchelf --set-rpath '$ORIGIN' "$name/blood-notes"
   ldd "$name/blood-notes" | grep libwgpu_native
+  "$name/blood-notes" --smoke
   tar czf "$out/$name.tar.gz" "$name"
 fi
