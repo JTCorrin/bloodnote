@@ -33,6 +33,7 @@ PLIST
   ditto -c -k --keepParent "$app" "$out/$name.zip"
 else
   mkdir "$name"
+  cp "$GITHUB_WORKSPACE/scripts/wgpu-native.LICENSE" "$name/"
   cp -R toolchain blood-notes /usr/local/lib/libwgpu_native.so "$name/"
   patchelf --set-rpath '$ORIGIN' "$name/blood-notes"
   ldd "$name/blood-notes" | grep libwgpu_native

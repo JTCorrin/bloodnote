@@ -1,0 +1,64 @@
+# Read the application like a notebook
+
+Follow one click through the source. Start with `double(21)` in First steps.
+
+## 1. The view emits an event
+
+In [views.blood](../apps/desktop/views.blood), the drop is a vector drawing.
+The clickable row around it sends a `Run` or `Cancel` variant of `Msg`.
+The view reads state through a borrow. It has no filesystem or process capabilities.
+
+**Try it.** Change the idle colour in `red()`. The drawing and label use the same function.
+
+## 2. The controller handles a message
+
+In [main.blood](../apps/desktop/main.blood), `receive` queues messages. The desktop loop
+owns the running processes. It calls `update` after the UI turn so an editor message
+can start a job without transferring a child handle into a rendering callback.
+The loop polls active jobs and redraws the window. Only one job runs at a time.
+
+This is Model–View–Update. A controller in a web API handles a request.
+Our controller handles a message and changes the state the next frame will display.
+Look for `mut s` (exclusive access to state) and `move msg` (take ownership of the event).
+
+## 3. The notebook owns the rules
+
+[Notebook](../pkg/notebook/notebook.blood) is the central resource. Its methods
+manage cell identity, order, source and output validity. The package has no host
+capabilities. [Lessons](../pkg/notebook/lessons.blood) use those same methods.
+
+**Try it.** Change a Markdown cell and observe which results stay fresh.
+Then edit a definition. Follow the difference through `Notebook.edit` and `invalidate`.
+
+## 4. A pure planner builds a program
+
+[The planner](../pkg/execution/planner.blood) builds a scratch package's source.
+It records the original cell and line for each generated line. A function definition
+goes at the top level. An expression goes inside a call to `std.text.show`.
+A statement cell gets its own main. Earlier statement cells are never replayed.
+
+**Try it.** Replace `double(21)` with `double("abc")`. Find the generated line
+in the diagnostic, then see how `location` maps it back to the cell.
+
+## 5. Adapters perform external work
+
+[Compiler](../pkg/compiler/process.blood) translates a plan into a child process.
+Blood enforces that the linear child handle is consumed. A successful run waits for
+the child. Cancellation aborts it. Closing the window drains outstanding jobs.
+
+[Storage](../pkg/storage/repository.blood) decodes and validates the notebook, and
+writes it atomically. It declares `needs { std.sys.Fs }`. Tests supply
+`std.sys.MemFs` with `provide`, so the same code runs against a fake filesystem.
+
+For this preview the adapters are Blood packages calling standard services directly.
+A network runner would need its own transport, isolation and authentication.
+No server starts when you launch Blood Notes.
+
+## Checks worth reading
+
+- The domain test shows why moving a cell preserves identity.
+- The storage test reopens saved output and rejects unknown format versions.
+- The planner test checks that locals and later declarations stay out of scope.
+- Compiler integration tests execute the lesson collection with Blood itself.
+- The desktop tests render a headless frame. Packaging runs the actual executable
+  with `--smoke` to verify compilation, output, storage and trust handling.
