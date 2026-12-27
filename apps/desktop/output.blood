@@ -4,11 +4,15 @@ priv enum Display {
     Plain
     Markdown { body: str }
     Table { rows: Vec<Vec<str>> }
+    Picture
+    Sound { seconds: f32 }
 }
 
 /// Rich output is a projection of the stored bytes. Keep large or irregular data
 /// in the ordinary text viewer and never load HTML or external resources.
 priv fn display(value: str) -> Display {
+    if is_picture(value) { return .Picture }
+    if sound_seconds(value) is .Some(seconds) { return .Sound(seconds) }
     if value.len() > 32768 { return .Plain }
     let marker = "text/markdown\n"
     if value.starts_with(marker) && value.len() > marker.len() {
@@ -66,7 +70,8 @@ priv fn output_view(s: State, i: u64, out: notebook.Output, small: ui.StyleId, m
     let raw = s.raw.contains(id)
     let color = if out.stale { grey(145) } else if out.ok { grey(232) } else { ui.Color.srgb(255, 137, 137, 1.0) }
     let result = v.style(text(14.0, ui.FACE_MONO, color))
-    let status = if out.stale { "Stale" } else if out.ok { "Output" } else { "Failed" }
+    let status = if s.play.live == id { "Live" } else if out.stale { "Stale" } else if !out.ok { "Failed" }
+        else if !out.preview.is_empty() { "Snapshot · run to interact" } else { "Output" }
     v.row("result-bar", ui.Box { align: .Center }) { mut v =>
         v.text("time", "$status   ${out.elapsed_ms} ms", small)
         v.space()
@@ -83,10 +88,10 @@ priv fn output_view(s: State, i: u64, out: notebook.Output, small: ui.StyleId, m
     }
     let advance = std.num.max(6.0, v.measure_text("0000000000", ui.Font.sized(14.0, ui.FACE_MONO)) / 10.0)
     let width = (std.num.max(96.0, work_width(s, v.width()) - 296.0) / advance).to_u64()
-    if !out.preview.is_empty() {
-        let w = std.num.min(400.0, std.num.max(120.0, work_width(s, v.width()) - 284.0))
-        show_frame(s, id, w, false, mut v)
-    }
+    let room = std.num.max(120.0, work_width(s, v.width()) - 284.0)
+    if !out.preview.is_empty() { show_frame(s, id, std.num.min(400.0, room), false, mut v) }
+    if !raw && rich is .Picture { show_picture(s, id, out.text.starts_with(SVG) && out.drawing.is_empty(), room, mut v); return }
+    if !raw && rich is .Sound(seconds) { sound_view(s, id, seconds, small, mut v); return }
     if !raw && rich is .Table(records) {
         draw_table(records, mut v)
     } else if !raw && rich is .Markdown(body) {
@@ -125,7 +130,7 @@ test "rendering a table and toggling raw text leaves notebook output intact" {
         let scene = ui.Scene.new<Msg>(1080.0, 780.0)
         scene.prefer(.Instant)
         let host = ui.FakeShell {}
-        let cell = ui.key("window").child("work").child("scroll").child("cells").child("cell-0-3")
+        let cell = ui.key("app").child("window").child("work").child("scroll").child("cells").child("cell-0-3")
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
         assert scene.rect_of(cell.child("table")).is_some()
         update(mut s, .Raw(3), mut jobs)
@@ -133,5 +138,36 @@ test "rendering a table and toggling raw text leaves notebook output intact" {
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
         assert scene.rect_of(cell.child("table")).is_none() && scene.rect_of(cell.child("out-0")).is_some()
         assert !s.dirty && copy_text(s.book.cells[2], true) == .Some(data.clone())
+    }
+}
+
+test "a picture keeps its place while its pixels are away and a sound offers playback" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        s.book.cells[2].output = .Some(notebook.Output { ok: true, elapsed_ms: 2, text: "${SVG}<svg xmlns='http://www.w3.org/2000/svg' width='300' height='960'/>" })
+        s.book.cells[3].output = .Some(notebook.Output { ok: true, elapsed_ms: 2, text: silence() })
+        let shell = ui.Window.headless(.Dark)
+        assert sync_textures(mut s, mut shell) && s.play.textures.len() == 1
+        assert s.play.textures[0].size == Extent { w: 281.25, h: 900.0 }
+        s.play.textures[0].loaded = false
+        for _ in 0..3u64 { s.book.append(.Code, "") }
+        for i in 4..7u64 { s.book.cells[i].output = .Some(notebook.Output { ok: true, elapsed_ms: 2, text: "image/png;base64\niVBORw==" }) }
+        let _ = sync_textures(mut s, mut shell)
+        assert s.play.textures.len() == 4 && s.play.textures[1].loaded && !s.play.textures[2].loaded
+        for _ in 0..2u64 { let _ = sync_textures(mut s, mut shell) }
+        for t in s.play.textures { assert t.loaded }
+        assert !sync_textures(mut s, mut shell)
+        for i in 4..7u64 { s.book.cells[i].output = .None }
+        s.play.textures[0].loaded = false
+        let scene = ui.Scene.new<Msg>(1080.0, 2000.0)
+        scene.prefer(.Instant)
+        let cells = ui.key("app").child("window").child("work").child("scroll").child("cells")
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let area = scene.rect_of(cells.child("cell-0-3").child("picture")) ?? ui.Rect.zero()
+        assert std.f32.abs(area.h - 480.0) < 0.1 && std.f32.abs(area.w - 150.0) < 0.1
+        assert scene.rect_of(cells.child("cell-0-4").child("sound").child("play")).is_some()
+        assert matches(s.book, "UklG").is_empty()
+        s.book.cells[2].output = .None
+        assert sync_textures(mut s, mut shell) && s.play.textures.is_empty()
     }
 }

@@ -6,6 +6,8 @@ priv enum Msg {
     Find, HideFind, FindText { query: str }, StepMatch { back: bool }, GoToMatch,
     Quit, Discard, StayOpen,
     Expand { id: u64 }, ClosePreview, StopPreview, PreviewEvent { event: PreviewInput },
+    Play { id: u64 }, StopSound,
+    FileMenu { menu: FileMenu }, AskDelete { file: str }, DeleteFile, KeepFile,
     ResizePreview { event: ui.DragEvent, width: f32 },
     Tab { index: u64 }, CloseTab { index: u64 },
     Organize { action: LibraryAction }, Draft { name: str }, ApplyName, ClosePanel,
@@ -60,6 +62,9 @@ priv struct State {
     host: u64 = 0
     generation: u64 = 0
     play: Playground = Playground {}
+    /// The cell whose sound is playing. Zero means silence.
+    playing: u64 = 0
+    playing_generation: u64 = 0
     window: Option<Window> = .None
     observed_frame: u64 = 0
     reveal: Option<Reveal> = .None
@@ -173,6 +178,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         let .Some(out) = compiler.poll(mut jobs) else { return }
         if s.inspecting { finish_inspection(mut s, i, out); return }
         let ok = out.ok
+        if ok && out.text.starts_with(SVG) { out.drawing = draw_svg(out.text) }
         if ok && !out.preview.is_empty() {
             s.play.live = s.book.cells[i].id
             s.play.generation = s.generation
@@ -240,7 +246,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
     if s.confirm.is_some() && !(msg is .Confirm | .Dismiss | .Cancel) { return }
     match move msg {
         .Tick | .Copy { .. } | .ToggleLessons | .Quit | .Discard | .StayOpen => return
-        .Organize(_) | .DragFile { .. } | .ClosePreview | .StopPreview => return
+        .Organize(_) | .DragFile { .. } | .ClosePreview | .StopPreview | .Play(_) | .StopSound => return
         .Expand(id) => {
             if index_of_cell(s, id).is_none() { return }
             if s.play.live != 0 && s.play.live != id { end_preview(mut s, mut jobs) }
@@ -249,9 +255,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             return
         }
         .PreviewEvent(event) => {
-            if s.play.live != 0 && s.play.live == s.play.drawer && s.play.events.len() < 128 {
-                s.play.events.push(move event)
-            }
+            queue_event(mut s, move event)
             return
         }
         .ResizePreview { event, width } => {
@@ -259,6 +263,10 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             s.play.width = std.num.max(260.0, std.num.min(width - 570.0, s.play.start_width - event.dx))
             return
         }
+        .FileMenu(menu) => { s.org.menu = .Some(move menu); return }
+        .AskDelete(file) => { s.org.menu = .None; s.org.doomed = .Some(move file); return }
+        .KeepFile => { s.org.menu = .None; s.org.doomed = .None; return }
+        .DeleteFile => { delete_file(mut s, mut jobs); return }
         .Draft(name) => { s.org.draft = move name; return }
         .ApplyName => { apply_name(mut s); return }
         .ClosePanel => { s.org.panel = .None; return }
@@ -380,6 +388,8 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, ui.WindowH
     std.sys.Fs.make_dir_all(folder) ?? { return 1 }
     let jobs = Vec.new_linear<compiler.Job>()
     defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+    let player = Vec.new_linear<std.sys.IoChild>()
+    defer player.drain_with { move child => std.sys.IoChild.abort(move child) }
     let s = fresh(folder, dir.path())
     let runner = ui.app.Runner.open<u64, Msg>()
     defer runner.close()
@@ -400,8 +410,11 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, ui.WindowH
                 drag_file(mut s, mut runner, file, event)
                 continue
             }
+            if msg is .Play(id) { play(mut s, mut player, id); continue }
+            if msg is .StopSound { hush(mut s, mut player); s.status = "Ready"; continue }
             update(mut s, move msg, mut jobs)
         }
+        if poll_player(mut s, mut player) { changed = true }
         if s.active.is_some() { update(mut s, .Tick, mut jobs) }
         else if poll_preview(mut s, mut jobs) { changed = true }
         if s.dirty && s.deadline != 0 && std.perf.now_ns() >= s.deadline {
@@ -443,7 +456,7 @@ priv fn receive(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         if msg is .Find {
             s.finding = true
             s.show_reference = false
-            cmds.focus(ui.key("window").child("work").child("find").child("bar").child("needle"))
+            cmds.focus(ui.key("app").child("window").child("work").child("find").child("bar").child("needle"))
         } else {
             let hits = matches(s.book, s.find_text)
             if hits.is_empty() { return }

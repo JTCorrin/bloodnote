@@ -235,3 +235,24 @@ import json, sys
 cell, = json.load(open(sys.argv[1]))['cells']
 assert 'Notebook' in cell['source'] and cell['output']['stale']
 PY
+# Right-click a notebook. Escape keeps the file, and only the warning's own button deletes it.
+doomed="$HOME/Bloodnote/Notes 2.bnotes"
+test -f "$doomed"
+xdotool mousemove 70 245 click 3
+sleep 0.6
+import -window root "$RUNNER_TEMP/delete-menu.png"
+xdotool mousemove 107 262 click 1
+sleep 0.6
+import -window root "$RUNNER_TEMP/delete-warning.png"
+xdotool key Escape
+sleep 0.6
+test -f "$doomed"
+xdotool mousemove 70 245 click 3
+sleep 0.6
+xdotool mousemove 107 262 click 1
+sleep 0.6
+xdotool mousemove 670 449 click 1
+sleep 1
+import -window root "$RUNNER_TEMP/deleted.png"
+test ! -e "$doomed"
+test -f "$table"

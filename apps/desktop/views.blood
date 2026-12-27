@@ -97,87 +97,91 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
     v.key(.Enter, ui.Mods { cmd: true, shift: true }, .All)
     v.key(.Char('f'), ui.Mods { cmd: true }, .Find)
     v.key(.Escape, ui.Mods {}, if s.org.panel.is_some() && s.active.is_none() && s.confirm.is_none() { Msg.ClosePanel } else if s.finding && s.active.is_none() && s.confirm.is_none() { Msg.HideFind } else { Msg.Cancel })
-    v.row("window", ui.Box { h: .Fill, style: base }) { mut v =>
-        if s.play.drawer == 0 {
-            v.col("sidebar", ui.Box { w: .Fixed(208.0), h: .Fill, style: rail, pad: ui.Insets.xy(16.0, 24.0), gap: 14.0 }) { mut v =>
-                v.row("brand", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                    book_logo(mut v)
-                    v.text("name", "Bloodnote", title)
-                }
-                action(mut v, "new", "+  New notebook", .New)
-                sidebar(s, mut v)
-                v.text("version", "Blood  0.0.25", muted)
-            }
-        }
-        v.col("work", ui.Box { h: .Fill, gap: 15.0, pad: ui.Insets.all(24.0) }) { mut v =>
-            v.row("toolbar", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                v.field("name-${s.generation}", "Notebook title", s.book.title, ui.FieldSpec { style: title }) { move name => .Title(move name) }
-                let caption = s.play.drawer == 0 || work_width(s, v.width()) >= 960.0
-                draw_action(mut v, "find", .Find, "Find", caption, .Find)
-                draw_action(mut v, "export", .Export, "Export .md", caption, .Export)
-                if s.book.lesson_number > 0 {
-                    action(mut v, "hint", if s.show_hint { "Hide hint" } else { "Hint" }, .ToggleHint)
-                }
-                if s.play.drawer == 0 { action(mut v, "reference", if s.show_reference { "Close reference" } else { "Reference" }, .Reference) }
-                draw_action(mut v, "save", .Save, "Save", caption, .Save)
-                let accent = v.style(ui.Style { bg: .Some(ui.Color.srgb(192, 34, 45, 1.0)), radius: 4.0,
-                    pad: ui.Insets.xy(14.0, 7.0), ..text(13.0, ui.FACE_SEMIBOLD, grey(255)) })
-                if s.active.is_some() { v.button_styled("stop", "Stop", accent, .Cancel) }
-                else { icon_action(mut v, "all", .RunAll, "Run all", .All) }
-            }
-            if s.org.panel is .Some(panel) { organizer_panel(s, panel, mut v) }
-            if s.finding { find_panel(s, mut v) }
-            if s.show_reference { reference_panel(s, mut v) }
-            if s.show_hint { v.text("lesson-hint", notebook.hint(s.book.lesson_number), muted) }
-            if !s.tabs.is_empty() { tab_strip(s, mut v) }
-            if s.leaving {
-                v.row("unsaved", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    v.label("This notebook could not be saved.")
-                    action(mut v, "retry", "Save and quit", .Quit)
-                    action(mut v, "discard", "Quit without saving", .Discard)
-                    action(mut v, "stay", "Keep editing", .StayOpen)
+    v.stack("app", ui.Box.fill()) { mut v =>
+        v.row("window", ui.Box { h: .Fill, style: base }) { mut v =>
+            if s.play.drawer == 0 {
+                v.col("sidebar", ui.Box { w: .Fixed(208.0), h: .Fill, style: rail, pad: ui.Insets.xy(16.0, 24.0), gap: 14.0 }) { mut v =>
+                    v.row("brand", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                        book_logo(mut v)
+                        v.text("name", "Bloodnote", title)
+                    }
+                    action(mut v, "new", "+  New notebook", .New)
+                    sidebar(s, mut v)
+                    v.text("version", "Blood  0.0.25", muted)
                 }
             }
-            if s.confirm.is_some() {
-                v.row("trust", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    v.label(if s.inspecting { "Send this code to the local Blood language server?" } else { "This runs native code with your permissions." })
-                    action(mut v, "yes", if s.inspecting { "Inspect once" } else { "Trust and run" }, .Confirm)
-                    action(mut v, "no", "Cancel", .Dismiss)
+            v.col("work", ui.Box { h: .Fill, gap: 15.0, pad: ui.Insets.all(24.0) }) { mut v =>
+                v.row("toolbar", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    v.field("name-${s.generation}", "Notebook title", s.book.title, ui.FieldSpec { style: title }) { move name => .Title(move name) }
+                    let caption = s.play.drawer == 0 || work_width(s, v.width()) >= 960.0
+                    draw_action(mut v, "find", .Find, "Find", caption, .Find)
+                    draw_action(mut v, "export", .Export, "Export .md", caption, .Export)
+                    if s.book.lesson_number > 0 {
+                        action(mut v, "hint", if s.show_hint { "Hide hint" } else { "Hint" }, .ToggleHint)
+                    }
+                    if s.play.drawer == 0 { action(mut v, "reference", if s.show_reference { "Close reference" } else { "Reference" }, .Reference) }
+                    draw_action(mut v, "save", .Save, "Save", caption, .Save)
+                    let accent = v.style(ui.Style { bg: .Some(ui.Color.srgb(192, 34, 45, 1.0)), radius: 4.0,
+                        pad: ui.Insets.xy(14.0, 7.0), ..text(13.0, ui.FACE_SEMIBOLD, grey(255)) })
+                    if s.active.is_some() { v.button_styled("stop", "Stop", accent, .Cancel) }
+                    else { icon_action(mut v, "all", .RunAll, "Run all", .All) }
                 }
-            }
-            v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
-                v.col("cells", ui.Box { gap: 4.0 }) { mut v =>
-                    if s.book.cells.is_empty() { insert_bar(0, mut v) }
-                    for i in 0..s.book.cells.len() {
-                        cell(s, i, mut v)
-                        v.on_input { move ev =>
-                            match ev.kind {
-                                .Down { button: .Left, .. } => .Send(.Select(i))
-                                _ => .Pass
+                if s.org.panel is .Some(panel) { organizer_panel(s, panel, mut v) }
+                if s.finding { find_panel(s, mut v) }
+                if s.show_reference { reference_panel(s, mut v) }
+                if s.show_hint { v.text("lesson-hint", notebook.hint(s.book.lesson_number), muted) }
+                if !s.tabs.is_empty() { tab_strip(s, mut v) }
+                if s.leaving {
+                    v.row("unsaved", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                        v.label("This notebook could not be saved.")
+                        action(mut v, "retry", "Save and quit", .Quit)
+                        action(mut v, "discard", "Quit without saving", .Discard)
+                        action(mut v, "stay", "Keep editing", .StayOpen)
+                    }
+                }
+                if s.confirm.is_some() {
+                    v.row("trust", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                        v.label(if s.inspecting { "Send this code to the local Blood language server?" } else { "This runs native code with your permissions." })
+                        action(mut v, "yes", if s.inspecting { "Inspect once" } else { "Trust and run" }, .Confirm)
+                        action(mut v, "no", "Cancel", .Dismiss)
+                    }
+                }
+                v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
+                    v.col("cells", ui.Box { gap: 4.0 }) { mut v =>
+                        if s.book.cells.is_empty() { insert_bar(0, mut v) }
+                        for i in 0..s.book.cells.len() {
+                            cell(s, i, mut v)
+                            v.on_input { move ev =>
+                                match ev.kind {
+                                    .Down { button: .Left, .. } => .Send(.Select(i))
+                                    _ => .Pass
+                                }
                             }
-                        }
-                        if s.selected == i {
-                            insert_bar(i + 1, mut v)
-                        } else if i + 1 < s.book.cells.len() {
-                            // Keep pointer targets still as selection moves between cells.
-                            v.spacer("gap-$i", .Fill, .Fixed(25.0))
+                            if s.selected == i {
+                                insert_bar(i + 1, mut v)
+                            } else if i + 1 < s.book.cells.len() {
+                                // Keep pointer targets still as selection moves between cells.
+                                v.spacer("gap-$i", .Fill, .Fixed(25.0))
+                            }
                         }
                     }
                 }
-            }
-            v.row("status", ui.Box { h: .Fixed(25.0), align: .Center, gap: 9.0 }) { mut v =>
-                icon_action(mut v, "rename", .Pencil, "Rename", .Organize(.Rename))
-                icon_action(mut v, "move", .Folder, "Move", .Organize(.Move))
-                if s.play.live != 0 && s.play.drawer == 0 {
-                    action(mut v, "open-ui", "Expand UI", .Expand(s.play.live))
+                v.row("status", ui.Box { h: .Fixed(25.0), align: .Center, gap: 9.0 }) { mut v =>
+                    icon_action(mut v, "rename", .Pencil, "Rename", .Organize(.Rename))
+                    icon_action(mut v, "move", .Folder, "Move", .Organize(.Move))
+                    if s.play.live != 0 && s.play.drawer == 0 {
+                        action(mut v, "open-ui", "Expand UI", .Expand(s.play.live))
+                    }
+                    v.text("path", "${s.file}   /   ${s.status}", muted)
+                    if !s.deleted.is_empty() {
+                        v.space()
+                        action(mut v, "restore", "Undo delete", .Restore)
+                    }
                 }
-                v.text("path", "${s.file}   /   ${s.status}", muted)
-                if !s.deleted.is_empty() {
-                    v.space()
-                    action(mut v, "restore", "Undo delete", .Restore)
-                }
             }
+            if s.play.drawer != 0 { preview_drawer(s, mut v) }
         }
-        if s.play.drawer != 0 { preview_drawer(s, mut v) }
+        if s.org.menu is .Some(menu) { file_menu(menu, mut v) }
+        if s.org.doomed is .Some(file) { delete_warning(file, mut v) }
     }
 }

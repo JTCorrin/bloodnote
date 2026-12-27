@@ -90,6 +90,51 @@ pub fn uses_ui(source: str) -> bool {
     false
 }
 
+/// Mark the lines whose first code token calls `preview`. A line of a multi-line
+/// string can look the same.
+pub fn preview_calls(source: str) -> Vec<bool> {
+    let lexer = syntax.start("blood")
+    let spans: Vec<syntax.Span> = []
+    let result: Vec<bool> = []
+    for line in source.split("\n") {
+        syntax.lex_line(mut lexer, line, mut spans)
+        let found = false
+        for span in spans {
+            if span.tone is .Space | .Comment { continue }
+            found = !(span.tone is .StringLit) && line[span.start..span.end] == "preview"
+                && line[span.end..].trim().starts_with("(")
+            break
+        }
+        result.push(found)
+    }
+    move result
+}
+
+/// A notebook may define its own function with the name of a built-in helper.
+pub fn defines(source: str, name: str) -> bool {
+    let lexer = syntax.start("blood")
+    let spans: Vec<syntax.Span> = []
+    let after_fn = false
+    for line in source.split("\n") {
+        syntax.lex_line(mut lexer, line, mut spans)
+        for span in spans {
+            if span.tone is .Space | .Comment | .StringLit { continue }
+            let word = line[span.start..span.end]
+            if after_fn && word == name { return true }
+            after_fn = word == "fn"
+        }
+    }
+    false
+}
+
+test "preview calls are found in code only" {
+    let quotes = std.text.repeat("\"", 3)
+    let calls = preview_calls("  preview(a, b, c)\n// preview(\nlet s = $quotes\npreview(x)\n$quotes\npreview\npreviews(1)\npreview (")
+    assert calls == [true, false, false, false, false, false, false, true]
+    assert defines("pub fn preview(n: u64) -> u64 { n }", "preview")
+    assert !defines("// fn preview\nfn draw() { preview() }", "preview")
+}
+
 test "UI dependency detection skips literals and comments" {
     assert uses_ui("fn draw(mut v: ui.View<Msg>) {}")
     assert !uses_ui("// ui.Box\n\"ui.View\"")

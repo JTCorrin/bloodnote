@@ -8,6 +8,12 @@ priv fn file_row(s: State, key: str, file: str, move msg: Msg, mut v: ui.View<Ms
     })
     v.button_box(key, storage.stem(file), .Fill, .Fixed(25.0), style, move msg)
     v.on_drag { ev => .Some(.DragFile { file: file.clone(), event: ev }) }
+    v.on_input { move ev =>
+        match ev.kind {
+            .Down { button: .Right, .. } => .Send(.FileMenu(FileMenu { file: file.clone(), x: ev.rect.x + ev.x, y: ev.rect.y + ev.y }))
+            _ => .Pass
+        }
+    }
 }
 
 priv fn workspace_files(s: State, space: str, mut v: ui.View<Msg>) {

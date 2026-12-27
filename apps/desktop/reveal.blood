@@ -23,7 +23,7 @@ priv struct Step {
     again: bool = false
 }
 
-priv fn scroll_key() -> ui.Id { ui.key("window").child("work").child("scroll") }
+priv fn scroll_key() -> ui.Id { ui.key("app").child("window").child("work").child("scroll") }
 
 priv fn cell_key(s: State, i: u64) -> ui.Id {
     scroll_key().child("cells").child("cell-${s.generation}-${s.book.cells[i].id}")

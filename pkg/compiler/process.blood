@@ -6,6 +6,8 @@ pub struct Job {
     pub bytes: std.bytes.Bytes
     pub plan: execution.Plan
     pub folder: str
+    /// Set once the first UI frame has arrived.
+    pub live: bool = false
 }
 
 pub fn binary() -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
@@ -62,12 +64,24 @@ pub fn stop(mut pending: Vec<Job>) needs { std.sys.Process } {
     }
 }
 
-priv const TIME_LIMIT_MS: u64 = 60000
 priv const OUTPUT_LIMIT: u64 = 262144
+priv const MEDIA_LIMIT: u64 = 2097152
+
+/// A slow machine can need minutes for the first build that includes the UI toolkit.
+priv fn seconds_allowed(job: Job) -> u64 {
+    if job.plan.ui && !job.live && job.plan.verb != "lsp" { 180 } else { 60 }
+}
+
+/// An encoded picture or sound is larger than text anyone would read.
+priv fn output_limit(bytes: [u8]) -> u64 {
+    if bytes.len() < 6 { return OUTPUT_LIMIT }
+    if bytes[0..6].eq(b"image/") || bytes[0..6].eq(b"audio/") { MEDIA_LIMIT } else { OUTPUT_LIMIT }
+}
 
 /// Say why the run stopped, then keep what it printed. That is often the only clue.
-priv fn stopped(late: bool, bytes: [u8]) -> str {
-    let reason = if late { "Stopped after 60 seconds." } else { "Stopped at 256 KiB of output." }
+priv fn stopped(late: bool, seconds: u64, bytes: [u8]) -> str {
+    let limit = output_limit(bytes)
+    let reason = if late { "Stopped after $seconds seconds." } else { "Stopped at ${limit / 1024} KiB of output." }
     if bytes.len() == 0 { return reason.clone() }
     let kept = std.text.from_utf8_lossy(bytes[0..std.num.min(bytes.len(), OUTPUT_LIMIT)])
     "$reason\n$kept"
@@ -82,10 +96,11 @@ pub fn poll(mut pending: Vec<Job>) -> Option<notebook.Output> needs { std.sys.Pr
         }
     } else { false }
 
-    let late = job.started != 0 && elapsed > TIME_LIMIT_MS
-    if late || job.bytes.len() > OUTPUT_LIMIT {
+    let seconds = seconds_allowed(job)
+    let late = job.started != 0 && elapsed > seconds * 1000
+    if late || job.bytes.len() > output_limit(job.bytes.view_of()) {
         std.sys.IoChild.abort(move job.child)
-        return .Some(notebook.Output { text: stopped(late, job.bytes.view_of()), ok: false, elapsed_ms: elapsed })
+        return .Some(notebook.Output { text: stopped(late, seconds, job.bytes.view_of()), ok: false, elapsed_ms: elapsed })
     }
     if job.plan.verb == "preview" && job.started != 0 && (std.sys.Fs.exists(std.path.join(job.folder, "ready")) ?? false) {
         let frame = read_frame(job.folder)
@@ -95,6 +110,7 @@ pub fn poll(mut pending: Vec<Job>) -> Option<notebook.Output> needs { std.sys.Pr
         }
         let text = std.text.from_utf8_lossy(job.bytes.view_of())
         job.started = 0
+        job.live = true
         pending.push_linear(move job)
         return .Some(notebook.Output { ok: true, text: move text, preview: move frame, elapsed_ms: elapsed })
     }
@@ -195,6 +211,8 @@ test "every reference example runs in a new Code cell" {
         for topic in notebook.reference("") {
             let n = notebook.Notebook { title: topic.title.clone() }
             n.append(.Code, topic.example)
+            // The packaged smoke test builds and drives the UI example.
+            if execution.plan(n, 0).ui { continue }
             jobs.push_linear(start(dir.path(), execution.plan(n, 0))?)
             loop {
                 if poll(mut jobs) is .Some(out) {
@@ -209,8 +227,9 @@ test "every reference example runs in a new Code cell" {
 
 test "stopped runs keep their output and successful output is never relabelled" {
     provide { std.sys.Host } {
-        assert stopped(true, "partial") == "Stopped after 60 seconds.\npartial"
-        assert stopped(true, "") == "Stopped after 60 seconds."
+        assert stopped(true, 60, "partial") == "Stopped after 60 seconds.\npartial"
+        assert stopped(true, 180, "") == "Stopped after 180 seconds."
+        assert output_limit("audio/wav;base64\n") == MEDIA_LIMIT && output_limit("audio") == OUTPUT_LIMIT
         let dir = std.r#test.TempDir.with_prefix("bloodnote-stopped")?
         defer dir.close_quiet()
         let jobs = Vec.new_linear<Job>()

@@ -1,0 +1,188 @@
+namespace desktop
+
+/// Opened by a right-click on a notebook in the sidebar.
+priv struct FileMenu {
+    file: str
+    x: f32
+    y: f32
+}
+
+/// Remove the file, then its tab. Nothing may save it again afterwards.
+priv fn delete_file(mut s: State, mut jobs: Vec<compiler.Job>) needs { std.sys.Fs, std.sys.Process } {
+    let file = s.org.doomed.take() ?? { return }
+    let tab = tab_for(s, file)
+    // A draft has no file yet. One that appeared under its name belongs to another window.
+    let draft = if tab is .Some(i) { if i == s.current { s.create_needed } else { s.tabs[parked(s, i)].create_needed } } else { false }
+    let clean = true
+    if !draft {
+        clean = storage.delete_notebook(s.folder, file) ?? {
+            refresh_library(mut s)
+            s.status = "Could not delete ${storage.stem(file)}. Check folder permissions."
+            return
+        }
+    }
+    if tab is .Some(i) {
+        if i == s.current {
+            end_preview(mut s, mut jobs)
+            s.dirty = false
+            s.deadline = 0
+            s.leaving = false
+        }
+        if s.tabs.is_empty() {
+            s.org.library = storage.scan(s.folder)
+            let book = notebook.Notebook { title: "Untitled" }
+            book.append(.Code, "")
+            let name = draft_name(s)
+            activate(mut s, 0, Tab { book: move book, file: move name, trusted: true, create_needed: true }, true)
+        } else { switch_tab(mut s, i, true) }
+    }
+    refresh_library(mut s)
+    s.status = if clean { "Deleted ${storage.stem(file)}" } else { "Deleted ${storage.stem(file)}. Its .bak file is still there." }
+}
+
+/// Cover the window. A click outside the panel or Escape keeps everything as it was.
+priv fn cover(key: str, shade: f32, mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    let style = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0, 0, 0, shade)) })
+    v.stack(key, ui.Box { style, w: .Fill, h: .Fill }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .KeepFile)
+        v.rect("backdrop", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(.KeepFile)
+        v.decorative()
+        body(mut v)
+    }
+}
+
+priv fn panel_style(mut v: ui.View<Msg>, pad: f32) -> ui.StyleId {
+    v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(grey(24)), border: .Some(grey(70)), border_w: 1.0,
+        radius: 6.0, pad: ui.Insets.all(pad) })
+}
+
+priv fn file_menu(menu: FileMenu, mut v: ui.View<Msg>) {
+    cover("file-menu", 0.0, mut v) { mut v =>
+        v.col("place", ui.Box.fill()) { mut v =>
+            v.spacer("top", .Fixed(0.0), .Fixed(std.num.max(0.0, menu.y)))
+            v.row("line", ui.Box { h: .Hug }) { mut v =>
+                v.spacer("left", .Fixed(std.num.max(0.0, menu.x)), .Fixed(0.0))
+                v.col("panel", ui.Box { style: panel_style(mut v, 4.0), w: .Hug, h: .Hug }) { mut v =>
+                    action(mut v, "delete", "Delete…", .AskDelete(menu.file.clone()))
+                }
+            }
+        }
+    }
+}
+
+priv fn delete_warning(file: str, mut v: ui.View<Msg>) {
+    let title = v.style(text(16.0, ui.FACE_SEMIBOLD, grey(241)))
+    let body = v.style(text(13.0, ui.FACE_REGULAR, grey(200)))
+    let danger = v.style(ui.Style { bg: .Some(ui.Color.srgb(192, 34, 45, 1.0)), radius: 4.0,
+        pad: ui.Insets.xy(12.0, 5.0), ..text(12.0, ui.FACE_SEMIBOLD, grey(255)) })
+    cover("delete", 0.6, mut v) { mut v =>
+        v.col("place", ui.Box.fill()) { mut v =>
+            v.spacer("top", .Fixed(0.0), .Fill)
+            v.row("line", ui.Box { h: .Hug }) { mut v =>
+                v.spacer("left", .Fill, .Fixed(0.0))
+                v.col("panel", ui.Box { style: panel_style(mut v, 20.0), w: .Fixed(420.0), h: .Hug, gap: 14.0 }) { mut v =>
+                    v.describe_dialog()
+                    v.text("title", "Delete ${storage.stem(file)}?", title)
+                    v.text("where", "From ${space_label(storage.workspace(file))}", body)
+                    v.text("warning", "This permanently deletes the notebook and its backup. You can't undo it.", body)
+                    v.row("choices", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                        v.space()
+                        action(mut v, "keep", "Cancel", .KeepFile)
+                        v.button_styled("delete", "Delete notebook", danger, .DeleteFile)
+                    }
+                }
+                v.spacer("right", .Fill, .Fixed(0.0))
+            }
+            v.spacer("bottom", .Fixed(0.0), .Fill)
+        }
+    }
+}
+
+test "deleting a notebook closes its tab and nothing saves it again" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-delete-tab")?
+        defer dir.close_quiet()
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let s = fresh(dir.path(), dir.path())
+        assert save(mut s)
+        new_tab(mut s, notebook.lesson(0))
+        assert save(mut s)
+        new_tab(mut s, notebook.lesson(1))
+        assert save(mut s) && s.org.library.files.len() == 3 && s.current == 2
+        // Cancelling changes nothing.
+        update(mut s, .FileMenu(FileMenu { file: "Notes 1.bnotes", x: 0.0, y: 0.0 }), mut jobs)
+        update(mut s, .AskDelete("Notes 1.bnotes"), mut jobs)
+        assert s.org.menu.is_none() && s.org.doomed == .Some("Notes 1.bnotes")
+        update(mut s, .KeepFile, mut jobs)
+        update(mut s, .DeleteFile, mut jobs)
+        assert s.org.library.files.len() == 3 && s.tabs.len() == 2
+        // A notebook in another tab goes without disturbing this one.
+        update(mut s, .AskDelete("Notes 1.bnotes"), mut jobs)
+        update(mut s, .DeleteFile, mut jobs)
+        assert s.org.library.files == ["Notes 2.bnotes", "Notes 3.bnotes"]
+        assert s.file == "Notes 3.bnotes" && s.current == 1 && s.tabs.len() == 1
+        // Unsaved edits to the open notebook must not bring it back.
+        update(mut s, .Title("Edited"), mut jobs)
+        assert s.dirty
+        update(mut s, .AskDelete("Notes 3.bnotes"), mut jobs)
+        update(mut s, .DeleteFile, mut jobs)
+        assert !s.dirty && s.file == "Notes 2.bnotes" && s.tabs.is_empty()
+        update(mut s, .AskDelete("Notes 2.bnotes"), mut jobs)
+        update(mut s, .DeleteFile, mut jobs)
+        assert s.org.library.files.is_empty() && storage.scan(dir.path()).files.is_empty()
+        assert s.create_needed && !s.dirty && s.book.cells.len() == 1
+        // Deleting a draft must spare a file another window created under the same name.
+        let path = std.path.join(dir.path(), s.file)
+        std.sys.write_text(path, "keep")?
+        let name = s.file.clone()
+        update(mut s, .AskDelete(move name), mut jobs)
+        update(mut s, .DeleteFile, mut jobs)
+        assert std.sys.Fs.read_text(path)? == "keep"
+    }
+}
+
+test "the delete menu opens at the pointer and the warning covers the window until it is answered" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: "/home/notes", file: "demo.bnotes", scratch: "." }
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let shell = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let before = scene.rect_of(ui.key("app").child("window")) ?? ui.Rect.zero()
+        s.org.menu = .Some(FileMenu { file: "demo.bnotes", x: 90.0, y: 200.0 })
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        assert scene.rect_of(ui.key("app").child("window")) == .Some(before)
+        let menu = ui.key("app").child("file-menu").child("place").child("line").child("panel")
+        assert scene.rect_of(menu) is .Some(area) && area.x == 90.0 && area.y == 200.0 && area.w < 200.0
+        click(mut scene, mut s, menu.child("delete"))
+        assert s.messages.len() == 1 && s.messages[0] is .AskDelete(_)
+        s.messages.clear()
+        s.org.menu = .None
+        s.org.doomed = .Some("demo.bnotes")
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        // The toolbar is under the shade, so a click there only cancels.
+        click(mut scene, mut s, ui.key("app").child("window").child("work").child("toolbar").child("save"))
+        assert s.messages.len() == 1 && s.messages[0] is .KeepFile
+        s.messages.clear()
+        for key in [ui.Input.Key { key: .Char('s'), mods: ui.Mods { cmd: true } }, ui.Input.Key { key: .Escape, mods: ui.Mods {} }] {
+            scene.input_with(mut s, key, draw) { mut s, move msg, move cmds => receive(mut s, move msg, mut cmds); cmds }
+        }
+        assert s.messages.len() == 1 && s.messages[0] is .KeepFile
+        s.messages.clear()
+        click(mut scene, mut s, ui.key("app").child("delete").child("place").child("line").child("panel").child("choices").child("delete"))
+        assert s.messages.len() == 1 && s.messages[0] is .DeleteFile
+    }
+}
+
+priv fn click(mut scene: ui.Scene<Msg>, mut s: State, target: ui.Id) {
+    let area = scene.rect_of(target) ?? ui.Rect.zero()
+    let x = area.x + area.w / 2.0
+    let y = area.y + area.h / 2.0
+    for ev in [ui.Input.Down { x, y }, ui.Input.Up { x, y }] {
+        scene.input_with(mut s, ev, draw) { mut s, move msg, move cmds => receive(mut s, move msg, mut cmds); cmds }
+    }
+}

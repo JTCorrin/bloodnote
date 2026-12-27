@@ -71,7 +71,8 @@ priv fn smoke_ui() -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs, std
             return false
         }
         last = out.preview.clone()
-        if i == 0 { update(mut s, .Expand(2), mut jobs) }
+        // The first click goes to the page, the second to the drawer.
+        if i == 1 { update(mut s, .Expand(2), mut jobs) }
     }
     update(mut s, .ClosePreview, mut jobs)
     if !jobs.is_empty() || s.play.live != 0 { return false }
@@ -81,5 +82,12 @@ priv fn smoke_ui() -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs, std
         std.time.sleep(std.time.millis(15))
         update(mut s, .Tick, mut jobs)
     }
-    s.book.cells[2].output is .Some(out) && out.ok && out.text.trim() == "42"
+    if !(s.book.cells[2].output is .Some(out) && out.ok && out.text.trim() == "42") { return false }
+    // Tests share the session folder with the UI workspace and must not pick it up.
+    update(mut s, .Run(3), mut jobs)
+    while s.active.is_some() {
+        std.time.sleep(std.time.millis(15))
+        update(mut s, .Tick, mut jobs)
+    }
+    s.book.cells[3].output is .Some(tested) && tested.ok
 }

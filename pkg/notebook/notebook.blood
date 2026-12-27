@@ -12,6 +12,25 @@ pub struct Output {
     pub stale: bool = false
     /// A bounded, inert PNG. Never contains live state or executable callbacks.
     pub preview: str = ""
+    /// The PNG made from an SVG result when the cell ran. A saved SVG is never drawn again.
+    pub drawing: str = ""
+}
+
+/// Pictures and sounds travel as base64 after a one-line header. The text is not worth
+/// searching or exporting.
+pub fn Output.encoded(o: Output) -> bool {
+    if !o.text.starts_with("image/") && !o.text.starts_with("audio/") { return false }
+    let end = std.text.find(o.text, "\n") ?? { return false }
+    o.text[0..end].ends_with(";base64")
+}
+
+test "encoded output is recognised by its header line" {
+    let out = Output { ok: true, elapsed_ms: 1, text: "audio/wav;base64\nUklG" }
+    assert out.encoded()
+    out.text = "image/svg+xml\n<svg/>"
+    assert !out.encoded()
+    out.text = "image/png;base64"
+    assert !out.encoded()
 }
 
 @derive(std.Json)

@@ -38,7 +38,10 @@ priv fn cell_mark(s: State, i: u64, width: f32) -> u64 {
     mix(mut mark, item.source)
     if item.output is .Some(out) {
         mix(mut mark, out.text)
-        mix(mut mark, (out.preview.is_empty(), out.ok))
+        mix(mut mark, (out.preview.is_empty(), out.drawing.is_empty(), out.ok))
+        if preview_texture(s, item.id) is .Some(t) {
+            mix(mut mark, (t.size.w.to_u64(), t.size.h.to_u64(), t.loaded && t.image.is_none()))
+        }
     }
     if s.inspection is .Some(note) && note.id == item.id {
         mix(mut mark, note.info.signature)
@@ -160,9 +163,9 @@ priv fn turn(mut scene: ui.Scene<Msg>, mut shell: ui.Window, mut s: State, event
 
 /// Everything on screen must look the same as when every cell is drawn.
 priv fn assert_same_screen(part: ui.Scene<Msg>, full: ui.Scene<Msg>) {
-    let cells = ui.key("window").child("work").child("scroll").child("cells")
+    let cells = ui.key("app").child("window").child("work").child("scroll").child("cells")
     assert part.rect_of(cells) == full.rect_of(cells)
-    let port = full.rect_of(ui.key("window").child("work").child("scroll")) ?? ui.Rect.zero()
+    let port = full.rect_of(ui.key("app").child("window").child("work").child("scroll")) ?? ui.Rect.zero()
     let a = part.slab.v.decl
     let b = full.slab.v.decl
     let seen: u64 = 0
@@ -243,7 +246,7 @@ test "scrolling draws every visible cell and row while most of a long notebook i
         s.find_text = "far result"
         s.book.cells[70].output = .Some(notebook.Output { ok: true, elapsed_ms: 1, text: "far result" })
         for _ in 0..2 { turn(mut part, mut shell, mut s, []); let _ = follow(mut s, observe(s, part, 0.0), true) }
-        let port = ui.key("window").child("work").child("scroll")
+        let port = ui.key("app").child("window").child("work").child("scroll")
         let copy = port.child("cells").child("cell-0-${s.book.cells[70].id}").child("result-bar").child("copy-output")
         assert part.rect_of(copy).is_none()
         ui.dispatch_with(mut part, mut s, .GoToMatch, draw) { mut s, move msg, move cmds =>

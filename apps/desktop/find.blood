@@ -34,7 +34,7 @@ priv fn matches(book: notebook.Notebook, query: str) -> Vec<Hit> {
     for i in 0..book.cells.len() {
         let c = book.cells[i]
         scan(mut hits, c.source, needle, i, false)
-        if c.output is .Some(out) { scan(mut hits, out.text, needle, i, true) }
+        if c.output is .Some(out) && !out.encoded() { scan(mut hits, out.text, needle, i, true) }
         if hits.len() == MATCH_LIMIT { break }
     }
     move hits
