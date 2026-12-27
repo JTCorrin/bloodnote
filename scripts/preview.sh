@@ -13,11 +13,11 @@ import -window root "$RUNNER_TEMP/preview.png"
 # The expression in the starter notebook should produce 42 when clicked.
 xdotool mousemove 259 327 click 1
 for n in {1..30}; do
-  if grep -q '"42"' "$HOME/Bloodnote/Notes 1.bnotes" 2>/dev/null; then break; fi
+  if grep -q '"42"' "$HOME/Bloodnote/First steps.bnotes" 2>/dev/null; then break; fi
   sleep 1
 done
 import -window root "$RUNNER_TEMP/preview.png"
-grep -q '"42"' "$HOME/Bloodnote/Notes 1.bnotes"
+grep -q '"42"' "$HOME/Bloodnote/First steps.bnotes"
 # Switch inferred types off and on again. The log has the run and leaves out the notebook.
 settings="$HOME/.config/bloodnote/settings.json"
 xdotool mousemove 1020 744 click 1
@@ -37,7 +37,7 @@ import -window root "$RUNNER_TEMP/logs.png"
 xdotool key Escape
 sleep 0.4
 grep -q 'Cell 3: finished' "$HOME/.local/state/bloodnote/bloodnote.log"
-if grep -Eq 'double|Notes 1|did not close' "$HOME/.local/state/bloodnote/bloodnote.log"; then exit 1; fi
+if grep -Eq 'double|First steps|did not close' "$HOME/.local/state/bloodnote/bloodnote.log"; then exit 1; fi
 # Exercise focus, the native clipboard, multiline replacement and undo.
 window=$(xdotool search --name 'Bloodnote' | head -1)
 xdotool windowfocus "$window"
@@ -58,7 +58,7 @@ printf 'double(\n    23\n)' | xclip -selection clipboard
 xdotool key --delay 100 ctrl+a ctrl+v
 sleep 2
 import -window root "$RUNNER_TEMP/editing.png"
-file="$HOME/Bloodnote/Notes 1.bnotes"
+file="$HOME/Bloodnote/First steps.bnotes"
 python3 - "$file" <<'PY'
 import json, sys
 cell = json.load(open(sys.argv[1]))['cells'][2]
@@ -143,7 +143,7 @@ xdotool mousemove 390 283 click 1
 printf 'fn attempt() {}' | xclip -selection clipboard
 xdotool key --delay 100 ctrl+a ctrl+v
 sleep 1
-practice="$HOME/Bloodnote/Notes 2.bnotes"
+practice="$HOME/Bloodnote/03 Functions.bnotes"
 import -window root "$RUNNER_TEMP/exercise.png"
 grep -q 'fn attempt' "$practice"
 xdotool mousemove 734 250 click 1
@@ -170,8 +170,8 @@ xdotool mousemove 310 85 click 1
 sleep 0.5
 xdotool mousemove 726 42 click 1
 sleep 1
-grep -q 'double(5)' "$HOME/Bloodnote/Notes 1.md"
-grep -q 'unbound_name' "$HOME/Bloodnote/Notes 1.md"
+grep -q 'double(5)' "$HOME/Bloodnote/First steps.md"
+grep -q 'unbound_name' "$HOME/Bloodnote/First steps.md"
 # Find a literal, select it in the source and verify the clipboard.
 xdotool key ctrl+f
 sleep 0.5
@@ -196,7 +196,7 @@ xdotool key ctrl+v
 sleep 0.5
 xdotool key ctrl+Return
 for n in {1..30}; do
-  if grep -q '"ok":true' "$HOME/Bloodnote/Notes 3.bnotes" 2>/dev/null; then break; fi
+  if grep -q '"ok":true' "$HOME/Bloodnote/Untitled.bnotes" 2>/dev/null; then break; fi
   sleep 1
 done
 import -window root "$RUNNER_TEMP/table.png"
@@ -211,7 +211,7 @@ xdotool key --delay 100 ctrl+a ctrl+v Return
 sleep 1
 import -window root "$RUNNER_TEMP/workspace-rename.png"
 test -f "$HOME/Bloodnote/Tables.bnotes"
-test ! -e "$HOME/Bloodnote/Notes 3.bnotes"
+test ! -e "$HOME/Bloodnote/Untitled.bnotes"
 xdotool mousemove 174 115 click 1
 sleep 0.6
 printf 'Practice' | xclip -selection clipboard
@@ -257,7 +257,7 @@ cell, = json.load(open(sys.argv[1]))['cells']
 assert 'Notebook' in cell['source'] and cell['output']['stale']
 PY
 # Right-click a notebook. Escape keeps the file, and only the warning's own button deletes it.
-doomed="$HOME/Bloodnote/Notes 2.bnotes"
+doomed="$HOME/Bloodnote/First steps.bnotes"
 test -f "$doomed"
 xdotool mousemove 70 245 click 3
 sleep 0.6
@@ -277,3 +277,14 @@ sleep 1
 import -window root "$RUNNER_TEMP/deleted.png"
 test ! -e "$doomed"
 test -f "$table"
+# A new notebook's file follows its title, even when the keys arrive quickly.
+xdotool key ctrl+n
+sleep 1
+xdotool mousemove 335 42 click 1
+sleep 0.4
+xdotool key ctrl+a
+xdotool type --delay 15 'Shopping list: week 1'
+sleep 1.5
+import -window root "$RUNNER_TEMP/titled.png"
+test -f "$HOME/Bloodnote/Shopping list - week 1.bnotes"
+test ! -e "$HOME/Bloodnote/Untitled.bnotes"

@@ -43,6 +43,61 @@ pub fn valid_name(name: str) -> bool {
     true
 }
 
+/// The filename a title suggests. A title can hold any text, but a filename cannot.
+pub fn title_name(title: str) -> str {
+    let out: Vec<u8> = []
+    for i in 0..title.len() {
+        let c = title.byte(i)
+        // "Trip: day 1" reads better as "Trip - day 1" than as "Trip- day 1".
+        if c == ':' && !out.is_empty() && i + 1 < title.len() && title.byte(i + 1) == ' ' && out[out.len() - 1] != ' ' { out.push(' ') }
+        if c == '/' || c == '\\' || c == ':' { c = '-' }
+        if c < 32 || c == 127 { c = ' ' }
+        if out.is_empty() && (c == '.' || c == ' ') { continue }
+        if c == ' ' && out[out.len() - 1] == ' ' { continue }
+        // Stop between characters, leaving room for a number and the extensions.
+        if out.len() >= 120 && (c < 128 || c >= 192) { break }
+        out.push(c)
+    }
+    let name = std.text.from_utf8_lossy(out).trim().clone()
+    if name.is_empty() { "Untitled" } else { name }
+}
+
+pub fn numbered(name: str, number: u64) -> str {
+    if number < 2 { name.clone() } else { "$name $number" }
+}
+
+priv fn counts(text: str, name: str) -> bool {
+    if !text.starts_with("$name ") { return false }
+    let digits = text[name.len() + 1..text.len()]
+    for i in 0..digits.len() { if digits.byte(i) < '0' || digits.byte(i) > '9' { return false } }
+    !digits.is_empty()
+}
+
+/// Whether Bloodnote chose this filename for this title. Earlier versions used "Notes 1".
+/// Any other name was picked by a person and stays.
+pub fn named_after(file: str, title: str) -> bool {
+    let name = std.text.lower(stem(file))
+    let base = std.text.lower(title_name(title))
+    name == base || counts(name, base) || counts(name, "notes")
+}
+
+test "a title becomes a safe filename and only names Bloodnote chose follow it" {
+    for pair in [("01  Hello Blood", "01 Hello Blood"), ("a/b\\c: d", "a-b-c - d"), ("  ..hidden ", "hidden"),
+        ("Trip : one", "Trip - one"), (": x", "- x"), ("9:30", "9-30"), ("", "Untitled"), (" . ", "Untitled"), ("one\ntwo", "one two"), ("Žluťoučký kůň", "Žluťoučký kůň")] {
+        assert title_name(pair.0) == pair.1
+        assert valid_name(title_name(pair.0))
+    }
+    for unit in ["x", "é", "語", "🩸", "a🩸"] {
+        let name = title_name(std.text.repeat(unit, 200))
+        assert name.len() >= 119 && name.len() < 125 && valid_name(name) && !name.contains("\u{fffd}")
+    }
+    assert numbered("Ideas", 1) == "Ideas" && numbered("Ideas", 3) == "Ideas 3"
+    for file in ["Ideas.bnotes", "ideas 2.bnotes", "Work/Ideas.bnotes", "Notes 4.bnotes"] { assert named_after(file, "Ideas") }
+    for file in ["Plans.bnotes", "Ideas old.bnotes", "Ideas .bnotes", "Notes.bnotes", "My Notes 4.bnotes"] {
+        assert !named_after(file, "Ideas")
+    }
+}
+
 pub fn scan(folder: str) -> Library needs { std.sys.Fs } {
     let library = Library {}
     let entries = std.sys.Fs.list(folder) ?? []
@@ -96,6 +151,17 @@ priv fn checked(folder: str, file: str) -> str needs { std.sys.Fs } fails { std.
 
 pub fn move_notebook(folder: str, file: str, target: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if file == target { return }
+    if std.text.lower(file) != std.text.lower(target) { shift(folder, file, target)?; return }
+    // macOS treats "ideas" and "Ideas" as one file, so go through a name that differs.
+    let between = relative(workspace(file), "${stem(file)} (renaming).bnotes")
+    shift(folder, file, between)?
+    shift(folder, between, target) ?? {
+        shift(folder, between, file)?
+        fail std.sys.io(.Exists, target)
+    }
+}
+
+priv fn shift(folder: str, file: str, target: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let old = checked(folder, file)?
     let dest = checked(folder, target)?
     if std.sys.Fs.stat(old)?.kind != .File { fail std.sys.io(.Invalid, old) }
@@ -116,6 +182,26 @@ pub fn delete_notebook(folder: str, file: str) -> bool needs { std.sys.Fs } fail
     if !(std.sys.Fs.exists("$path.bak") ?? true) { return true }
     std.sys.Fs.remove("$path.bak") ?? { return false }
     true
+}
+
+test "changing only capital letters renames the file and its backup" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-case")?
+        defer dir.close_quiet()
+        let root = dir.path()
+        save(std.path.join(root, "ideas.bnotes"), notebook.starter())?
+        backup(std.path.join(root, "ideas.bnotes"))?
+        move_notebook(root, "ideas.bnotes", "Ideas.bnotes")?
+        assert scan(root).files == ["Ideas.bnotes"]
+        assert std.sys.Fs.exists(std.path.join(root, "Ideas.bnotes.bak"))?
+        // Linux can hold both spellings. The other file is never replaced.
+        if !std.sys.Fs.exists(std.path.join(root, "ideas.bnotes"))? {
+            save(std.path.join(root, "ideas.bnotes"), notebook.lesson(0))?
+            assert (try move_notebook(root, "Ideas.bnotes", "ideas.bnotes")).is_err()
+            assert scan(root).files == ["Ideas.bnotes", "ideas.bnotes"]
+            assert load(std.path.join(root, "Ideas.bnotes"))?.title == "First steps"
+        }
+    }
 }
 
 test "deleting removes one notebook and its backup, and nothing outside the library" {

@@ -50,7 +50,7 @@ Both builds include Blood 0.0.25 and its standard library, and need a system C t
 2. Change `x * 2` to `x * 3`. Earlier results become stale. Click the drop beside the expression to see 63.
 3. Run the test again. Decide whether the function or the test should change.
 4. Open **06 Ownership** under Learn Blood. Each lesson opens a fresh practice copy, and editing or
-   running it saves your copy.
+   running it saves your copy. Clicking a lesson that is already open goes to its tab.
 
 Functions and types are shared with later cells. Local variables stay in their own cell. For example,
 put this in one Code cell and `greet()` in the next:
@@ -158,13 +158,16 @@ Notebooks are JSON files ending in `.bnotes`, stored in `~/Bloodnote/`. An exist
 library from an early preview keeps working in place.
 
 - Changes save automatically after a short pause, and failed saves retry every five seconds.
+- Files are named after the notebook's title and follow it when you change it. A second notebook with the
+  same title gets a number.
 - Before changing a reopened notebook, Bloodnote keeps the earlier version in a `.bnotes.bak` file beside it.
-- Avoid editing the same file in two windows. The last save wins.
+- Avoid editing the same file in two windows. The last save wins, and a new title in one window leaves the
+  other saving under the old name.
 - Reopened files ask for trust before running anything.
 
 **Workspaces** are folders one level below the library. Click **+** beside Workspaces to add one, then
-drag a notebook onto it or choose **Move**. **Rename** changes the filename. Neither ever replaces an
-existing file.
+drag a notebook onto it or choose **Move**. **Rename** changes the filename, which then
+stays when the title changes. Neither ever replaces an existing file.
 
 To delete a notebook, right-click it in the sidebar and choose **Delete…**. Bloodnote asks first, because
 this permanently removes the file and its backup. Exported Markdown copies stay.

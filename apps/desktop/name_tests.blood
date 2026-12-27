@@ -1,0 +1,141 @@
+namespace desktop
+
+test "a file follows its title until someone renames it" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-names")?
+        defer dir.close_quiet()
+        let root = dir.path()
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let s = fresh(root, root)
+        update(mut s, .New, mut jobs)
+        assert s.file == "Untitled.bnotes" && s.tabs[0].file == "First steps.bnotes"
+        for title in ["S", "Shopping", "Shopping: week 1"] {
+            update(mut s, .Title(title.clone()), mut jobs)
+            assert save(mut s)
+        }
+        assert storage.scan(root).files == ["Shopping - week 1.bnotes"] && s.org.library.files == storage.scan(root).files
+        // Only capital letters change here, which is a different kind of rename on macOS.
+        update(mut s, .Title("shopping"), mut jobs)
+        assert save(mut s)
+        update(mut s, .Title("Shopping"), mut jobs)
+        assert save(mut s) && storage.scan(root).files == ["Shopping.bnotes"]
+        // A second notebook with the same title gets a number.
+        update(mut s, .New, mut jobs)
+        update(mut s, .Title("shopping"), mut jobs)
+        assert save(mut s) && s.file == "shopping 2.bnotes"
+        // Editing cells alone never renames anything.
+        s.dirty = true
+        assert save(mut s) && s.file == "shopping 2.bnotes"
+        // A name someone chose stays when the title changes.
+        s.org.panel = .Some(.Rename)
+        s.org.draft = "Groceries"
+        apply_name(mut s)
+        update(mut s, .Title("Food"), mut jobs)
+        assert save(mut s) && s.file == "Groceries.bnotes"
+        assert storage.load(std.path.join(root, s.file))?.title == "Food"
+    }
+}
+
+test "a new title renames older numbered files with their backup and never replaces another notebook" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-old-names")?
+        defer dir.close_quiet()
+        let root = dir.path()
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        storage.create_space(root, "Work")?
+        storage.save(std.path.join(root, "Work/Notes 3.bnotes"), notebook.starter())?
+        let s = fresh(root, root)
+        // These appear after the sidebar was read, as if another window made them.
+        storage.save(std.path.join(root, "Work/Plan.bnotes"), notebook.lesson(0))?
+        std.sys.write_text(std.path.join(root, "Work/Plan 2.bnotes.bak"), "only copy")?
+        update(mut s, .Open("Work/Notes 3.bnotes"), mut jobs)
+        s.dirty = true
+        assert save(mut s) && s.file == "Work/Notes 3.bnotes"
+        update(mut s, .Title("Plan"), mut jobs)
+        // A delete warning opened before the save still means this notebook.
+        update(mut s, .AskDelete("Work/Notes 3.bnotes"), mut jobs)
+        assert save(mut s) && s.file == "Work/Plan 3.bnotes"
+        assert s.org.doomed == .Some("Work/Plan 3.bnotes")
+        assert std.sys.Fs.exists(std.path.join(root, "Work/Plan 3.bnotes.bak"))?
+        assert storage.load(std.path.join(root, "Work/Plan.bnotes"))?.title == "01  Hello Blood"
+        assert std.sys.Fs.read_text(std.path.join(root, "Work/Plan 2.bnotes.bak"))? == "only copy"
+        assert !std.sys.Fs.exists(std.path.join(root, "Work/Notes 3.bnotes"))?
+        update(mut s, .KeepFile, mut jobs)
+        // Dragging right after typing a title moves the renamed file.
+        update(mut s, .Title("Moved"), mut jobs)
+        let before = s.file.clone()
+        move_file(mut s, before, "")
+        assert s.file == "Moved.bnotes" && storage.load(std.path.join(root, s.file))?.title == "Moved"
+        assert storage.scan(root).files == ["Moved.bnotes", "Work/Plan.bnotes"]
+    }
+}
+
+test "a notebook that cannot be renamed still saves under its old name" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-stuck-name")?
+        defer dir.close_quiet()
+        let root = dir.path()
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let s = fresh(root, root)
+        assert save(mut s)
+        std.sys.Fs.remove(std.path.join(root, "First steps.bnotes"))?
+        update(mut s, .Title("Later"), mut jobs)
+        assert save(mut s) && s.file == "First steps.bnotes" && !s.retitled
+        assert storage.load(std.path.join(root, s.file))?.title == "Later"
+    }
+}
+
+test "a lesson opens once and keeps the work in it" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-lessons")?
+        defer dir.close_quiet()
+        let root = dir.path()
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let s = fresh(root, root)
+        update(mut s, .Learn(0), mut jobs)
+        update(mut s, .Title("My attempt"), mut jobs)
+        update(mut s, .Learn(1), mut jobs)
+        update(mut s, .Learn(0), mut jobs)
+        assert s.tabs.len() == 2 && s.current == 1 && s.book.title == "My attempt"
+        update(mut s, .Learn(0), mut jobs)
+        assert s.tabs.len() == 2 && s.current == 1
+        update(mut s, .Tab(0), mut jobs)
+        update(mut s, .Learn(1), mut jobs)
+        assert s.tabs.len() == 2 && s.current == 2 && s.file == "02 Variables.bnotes"
+        // Closing it and clicking the lesson again starts afresh. The earlier attempt stays in the sidebar.
+        update(mut s, .CloseTab(1), mut jobs)
+        update(mut s, .Learn(0), mut jobs)
+        assert s.file == "01 Hello Blood.bnotes" && s.org.library.files == ["My attempt.bnotes"]
+    }
+}
+
+test "tabs show filenames on both sides of the open notebook" {
+    let s = State { book: notebook.starter(), folder: ".", file: "Work/Budget.bnotes", scratch: ".", current: 1 }
+    s.tabs.push(Tab { book: notebook.starter(), file: "Plans.bnotes" })
+    s.tabs.push(Tab { book: notebook.starter(), file: "Learn Blood/Ideas 2.bnotes" })
+    assert tab_name(s, 0) == "Plans" && tab_name(s, 1) == "Budget" && tab_name(s, 2) == "Ideas 2"
+}
+
+test "keys that arrive together all reach a text field" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "First steps.bnotes", scratch: "." }
+        s.finding = true
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        let shell = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let work = ui.key("app").child("window").child("work")
+        for target in [work.child("toolbar").child("name-0"), work.child("find").child("bar").child("needle")] {
+            click(mut scene, mut s, target)
+            // Nothing handles the queue between these.
+            for letter in ["a", "b", "c"] {
+                scene.input_with(mut s, ui.Input.Commit { text: letter.clone() }, draw) { mut s, move msg, move cmds => receive(mut s, move msg, mut cmds); cmds }
+            }
+        }
+        assert s.book.title.contains("abc") && s.find_text == "abc"
+        assert s.retitled && s.dirty
+    }
+}

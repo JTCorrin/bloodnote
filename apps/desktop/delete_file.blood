@@ -32,7 +32,8 @@ priv fn delete_file(mut s: State, mut jobs: Vec<compiler.Job>) needs { std.sys.F
             s.org.library = storage.scan(s.folder)
             let book = notebook.Notebook { title: "Untitled" }
             book.append(.Code, "")
-            let name = draft_name(s)
+            s.file = ""
+            let name = draft_name(s, book.title)
             activate(mut s, 0, Tab { book: move book, file: move name, trusted: true, create_needed: true }, true)
         } else { switch_tab(mut s, i, true) }
     }
@@ -115,24 +116,24 @@ test "deleting a notebook closes its tab and nothing saves it again" {
         new_tab(mut s, notebook.lesson(1))
         assert save(mut s) && s.org.library.files.len() == 3 && s.current == 2
         // Cancelling changes nothing.
-        update(mut s, .FileMenu(FileMenu { file: "Notes 1.bnotes", x: 0.0, y: 0.0 }), mut jobs)
-        update(mut s, .AskDelete("Notes 1.bnotes"), mut jobs)
-        assert s.org.menu.is_none() && s.org.doomed == .Some("Notes 1.bnotes")
+        update(mut s, .FileMenu(FileMenu { file: "First steps.bnotes", x: 0.0, y: 0.0 }), mut jobs)
+        update(mut s, .AskDelete("First steps.bnotes"), mut jobs)
+        assert s.org.menu.is_none() && s.org.doomed == .Some("First steps.bnotes")
         update(mut s, .KeepFile, mut jobs)
         update(mut s, .DeleteFile, mut jobs)
         assert s.org.library.files.len() == 3 && s.tabs.len() == 2
         // A notebook in another tab goes without disturbing this one.
-        update(mut s, .AskDelete("Notes 1.bnotes"), mut jobs)
+        update(mut s, .AskDelete("First steps.bnotes"), mut jobs)
         update(mut s, .DeleteFile, mut jobs)
-        assert s.org.library.files == ["Notes 2.bnotes", "Notes 3.bnotes"]
-        assert s.file == "Notes 3.bnotes" && s.current == 1 && s.tabs.len() == 1
+        assert s.org.library.files == ["01 Hello Blood.bnotes", "02 Variables.bnotes"]
+        assert s.file == "02 Variables.bnotes" && s.current == 1 && s.tabs.len() == 1
         // Unsaved edits to the open notebook must not bring it back.
         update(mut s, .Title("Edited"), mut jobs)
         assert s.dirty
-        update(mut s, .AskDelete("Notes 3.bnotes"), mut jobs)
+        update(mut s, .AskDelete("02 Variables.bnotes"), mut jobs)
         update(mut s, .DeleteFile, mut jobs)
-        assert !s.dirty && s.file == "Notes 2.bnotes" && s.tabs.is_empty()
-        update(mut s, .AskDelete("Notes 2.bnotes"), mut jobs)
+        assert !s.dirty && s.file == "01 Hello Blood.bnotes" && s.tabs.is_empty()
+        update(mut s, .AskDelete("01 Hello Blood.bnotes"), mut jobs)
         update(mut s, .DeleteFile, mut jobs)
         assert s.org.library.files.is_empty() && storage.scan(dir.path()).files.is_empty()
         assert s.create_needed && !s.dirty && s.book.cells.len() == 1
