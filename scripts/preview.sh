@@ -206,3 +206,16 @@ sleep 1
 import -window root "$RUNNER_TEMP/workspace.png"
 grep -q 'Notebook' "$HOME/Bloodnote/Practice/Tables.bnotes"
 test ! -e "$HOME/Bloodnote/Tables.bnotes"
+# A plain click still opens a parked file. The Move menu can return it to the root.
+xdotool mousemove 70 245 click 1
+sleep 0.6
+xdotool mousemove 70 185 click 1
+sleep 0.6
+xdotool mousemove 366 744 click 1
+sleep 0.6
+import -window root "$RUNNER_TEMP/workspace-menu.png"
+xdotool mousemove 335 85 click 1
+sleep 1
+import -window root "$RUNNER_TEMP/workspace-return.png"
+test -f "$HOME/Bloodnote/Tables.bnotes"
+test ! -e "$HOME/Bloodnote/Practice/Tables.bnotes"

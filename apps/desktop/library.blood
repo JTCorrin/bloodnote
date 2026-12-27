@@ -50,7 +50,8 @@ priv fn change_path(mut s: State, file: str, space: str, name: str) needs { std.
         s.status = "That filename is already in use."
         return
     }
-    if file == s.file && (s.dirty || !s.org.library.files.contains(file)) {
+    let current = file == s.file
+    if current && (s.dirty || !s.org.library.files.contains(file)) {
         if !save(mut s) { return }
     }
     if space == storage.LEARN {
@@ -63,7 +64,7 @@ priv fn change_path(mut s: State, file: str, space: str, name: str) needs { std.
         s.status = "File unchanged. Check the name, existing backups and permissions."
         return
     }
-    if file == s.file { s.file = dest.clone() }
+    if current { s.file = dest.clone() }
     for i in 0..s.tabs.len() {
         if s.tabs[i].file == file { s.tabs[i].file = dest.clone() }
     }
@@ -71,7 +72,8 @@ priv fn change_path(mut s: State, file: str, space: str, name: str) needs { std.
     let _ = s.org.collapsed.remove(space)
     s.org.library = storage.scan(s.folder)
     s.org.panel = .None
-    s.status = "Saved as $dest"
+    s.status = if !current { "Moved to $dest" }
+        else if storage.workspace(file) != space { "Moved" } else { "Renamed" }
 }
 
 priv fn apply_name(mut s: State) needs { std.sys.Fs } {
@@ -152,5 +154,32 @@ test "organizing a parked notebook updates its tab and subsequent saves stay in 
         assert s.file == "Learn Blood/Functions.bnotes"
         move_file(mut s, "Learn Blood/Functions.bnotes", "")
         assert s.file == "Functions.bnotes"
+    }
+}
+
+test "renaming a draft refuses collisions and keeps a custom title separate from the filename" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-rename")?
+        defer dir.close_quiet()
+        let root = dir.path()
+        let s = fresh(root, root)
+        s.book.title = "Untitled"
+        s.org.panel = .Some(.Rename)
+        s.org.draft = "Tables"
+        apply_name(mut s)
+        assert s.file == "Tables.bnotes" && tab_name(s.book.title, s.file) == "Tables"
+        assert storage.load(std.path.join(root, s.file))?.title == "Untitled"
+        new_tab(mut s, notebook.starter())
+        let before = s.file.clone()
+        s.org.panel = .Some(.Rename)
+        for draft in ["Tables.bnotes", "../escape", "", ".bnotes"] {
+            s.org.draft = draft.clone()
+            apply_name(mut s)
+            assert s.org.panel == .Some(.Rename) && before == s.file
+        }
+        s.org.draft = "Basics"
+        apply_name(mut s)
+        assert s.file == "Basics.bnotes" && tab_name(s.book.title, s.file) == "First steps"
+        assert storage.load(std.path.join(root, "Tables.bnotes"))?.title == "Untitled"
     }
 }

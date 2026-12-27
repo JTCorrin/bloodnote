@@ -93,6 +93,10 @@ priv fn open_path(mut s: State, path: str) needs { std.sys.Fs } {
     activate(mut s, index, Tab { book: move book, file: move file, backup_needed: true }, false)
 }
 
+priv fn tab_name(title: str, file: str) -> str {
+    if title.is_empty() || title == "Untitled" { storage.stem(file) } else { title.clone() }
+}
+
 priv fn tab_strip(s: State, mut v: ui.View<Msg>) {
     let capacity = std.num.max(1u64, (std.num.max(0.0, v.width() - 340.0) / 178.0).to_u64())
     let start = s.current / capacity * capacity
@@ -101,12 +105,15 @@ priv fn tab_strip(s: State, mut v: ui.View<Msg>) {
         if start > 0 { action(mut v, "previous", "‹", .Tab(start - 1)) }
         for i in start..end {
             let active = s.current == i
-            let name = if active { s.book.title.clone() } else { s.tabs[parked(s, i)].book.title.clone() }
+            let name = if active { tab_name(s.book.title, s.file) } else {
+                let tab = s.tabs[parked(s, i)]
+                tab_name(tab.book.title, tab.file)
+            }
             let ink = if active { grey(241) } else { grey(175) }
             let bg = if active { grey(38) } else { grey(23) }
             let style = v.style(ui.Style { bg: .Some(bg), radius: 4.0, ..text(12.0, ui.FACE_SEMIBOLD, ink) })
             v.row("tab-$i", ui.Box { w: .Fixed(172.0), align: .Center, style }) { mut v =>
-                v.button_box("name", if name.is_empty() { "Untitled" } else { name }, .Fill, .Fixed(26.0), style, .Tab(i))
+                v.button_box("name", name, .Fill, .Fixed(26.0), style, .Tab(i))
                 action(mut v, "close", "×", .CloseTab(i))
             }
         }
