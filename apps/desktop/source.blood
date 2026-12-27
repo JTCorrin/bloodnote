@@ -1,0 +1,112 @@
+namespace desktop
+
+priv fn source_view(s: State, i: u64, parent: ui.Id, mut v: ui.View<Msg>) {
+    let item = s.book.cells[i]
+    let id = item.id
+    let advance = std.num.max(6.0, v.measure_text("0000000000", ui.Font.sized(15.0, ui.FACE_MONO)) / 10.0)
+    let width = (std.num.max(96.0, v.vp().w - 336.0) / advance).to_u64()
+    let dragging = buffer_index(s.buffers, id) is .Some(k) && s.buffers[k].dragging
+    v.col("source", ui.Box {}) { mut v =>
+        if item.kind == .Markdown && s.focused != id {
+            preview(item.source, width, mut v)
+        } else {
+            draw_source(s, item, advance, width, mut v)
+        }
+    }
+    v.on_input { move ev => route_input(id, move ev, advance, width, dragging) }
+    if item.kind != .Markdown {
+        v.on_key(.Enter, ui.Mods { shift: true }, .Run(i))
+        v.on_key(.Enter, ui.Mods { cmd: true }, .Run(i))
+    }
+    if i > 0 {
+        let target = parent.child("cell-${s.generation}-${s.book.cells[i - 1].id}").child("source")
+        v.on_key(.Up, ui.Mods { cmd: true }, .Focus(target))
+    }
+    if i + 1 < s.book.cells.len() {
+        let target = parent.child("cell-${s.generation}-${s.book.cells[i + 1].id}").child("source")
+        v.on_key(.Down, ui.Mods { cmd: true }, .Focus(target))
+    }
+}
+
+priv fn token_ink(tone: syntax.Tone) -> ui.Color {
+    match tone {
+        .Keyword => ui.Color.srgb(255, 104, 119, 1.0)
+        .Type | .Constant => ui.Color.srgb(240, 186, 128, 1.0)
+        .Number => ui.Color.srgb(204, 164, 255, 1.0)
+        .Function => ui.Color.srgb(134, 200, 245, 1.0)
+        .StringLit => ui.Color.srgb(155, 210, 170, 1.0)
+        .Comment => grey(151)
+        .Punctuation => grey(185)
+        _ => grey(235)
+    }
+}
+
+@derive(Copy)
+priv struct Cursor {
+    anchor: u64
+    caret: u64
+    row: u64
+}
+
+priv fn overlay(source: str, line: editor.Row, index: u64, cursor: Cursor, advance: f32, mut v: ui.View<Msg>) {
+    let a = std.num.max(line.start, std.num.min(cursor.anchor, cursor.caret))
+    let z = std.num.min(line.end, std.num.max(cursor.anchor, cursor.caret))
+    if z > a {
+        let left = editor.column(source, line.start, a).to_f32() * advance
+        let w = editor.column(source, a, z).to_f32() * advance
+        let style = v.style(ui.Style { bg: .Some(ui.Color.srgb(220, 70, 96, 0.38)) })
+        v.row("selection", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.spacer("indent", .Fixed(36.0 + left), .Fill)
+            v.rect("mark", ui.Box { w: .Fixed(w), h: .Fixed(21.0), style })
+        }
+    }
+    if index == cursor.row {
+        let left = editor.column(source, line.start, cursor.caret).to_f32() * advance
+        let ink = v.style(ui.Style { bg: .Some(grey(250)) })
+        v.row("caret", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.spacer("indent", .Fixed(36.0 + left), .Fill)
+            v.rect("bar", ui.Box { w: .Fixed(1.5), h: .Fixed(18.0), style: ink })
+        }
+    }
+}
+
+priv fn draw_source(s: State, item: notebook.Cell, advance: f32, width: u64, mut v: ui.View<Msg>) {
+    let rows = editor.rows(item.source, width)
+    let cursor: Option<Cursor> = .None
+    if s.focused == item.id && buffer_index(s.buffers, item.id) is .Some(k) {
+        let at = s.buffers[k].caret
+        cursor = .Some(Cursor { anchor: s.buffers[k].anchor, caret: at, row: editor.row_index(rows, at) })
+    }
+    let numbers = v.style(text(12.0, ui.FACE_MONO, grey(132)))
+    let lexer = syntax.start(if item.kind == .Markdown { "" } else { "blood" })
+    let spans: Vec<syntax.Span> = []
+    let base: u64 = 0
+    let token: u64 = 0
+    for j in 0..rows.len() {
+        let row = rows[j]
+        let first = j == 0 || rows[j - 1].number != row.number
+        if first {
+            base = row.start
+            let last = j
+            while last + 1 < rows.len() && rows[last + 1].number == row.number { last += 1 }
+            syntax.lex_line(mut lexer, item.source[base..rows[last].end], mut spans)
+            token = 0
+        }
+        let begin = token
+        while token < spans.len() && base + spans[token].end <= row.end { token += 1 }
+        let limit = if token < spans.len() && base + spans[token].start < row.end { token + 1 } else { token }
+        v.stack("row-$j", ui.Box { h: .Fixed(24.0) }) { mut v =>
+            v.row("tokens", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                v.text_box("number", if first { "${row.number}" } else { "" }, .Fixed(36.0), .Hug, numbers)
+                for t in begin..limit {
+                    let a = std.num.max(row.start, base + spans[t].start)
+                    let z = std.num.min(row.end, base + spans[t].end)
+                    let w = editor.column(item.source, a, z).to_f32() * advance
+                    let style = v.style(text(15.0, ui.FACE_MONO, token_ink(spans[t].tone)))
+                    v.text_box("token-$t", item.source[a..z], .Fixed(w), .Hug, style)
+                }
+            }
+            if cursor is .Some(c) { overlay(item.source, row, j, c, advance, mut v) }
+        }
+    }
+}

@@ -1,0 +1,75 @@
+namespace desktop
+
+/// A display-only projection. Links and raw HTML never launch external applications.
+priv struct Paragraph {
+    value: str
+    heading: u64 = 0
+    code: bool = false
+}
+
+priv fn inline_text(bytes: [u8], mut parser: md.Inlines) -> str {
+    let result = ""
+    parser.parse(bytes) { ev =>
+        match ev {
+            .Text(t) => result.push(std.text.from_utf8_slice(t) ?? "")
+            .Code(t) => result.push(std.text.from_utf8_slice(t) ?? "")
+            .Autolink { text: t, .. } => result.push(std.text.from_utf8_slice(t) ?? "")
+            .Break(_) => result.push("\n")
+            _ => ()
+        }
+    }
+    move result
+}
+
+priv fn paragraphs(source: str) -> Vec<Paragraph> {
+    let blocks: Vec<Paragraph> = []
+    let prefix = ""
+    md.parse_events(source, .CommonMark) { batch, mut parser =>
+        for event in batch.events {
+            match event {
+                .Heading { level, text: span } => {
+                    let value = inline_text(span.slice(batch.text), mut parser)
+                    blocks.push(Paragraph { value: move value, heading: level })
+                }
+                .Item { .. } => prefix = "•  "
+                .Quote(_) => prefix = "│  "
+                .Para { text: span, .. } => {
+                    let value = inline_text(span.slice(batch.text), mut parser)
+                    blocks.push(Paragraph { value: "$prefix$value" })
+                    prefix = ""
+                }
+                .Code { text: span, .. } => {
+                    let value = std.text.from_utf8_slice(span.slice(batch.text)) ?? ""
+                    blocks.push(Paragraph { value: move value, code: true })
+                }
+                .Rule => blocks.push(Paragraph { value: "────────────" })
+                _ => ()
+            }
+        }
+    }
+    move blocks
+}
+
+priv fn preview(source: str, width: u64, mut v: ui.View<Msg>) {
+    let blocks = paragraphs(source)
+    if blocks.is_empty() { v.label_styled("Click to write Markdown", v.style(text(15.0, ui.FACE_REGULAR, grey(150)))) }
+    for i in 0..blocks.len() {
+        let p = blocks[i]
+        let font = if p.heading > 0 { text(if p.heading == 1 { 21.0 } else { 17.0 }, ui.FACE_SEMIBOLD, grey(242)) }
+            else if p.code { text(14.0, ui.FACE_MONO, ui.Color.srgb(161, 205, 244, 1.0)) }
+            else { text(15.0, ui.FACE_REGULAR, grey(204)) }
+        let style = v.style(font)
+        let rows = editor.rows(p.value, if p.heading > 0 { width * 2 / 3 } else { width })
+        for j in 0..rows.len() {
+            let r = rows[j]
+            v.text_box("p-$i-$j", p.value[r.start..r.end], .Fill, .Fixed(if p.heading == 1 { 34.0 } else { 26.0 }), style)
+        }
+    }
+}
+
+test "preview reads heading, emphasis, links and lists without loading resources" {
+    let p = paragraphs("# Hello\n\n**Bold** and [link](https://example.com)\n\n- first")
+    assert p.len() == 3 && p[0].heading == 1 && p[0].value == "Hello"
+    assert p[1].value == "Bold and link"
+    assert p[2].value == "•  first"
+}

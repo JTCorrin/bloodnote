@@ -1,0 +1,110 @@
+namespace desktop
+
+/// Keep history per cell even when the user reorders their notebook.
+priv fn buffer_index(buffers: Vec<editor.Buffer>, id: u64) -> Option<u64> {
+    for k in 0..buffers.len() {
+        if buffers[k].id == id { return .Some(k) }
+    }
+    .None
+}
+
+priv fn select_cell(mut s: State, i: u64) -> u64 {
+    s.selected = i
+    let id = s.book.cells[i].id
+    if buffer_index(s.buffers, id) is .Some(k) { return k }
+    s.buffers.push(editor.Buffer.new(id, s.book.cells[i].source))
+    s.buffers.len() - 1
+}
+
+priv fn pointer(mut b: editor.Buffer, x: f32, y: f32, advance: f32, width: u64, extend: bool) {
+    let lines = editor.rows(b.doc.text(), width)
+    let line = std.num.min(lines.len() - 1, (std.num.max(0.0, y) / 24.0).to_u64())
+    let column = (std.num.max(0.0, x - 36.0) / advance + 0.5).to_u64()
+    let at = editor.offset(b.doc.text(), lines[line], column)
+    b.place(at, extend)
+}
+
+priv fn key_edit(mut b: editor.Buffer, key: ui.KeyIn, mods: ui.Mods, width: u64, host: u64)
+    needs { ui.WindowHost } {
+    match key {
+        .Char(ch) if mods.cmd => {
+            if ch == 'a' {
+                b.anchor = 0
+                b.caret = b.doc.len()
+            } else if ch == 'v' {
+                if ui.engine.host_clipboard_read(host) is .Some(value) { b.replace(value) }
+            } else if ch == 'c' || ch == 'x' {
+                if b.anchor != b.caret && ui.engine.host_clipboard_write(host, b.selected()) && ch == 'x' {
+                    b.replace("")
+                }
+            } else if ch == 'z' || ch == 'y' {
+                b.history(mods.shift || ch == 'y')
+            }
+        }
+        .Enter => b.replace("\n")
+        .Tab => b.replace("    ")
+        .Space => b.replace(" ")
+        .Backspace | .Delete => b.erase(key is .Delete)
+        .Left | .Right => {
+            if mods.cmd { b.navigate(width, if key is .Right { .End } else { .Home }, mods.shift) }
+            else { b.navigate(width, if key is .Right { .Right } else { .Left }, mods.shift) }
+        }
+        .Home | .End => b.navigate(width, if key is .End { .End } else { .Home }, mods.shift)
+        .Up | .Down => b.navigate(width, if key is .Down { .Down } else { .Up }, mods.shift)
+        _ => ()
+    }
+}
+
+priv fn edit(mut b: editor.Buffer, ev: ui.InputEvent, advance: f32, width: u64, host: u64)
+    needs { ui.WindowHost } {
+    match ev.kind {
+        .Down { clicks, .. } => {
+            b.dragging = true
+            pointer(mut b, ev.x, ev.y, advance, width, ev.mods.shift)
+            if clicks >= 2 {
+                b.navigate(width, .Home, false)
+                b.navigate(width, .End, true)
+            }
+        }
+        .Move if b.dragging => pointer(mut b, ev.x, ev.y, advance, width, true)
+        .Up { .. } | .Cancel | .Blur => b.dragging = false
+        .Key { key, .. } => key_edit(mut b, key, ev.mods, width, host)
+        .Text(value) => b.replace(value)
+        _ => ()
+    }
+}
+
+priv fn handle_input(mut s: State, id: u64, ev: ui.InputEvent, advance: f32, width: u64) -> bool
+    needs { ui.WindowHost } {
+    let i = for ix in 0..s.book.cells.len() {
+        if s.book.cells[ix].id == id { break ix }
+    } else { return false }
+    if ev.kind is .Blur {
+        if s.focused == id { s.focused = 0 }
+        if buffer_index(s.buffers, id) is .Some(k) { s.buffers[k].dragging = false }
+        return false
+    }
+    let k = select_cell(mut s, i)
+    s.focused = id
+    let rev = s.buffers[k].doc.rev()
+    edit(mut s.buffers[k], ev, advance, width, s.host)
+    if s.buffers[k].doc.rev() == rev { return false }
+    s.book.edit(i, s.buffers[k].doc.to_str())
+    true
+}
+
+priv fn route_input(id: u64, move ev: ui.InputEvent, advance: f32, width: u64, dragging: bool) -> ui.Reply<Msg> {
+    match ev.kind {
+        .Down { button: .Left, .. } | .Up { button: .Left } | .Focus | .Blur | .Cancel | .Text(_) => ()
+        .Move if dragging => ()
+        .Key { key, .. } => {
+            if key is .Escape || (key is .Tab && ev.mods.shift) { return .Pass }
+            if ev.mods.cmd && key is .Char(ch) && !(ch == 'a' || ch == 'c' || ch == 'v' || ch == 'x' || ch == 'z' || ch == 'y') {
+                return .Pass
+            }
+            if key is .Enter && (ev.mods.shift || ev.mods.cmd) { return .Pass }
+        }
+        _ => return .Pass
+    }
+    .Send(.Input { id, ev: move ev, advance, width })
+}

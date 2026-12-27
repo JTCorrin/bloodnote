@@ -1,7 +1,7 @@
 namespace desktop
 
 /// Exercise the same runner as the Run All button, without opening a native window.
-priv fn smoke() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+priv fn smoke() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
     let dir = std.r#test.TempDir.with_prefix("blood-notes-smoke") ?? { return 1 }
     defer dir.close_quiet()
     let jobs = Vec.new_linear<compiler.Job>()

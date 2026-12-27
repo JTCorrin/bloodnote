@@ -4,8 +4,8 @@ priv enum Msg {
     Run { index: u64 }, All, Cancel, Tick, Save, New, Confirm, Dismiss,
     Open { index: u64 }, Title { text: str }, Add { kind: notebook.Kind },
     Delete { index: u64 }, Up { index: u64 }, Down { index: u64 },
-    Line { cell: u64, line: u64, value: str },
-    Insert { cell: u64, line: u64 }, Remove { cell: u64, line: u64 },
+    Input { id: u64, ev: ui.InputEvent, advance: f32, width: u64 },
+    Focus { target: ui.Id },
     Learn { index: u64 }
 }
 
@@ -27,6 +27,9 @@ priv struct State {
     backup_needed: bool = false
     confirm: Option<u64> = .None
     selected: u64 = 0
+    buffers: Vec<editor.Buffer> = []
+    focused: u64 = 0
+    host: u64 = 0
     generation: u64 = 0
 }
 
@@ -86,7 +89,7 @@ priv fn launch(mut s: State, mut jobs: Vec<compiler.Job>, index: u64)
 }
 
 priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
-    needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env, ui.WindowHost } {
     if msg is .Tick {
         let .Some(i) = s.active else { return }
         s.tick += 1
@@ -150,6 +153,8 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
                 s.status = "Invalid or unsupported notebook"
                 return
             }
+            s.buffers.clear()
+            s.focused = 0
             s.book = move book
             s.file = move file
             s.generation += 1
@@ -165,24 +170,19 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             s.selected = s.book.cells.len()
             s.book.append(kind, "")
         }
-        .Delete(i) => { s.book.delete(i); s.selected = 0 }
+        .Delete(i) => {
+            if i >= s.book.cells.len() { return }
+            if buffer_index(s.buffers, s.book.cells[i].id) is .Some(k) {
+                let _ = s.buffers.swap_remove(k) ?? { return }
+            }
+            s.book.delete(i)
+            s.selected = 0
+        }
         .Up(i) => { if i > 0 { s.book.swap(i, i - 1); s.selected = i - 1 } }
         .Down(i) => { if i + 1 < s.book.cells.len() { s.book.swap(i, i + 1); s.selected = i + 1 } }
-        .Line { cell, line, value } => {
-            let lines = s.book.cells[cell].source.split("\n")
-            lines[line] = move value
-            s.book.edit(cell, std.text.join(lines, "\n"))
-            s.selected = cell
-        }
-        .Insert { cell, line } => {
-            let lines = s.book.cells[cell].source.split("\n")
-            lines.insert(line + 1, "") ?? { return }
-            s.book.edit(cell, std.text.join(lines, "\n"))
-        }
-        .Remove { cell, line } => {
-            let lines = s.book.cells[cell].source.split("\n")
-            let _ = lines.remove(line) ?? ""
-            s.book.edit(cell, std.text.join(lines, "\n"))
+        .Focus(_) => return
+        .Input { id, ev, advance, width } => {
+            if !handle_input(mut s, id, ev, advance, width) { return }
         }
     }
     s.dirty = true
@@ -204,6 +204,7 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, ui.WindowH
     loop {
         runner.set_idle_wait_ms(if s.active.is_some() { 30 } else { 200 })
         let live = runner.next(mut s, shell, render, receive)
+        s.host = runner.window_handle(1)
         let messages = std.mem.replace(mut s.messages, [])
         let changed = !messages.is_empty() || s.active.is_some()
         for msg in move messages { update(mut s, move msg, mut jobs) }
@@ -224,7 +225,8 @@ priv fn shell(_s: State, mut sh: ui.app.Shell<u64, Msg>) {
     sh.window(1, "Blood Notes", 1080.0, 780.0)
 }
 
-priv fn receive(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+priv fn receive(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    if msg is .Focus(target) { cmds.focus(target); return }
     s.messages.push(move msg)
 }
 
