@@ -29,7 +29,7 @@ pub struct Notebook {
 }
 
 pub fn Notebook.valid(n: Notebook) -> bool {
-    if n.format_version != 1 || n.next_id == 0 { return false }
+    if n.format_version != 1 || n.next_id == 0 || n.next_id > std.i64.MAX.to_u64() { return false }
     let ids: Set<u64> = Set.new()
     for c in n.cells {
         if c.id == 0 || c.id >= n.next_id || !ids.insert(c.id) { return false }
@@ -93,4 +93,13 @@ test "definition edits preserve stale results" {
     n.delete(2)
     n.append(.Code, "")
     assert n.cells[3].id == 5 && n.valid()
+}
+
+test "duplicate identity is invalid and a removed definition invalidates outputs" {
+    let n = starter()
+    n.cells[2].output = .Some(Output { text: "42", ok: true, elapsed_ms: 10 })
+    n.delete(1)
+    assert n.cells[1].output is .Some(result) && result.stale
+    n.cells[1].id = n.cells[0].id
+    assert !n.valid()
 }

@@ -28,3 +28,21 @@ test "round trip a notebook including output" {
         assert bad.is_none()
     }
 }
+
+/// Snapshot the file once before this editing session replaces its contents.
+pub fn backup(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let source = std.sys.Fs.read(path)?
+    std.sys.Fs.write_atomic("$path.bak", source)?
+}
+
+test "a saved edit leaves the previous session recoverable" {
+    provide { std.sys.MemFs } {
+        let n = notebook.starter()
+        save("test.bnotes", n)?
+        backup("test.bnotes")?
+        n.title = "Renamed"
+        save("test.bnotes", n)?
+        assert load("test.bnotes.bak")?.title == "First steps"
+        assert load("test.bnotes")?.title == "Renamed"
+    }
+}
