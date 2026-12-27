@@ -12,6 +12,51 @@ The UI and compiler run on the same machine. The notebook and execution packages
 | 4 · Learning | Twelve working notebooks, hints, undoable exercise reset, offline reference and architecture walkthrough | Try the exercises on macOS and Wayland |
 | 5 · Developer tools | On-demand Blood LSP inspection and definition jumps, notebook search, tabs, table and Markdown previews, Markdown export | Try large notebooks and multi-tab workflows on target desktops |
 | 6 · Distribution | Workspace folders, drag and drop, file renaming, action icons, Bloodnote packages, archive checks and optional signing | Verify Developer ID signing with credentials and test on target hardware |
+| 7 · UI playground | Planned | Render a Blood UI example under a Code cell, then interact with it in a right-hand drawer |
+
+## Phase 7 · Experiment with Blood UI
+
+Start with a **Counter** example in Learn Blood. Edit the label, padding or colour in
+an ordinary Code cell and run it. A preview should appear directly below the source.
+Choose **Expand** to open a resizable right-hand drawer beside the editor. Click the
+counter there and watch the number change. Rerunning the cell should refresh the same
+drawer with the new code and initial state.
+
+### 7.1 · Prove inline rendering on both desktops
+
+The [Blood 0.0.25 UI examples](https://github.com/anomalyco/blood/blob/v0.0.25/pkg/ui/README.md)
+support offscreen PNG rendering. Bloodnote's scratch package currently has no UI
+dependency. First compile the counter with the pinned UI library in a temporary
+package and run it with `--headless-render` and a bounded frame count. Check that the
+downloaded macOS and Linux apps can find the necessary libraries on a clean machine.
+Decode the result, upload it with `ui.Window.upload_image` and show it with
+`ui.View.image`. Test resizing, high DPI and a missing renderer before committing to
+the rendering approach.
+
+### 7.2 · Make the preview a notebook output
+
+Keep **+ Code** and **+ Markdown** as the only insertion choices. Provide a small UI
+example showing the state, view and update functions and an explicit preview call.
+The execution planner should generate the wrapper, reuse earlier functions and types,
+and map errors back to the original cell. The compiler service should run trusted
+code in a child process with cancellation and a timeout. Keep image bytes separate
+from console output and cap both pixel dimensions and encoded size.
+
+Show the last successful frame inline with copyable diagnostics. Save a bounded
+snapshot with the notebook, mark it stale when the source changes, and reopen it
+without executing code. Test old notebooks, failed renders, stop and rerun.
+
+### 7.3 · Add the interactive drawer
+
+Try a persistent preview process that sends frames to Bloodnote and receives pointer,
+keyboard, focus and resize events. The inline snapshot can open in the drawer while
+the live process starts. Label a static image clearly if live interaction is unavailable.
+Route shortcuts to the focused surface. Stop the process when the preview closes,
+the user switches tabs or the cell is deleted. Release image resources on replacement.
+
+Verify that clicking the counter increments once, typing in a preview field leaves
+the source alone, and closing or crashing the preview leaves the notebook usable.
+Test on Apple Silicon and Linux under Wayland as well as the automated X11 build.
 
 ## How to verify a release
 
