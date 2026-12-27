@@ -29,10 +29,15 @@ PLIST
   mkdir -p "$app/Contents/Resources"
   cp -R toolchain "$app/Contents/Resources/"
   mkdir Bloodnote.iconset
+  render_icon() {
+    local source="$GITHUB_WORKSPACE/brand/bloodnote.png"
+    if (( $1 <= 64 )); then source="$GITHUB_WORKSPACE/brand/icon-small.png"; fi
+    sips -z "$1" "$1" "$source" --out "$2" >/dev/null
+  }
   for size in 16 32 128 256 512; do
     icon="Bloodnote.iconset/icon_${size}x${size}"
-    sips -z "$size" "$size" "$GITHUB_WORKSPACE/brand/bloodnote.png" --out "$icon.png" >/dev/null
-    sips -z "$((size*2))" "$((size*2))" "$GITHUB_WORKSPACE/brand/bloodnote.png" --out "$icon@2x.png" >/dev/null
+    render_icon "$size" "$icon.png"
+    render_icon "$((size*2))" "$icon@2x.png"
   done
   iconutil -c icns Bloodnote.iconset -o "$app/Contents/Resources/Bloodnote.icns"
   codesign --force --sign - "$app"
