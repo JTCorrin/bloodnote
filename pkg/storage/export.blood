@@ -1,0 +1,66 @@
+namespace storage
+
+/// Pick a fence longer than every run of backticks in this fragment.
+priv fn fenced(mut doc: str, language: str, value: str) {
+    let count: u64 = 0
+    let size: u64 = 3
+    for i in 0..value.len() {
+        count = if value.byte(i) == 96 { count + 1 } else { 0 }
+        size = std.num.max(size, count + 1)
+    }
+    let fence = std.text.repeat("`", size)
+    doc.push("$fence$language\n$value")
+    if !value.ends_with("\n") { doc.push("\n") }
+    doc.push("$fence\n\n")
+}
+
+pub fn markdown(n: notebook.Notebook) -> str {
+    let title = n.title.replace("\n", " ").replace("\r", " ")
+    let doc = "# $title\n\n"
+    for cell in n.cells {
+        if cell.kind == .Markdown {
+            doc.push(cell.source)
+            doc.push("\n\n")
+            continue
+        }
+        fenced(mut doc, "blood", cell.source)
+        if cell.output is .Some(out) {
+            let label = if out.ok { "Output" } else { "Error" }
+            let stale = if out.stale { " (stale)" } else { "" }
+            doc.push("**$label$stale**\n\n")
+            fenced(mut doc, "text", out.text)
+        }
+    }
+    move doc
+}
+
+/// The filename comes from the library, never the editable notebook title.
+pub fn export_markdown(folder: str, file: str, n: notebook.Notebook) -> str
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let base = if file.ends_with(".bnotes") { file[0..file.len() - 7].clone() } else { file.clone() }
+    let name = "$base.md"
+    let number: u64 = 1
+    while std.sys.Fs.exists(std.path.join(folder, name))? {
+        number += 1
+        name = "$base ($number).md"
+    }
+    let doc = markdown(n)
+    std.sys.Fs.write_atomic(std.path.join(folder, name), std.bytes.of_str(doc).view_of())?
+    move name
+}
+
+test "export retains source, prose and complete stale errors without replacing an earlier export" {
+    provide { std.sys.MemFs } {
+        let n = notebook.Notebook { title: "Test" }
+        n.append(.Markdown, "## Hello")
+        n.append(.Code, "missing()")
+        let ticks = std.text.repeat("`", 3)
+        n.cells[1].output = .Some(notebook.Output { ok: false, text: "$ticks\nfailure", stale: true, elapsed_ms: 0 })
+        std.sys.write_text("demo.md", "keep")?
+        let name = export_markdown(".", "demo.bnotes", n)?
+        assert name == "demo (2).md" && std.sys.Fs.read_text("demo.md")? == "keep"
+        let doc = std.sys.Fs.read_text(std.path.join(".", name))?
+        assert doc.contains("## Hello\n\n${ticks}blood\nmissing()")
+        assert doc.contains("**Error (stale)**\n\n$ticks`text\n$ticks\nfailure")
+    }
+}

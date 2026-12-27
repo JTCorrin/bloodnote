@@ -1,0 +1,69 @@
+namespace desktop
+
+priv enum Display {
+    Plain
+    Markdown { body: str }
+    Table { rows: Vec<Vec<str>> }
+}
+
+/// Rich output is a projection of the stored bytes. Keep large or irregular data
+/// in the ordinary text viewer and never load HTML or external resources.
+priv fn display(value: str) -> Display {
+    if value.len() > 32768 { return .Plain }
+    let marker = "text/markdown\n"
+    if value.starts_with(marker) && value.len() > marker.len() {
+        return .Markdown(value[marker.len()..value.len()].clone())
+    }
+    let data = value.trim()
+    if !data.starts_with("[") { return .Plain }
+    let .List(items) = std.json.decode<std.json.Value>(data) ?? { return .Plain } else { return .Plain }
+    if items.len() == 0 || items.len() > 60 { return .Plain }
+    let .Object { keys, .. } = items.get(0) else { return .Plain }
+    if keys.len() == 0 || keys.len() > 6 { return .Plain }
+    let header: Vec<str> = []
+    for k in 0..keys.len() {
+        let key = keys.get(k)
+        if header.contains(key) || key.contains("\n") { return .Plain }
+        header.push(key.clone())
+    }
+    let rows: Vec<Vec<str>> = [header.clone()]
+    for i in 0..items.len() {
+        let entry = items.get(i)
+        let .Object { keys: fields, .. } = entry else { return .Plain }
+        if fields.len() != header.len() { return .Plain }
+        let row: Vec<str> = []
+        for key in header {
+            let field = entry.get(key) ?? { return .Plain }
+            if field is .List(_) | .Object { .. } { return .Plain }
+            let cell = field.as_str() ?? std.json.encode(field)
+            if cell.contains("\n") || cell.contains("\r") { return .Plain }
+            row.push(move cell)
+        }
+        rows.push(move row)
+    }
+    .Table(move rows)
+}
+
+priv fn draw_table(rows: Vec<Vec<str>>, mut v: ui.View<Msg>) {
+    let head = v.style(text(13.0, ui.FACE_SEMIBOLD, grey(233)))
+    let body = v.style(text(13.0, ui.FACE_MONO, grey(210)))
+    v.col("table", ui.Box { gap: 1.0 }) { mut v =>
+        for i in 0..rows.len() {
+            let bg = if i == 0 { grey(43) } else if i % 2 == 0 { grey(28) } else { grey(23) }
+            let style = v.style(ui.Style { bg: .Some(bg) })
+            v.row("line-$i", ui.Box { style, gap: 10.0, pad: ui.Insets.xy(9.0, 6.0) }) { mut v =>
+                for j in 0..rows[i].len() {
+                    v.text_box("value-$j", rows[i][j], .Fill, .Hug, if i == 0 { head } else { body })
+                }
+            }
+        }
+    }
+}
+
+test "rich output preserves column order and falls back for malformed or irregular data" {
+    let data = "[{\"name\":\"One\",\"n\":1},{\"n\":2,\"name\":\"Two\"}]"
+    assert display(data) is .Table(rows) && rows[2][0] == "Two" && rows[2][1] == "2"
+    assert display("[{\"x\":1},{\"y\":false}]") is .Plain
+    assert display("[1,2") is .Plain
+    assert display("text/markdown\n# Result") is .Markdown(body) && body == "# Result"
+}

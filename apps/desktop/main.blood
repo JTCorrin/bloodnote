@@ -1,7 +1,7 @@
 namespace desktop
 
 priv enum Msg {
-    Run { index: u64 }, All, Cancel, Tick, Save, New, Confirm, Dismiss,
+    Run { index: u64 }, All, Cancel, Tick, Save, New, Confirm, Dismiss, Export, Raw { id: u64 },
     Open { index: u64 }, Title { text: str }, Insert { at: u64, kind: notebook.Kind },
     Delete { index: u64 }, Up { index: u64 }, Down { index: u64 },
     RenderMarkdown { id: u64 }, Copy { index: u64, output: bool },
@@ -23,6 +23,7 @@ priv struct State {
     tick: u64 = 0
     lessons: Vec<str> = []
     lessons_open: bool = true
+    raw: Set<u64> = Set.new()
     show_hint: bool = false
     show_reference: bool = false
     query: str = ""
@@ -138,6 +139,18 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
     if s.confirm.is_some() && !(msg is .Confirm | .Dismiss | .Cancel) { return }
     match move msg {
         .Tick | .Copy { .. } | .ToggleLessons => return
+        .Export => {
+            let name = storage.export_markdown(s.folder, s.file, s.book) ?? {
+                s.status = "Could not export Markdown. Check folder permissions."
+                return
+            }
+            s.status = "Exported ~/Blood Notes/$name"
+            return
+        }
+        .Raw(id) => {
+            if !s.raw.insert(id) { let _ = s.raw.remove(id) }
+            return
+        }
         .Save => { let _ = save(mut s); return }
         .Select(i) => { if i < s.book.cells.len() { s.selected = i }; return }
         .Run(i) => {
@@ -193,6 +206,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
                 s.status = "Invalid or unsupported notebook"
                 return
             }
+            s.raw = Set.new()
             s.buffers.clear()
             s.focused = 0
             s.show_hint = false
