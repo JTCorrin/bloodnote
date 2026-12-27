@@ -1,0 +1,172 @@
+namespace desktop
+
+/// What the app did and what took long, for finding out about a freeze afterwards. It never holds
+/// code, results or notebook names, so it is safe to share.
+priv struct Journal {
+    /// Empty in tests: lines are kept in memory only.
+    path: str = ""
+    lines: Vec<str> = []
+    /// Added to the monotonic clock to get local wall time.
+    epoch: u64 = 0
+    written: u64 = 0
+    /// Repeats of the same slow step are held back until then.
+    quiet: u64 = 0
+}
+
+priv const JOURNAL_BYTES: u64 = 1048576
+priv const JOURNAL_LINES: u64 = 400
+/// A pause people notice.
+priv const SLOW_MS: u64 = 250
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+priv fn clock_text(j: Journal, at: u64) -> str {
+    let ms = (j.epoch + at) / 1000000
+    let rest = ms % 1000
+    let pad = if rest < 10 { "00" } else if rest < 100 { "0" } else { "" }
+    "${two(ms / 3600000 % 24)}:${two(ms / 60000 % 60)}:${two(ms / 1000 % 60)}.$pad$rest"
+}
+
+/// Logging must never get in the way, so a full disk only loses the line.
+priv fn append(path: str, line: str) needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, .Append) ?? { return }
+    let _ = try std.sys.Fs.write_all(fd, std.bytes.of_str("$line\n"))
+    let _ = try std.sys.Fs.close(move fd)
+}
+
+priv fn note(mut j: Journal, line: str) needs { std.sys.Fs } {
+    let stamped = "${clock_text(j, std.perf.now_ns())}  $line"
+    if !j.path.is_empty() && j.written < JOURNAL_BYTES {
+        j.written += stamped.len() + 1
+        append(j.path, stamped)
+    }
+    j.lines.push(move stamped)
+    if j.lines.len() > JOURNAL_LINES { let _ = try j.lines.remove(0) }
+}
+
+/// Mention a step that held up the window.
+priv fn slow(mut j: Journal, step: str, since: u64, limit: u64) needs { std.sys.Fs } {
+    let now = std.perf.now_ns()
+    let ms = (now - since) / 1000000
+    if ms < limit || now < j.quiet { return }
+    j.quiet = now + 1000000000
+    note(mut j, "Slow: $step took $ms ms")
+}
+
+priv fn private_folder(home: str, mac: str, variable: str, rest: str) -> str needs { std.sys.Env } {
+    if std.os.macos() { return std.path.join(home, mac) }
+    let base = std.sys.Env.var(variable) ?? ""
+    std.path.join(if base.starts_with("/") { base } else { std.path.join(home, rest) }, "bloodnote")
+}
+
+priv fn log_folder(home: str) -> str needs { std.sys.Env } {
+    private_folder(home, "Library/Logs/Bloodnote", "XDG_STATE_HOME", ".local/state")
+}
+
+/// Start a log, keeping the one before it once it has grown large.
+priv fn open_journal(folder: str, offset: u64) -> Journal needs { std.sys.Fs } {
+    let j = Journal { epoch: offset }
+    std.sys.Fs.make_dir_all(folder) ?? { return j }
+    j.path = std.path.join(folder, "bloodnote.log")
+    let info = std.sys.Fs.stat(j.path) ?? { return j }
+    // A freeze is looked into after a restart, so show the sessions before this one too.
+    let old = std.sys.Fs.read_text(j.path) ?? ""
+    let earlier = old.lines()
+    let count = earlier.len()
+    for i in count - std.num.min(count, JOURNAL_LINES / 2)..count { j.lines.push(earlier[i].clone()) }
+    if info.len > JOURNAL_BYTES / 2 { let _ = try std.sys.Fs.rename(j.path, "${j.path}.old") }
+    move j
+}
+
+/// The step the window is in, written over itself in a small file. Only a session that ends
+/// properly leaves it as "closed", so the next start can say where the last one got stuck.
+/// The lock keeps a second window from reading a session that is still going.
+priv const CLOSED: str = "closed"
+
+priv fn open_session(mut j: Journal, folder: str, mut held: Vec<std.os.Fd>) needs { std.sys.Fs } {
+    let path = std.path.join(folder, "session")
+    let fd = std.sys.Fs.open(path, .ReadWriteCreate) ?? { return }
+    if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)).is_err() {
+        let _ = try std.sys.Fs.close(move fd)
+        note(mut j, "Another Bloodnote window is open")
+        return
+    }
+    let last = (std.sys.Fs.read_text(path) ?? "").trim().clone()
+    if !last.is_empty() && last != CLOSED { note(mut j, "The last session did not close normally. Its last step: $last") }
+    held.push_linear(move fd)
+}
+
+priv fn step(j: Journal, held: Vec<std.os.Fd>, name: str) -> u64 needs { std.sys.Fs } {
+    let now = std.perf.now_ns()
+    if held.len() > 0 {
+        let line = if name == CLOSED { name.clone() } else { "$name at ${clock_text(j, now)}" }
+        // Cover the longest line before it.
+        while line.len() < 96 { line.push(" ") }
+        let _ = try std.sys.Fs.write_at(held[0], 0, std.bytes.of_str(line))
+    }
+    now
+}
+
+/// Name a step without anything the person wrote.
+priv fn describe(msg: Msg) -> str {
+    match msg {
+        .Run(i) => "Run cell at position ${i + 1}"
+        .All => "Run all"
+        .Cancel => "Stop or Escape"
+        .Save => "Save"
+        .New => "New notebook"
+        .Confirm => "Allowed the notebook to run"
+        .Dismiss => "Declined to run the notebook"
+        .Export => "Export Markdown"
+        .Inspect(i) => "Inspect cell at position ${i + 1}"
+        .Expand(_) => "Expand the UI preview"
+        .ClosePreview | .StopPreview => "Close the UI preview"
+        .Play(_) => "Play a sound"
+        .StopSound => "Stop the sound"
+        .DeleteFile => "Delete a notebook"
+        .Tab(_) => "Switch tab"
+        .CloseTab(_) => "Close tab"
+        .Open(_) => "Open a notebook"
+        .Learn(_) => "Open a lesson"
+        .MoveTo(_) => "Move a notebook"
+        .ApplyName => "Rename or create"
+        .Insert { .. } => "Add a cell"
+        .Delete(_) => "Delete a cell"
+        .Restore => "Undo delete"
+        .Reset(_) => "Reset a cell"
+        .Show(_) => "Open a panel"
+        .SetHints(on) => if on { "Inferred types on" } else { "Inferred types off" }
+        .Quit => "Close the window"
+        .Discard => "Close without saving"
+        _ => ""
+    }.clone()
+}
+
+test "the log says which step a session that never closed was in" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/logs")?
+        let j = open_journal("/logs", 0)
+        let held = Vec.new_linear<std.os.Fd>()
+        open_session(mut j, "/logs", mut held)
+        assert held.len() == 1 && j.lines.is_empty()
+        let _ = step(j, held, "handling a much longer step name than the next one")
+        let _ = step(j, held, "saving")
+        held.drain_with { move fd => let _ = try std.sys.Fs.close(move fd) }
+        // The app was killed there.
+        let next = Vec.new_linear<std.os.Fd>()
+        open_session(mut j, "/logs", mut next)
+        assert j.lines.len() == 1 && j.lines[0].contains("Its last step: saving at ")
+        let _ = step(j, next, CLOSED)
+        next.drain_with { move fd => let _ = try std.sys.Fs.close(move fd) }
+        let last = Vec.new_linear<std.os.Fd>()
+        open_session(mut j, "/logs", mut last)
+        last.drain_with { move fd => let _ = try std.sys.Fs.close(move fd) }
+        assert j.lines.len() == 1 && std.sys.Fs.read_text("/logs/bloodnote.log")?.contains("did not close normally")
+        assert open_journal("/logs", 0).lines == j.lines
+        slow(mut j, "drawing", std.perf.now_ns(), SLOW_MS)
+        assert j.lines.len() == 1
+        for i in 0..500u64 { note(mut j, "line $i") }
+        assert j.lines.len() == JOURNAL_LINES && j.lines[399].ends_with("line 499")
+        assert clock_text(Journal { epoch: 3723004000000 }, 0) == "01:02:03.004"
+    }
+}

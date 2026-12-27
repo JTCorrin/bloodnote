@@ -28,12 +28,16 @@ priv fn inspect_cell(mut s: State, mut jobs: Vec<compiler.Job>, index: u64)
     s.inspecting = true
     s.status = "Inspecting cell ${c.id}"
     s.active = .Some(index)
+    s.touched = false
+    s.began = std.perf.now_ns()
+    s.reminded = 0
     s.tick = 0
 }
 
 priv fn finish_inspection(mut s: State, i: u64, out: notebook.Output) {
     s.active = .None
     s.inspecting = false
+    if s.touched { s.status = "Edited"; return }
     if !out.ok { s.status = "Blood language server failed. Try Run for compiler errors."; return }
     let info = compiler.information(out.text, s.scratch, execution.plan(s.book, i))
     if info.signature.is_empty() && info.target.cell == 0 {

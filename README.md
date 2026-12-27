@@ -118,8 +118,24 @@ needs `pw-play`, `paplay`, `aplay` or `ffplay`.
 Click a code cell to edit it. Double-click rendered Markdown to edit its source. Typing undoes in
 groups, and **Undo delete** in the footer brings back the last deleted cell.
 
-Run all stops at the first failure. Editing pauses during a run. A run stops after 60 seconds, or 180
-while a UI cell is building. Output stops at 256 KiB, or 2 MiB for pictures and sound.
+Run all stops at the first failure. You can keep editing during a run; a result is marked stale if its
+code changed meanwhile. Adding, moving and deleting cells waits until the run ends. A run stops after
+60 seconds, or 180 while a UI cell is building. Drawing an SVG stops after 20. Output stops at 256 KiB,
+or 2 MiB for pictures and sound.
+
+### Inferred types
+
+Names without a written type show the one Blood worked out, in grey: `let total: u64 = double(21)`. It is
+never part of your code, so it isn't copied, saved or exported. Types appear after a short pause in
+notebooks you trust. Cells that use the UI toolkit don't show them yet. Turn them off under **Settings**
+in the footer.
+
+### If something seems stuck
+
+**Logs** in the footer lists what the app has been doing and which steps were slow. If the window froze,
+reopen the app: the log names the step the last session stopped in. It leaves out your code, results and
+notebook names, so you can attach it to an issue. The file is `~/Library/Logs/Bloodnote/bloodnote.log` on
+macOS and `~/.local/state/bloodnote/bloodnote.log` on Linux.
 
 ### Keyboard shortcuts
 

@@ -127,12 +127,36 @@ embedded backticks. It names pictures and sounds instead of writing out their da
 [Media](../apps/desktop/media.blood) reads the first line of a result to recognise an SVG,
 an encoded picture or a WAV file. Decoding is bounded pure Blood, since a notebook from
 someone else can hold any bytes. A small SVG can take minutes to draw, so that happens once,
-after a run, and the result is saved as a PNG. A picture's size comes from its header, so an off-screen
+after a run, in a second copy of this program started with `--draw-svg`. The window stays usable, Stop
+works, and the result is saved as a PNG. A picture's size comes from its header, so an off-screen
 cell keeps its height while its pixels are released. Sound goes to the system's player and
 starts only from a click.
 
 [Deleting a notebook](../apps/desktop/delete_file.blood) removes the file first and its tab second, and drops
 unsaved edits so autosave can't bring it back. The menu and warning cover the window and block what is under them.
+
+### Inferred types
+
+Blood 0.0.25's language server does not answer requests for inferred types, but its checker names a type
+when a trait is missing. [The probe](../pkg/execution/probe.blood) copies the function around each name,
+adds a call that needs a trait nothing implements, and reads the type out of the refusal. The copy is only
+checked, never run. [Hints](../apps/desktop/hints.blood) does this for visible cells after a pause and
+keeps the answers next to their names while you type.
+
+A hint is drawn between two pieces of source, so columns on the screen and in the source differ.
+`pushed` and `source_column` convert between them for the caret, the selection and clicks. Hints never
+change where a line wraps. Once the language server answers `textDocument/inlayHint`, only the probe has
+to go.
+
+### Finding out about a freeze
+
+Everything the window does happens in one loop in [main.blood](../apps/desktop/main.blood). Each step
+writes its name to a small `session` file before it starts, and one that takes over a quarter of a second
+adds a line to the [log](../apps/desktop/journal.blood). A session that ends properly leaves the word
+`closed`. Anything else there at the next start is the step where the last session stopped.
+
+[Settings](../apps/desktop/settings.blood) live in a JSON file outside the notebooks. A missing or damaged
+file means the defaults.
 
 ## Organizing a notebook
 

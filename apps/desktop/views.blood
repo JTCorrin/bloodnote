@@ -173,8 +173,10 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                         action(mut v, "open-ui", "Expand UI", .Expand(s.play.live))
                     }
                     v.text("path", "${s.file}   /   ${s.status}", muted)
+                    v.space()
+                    action(mut v, "logs", "Logs", .Show(.Logs))
+                    action(mut v, "settings", "Settings", .Show(.Settings))
                     if !s.deleted.is_empty() {
-                        v.space()
                         action(mut v, "restore", "Undo delete", .Restore)
                     }
                 }
@@ -183,5 +185,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
         }
         if s.org.menu is .Some(menu) { file_menu(menu, mut v) }
         if s.org.doomed is .Some(file) { delete_warning(file, mut v) }
+        if s.panel == .Some(.Settings) { settings_panel(s, mut v) }
+        if s.panel == .Some(.Logs) { logs_panel(s, mut v) }
     }
 }

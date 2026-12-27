@@ -60,11 +60,11 @@ priv fn show_frame(s: State, id: u64, width: f32, drawer: bool, mut v: ui.View<M
 }
 
 /// Pictures keep their proportions and never grow past the page.
-priv fn show_picture(s: State, id: u64, undrawn: bool, room: f32, mut v: ui.View<Msg>) {
+priv fn show_picture(s: State, id: u64, undrawn: str, room: f32, mut v: ui.View<Msg>) {
     let .Some(texture) = preview_texture(s, id) else { v.label("Loading picture…"); return }
     let area = texture.size
     if area.w < 1.0 || (texture.loaded && texture.image.is_none()) {
-        v.label(if undrawn { "Run the cell to draw this picture." } else { "Cannot display this picture. Choose Raw text to see its data." })
+        v.label(if !undrawn.is_empty() { undrawn } else { "Cannot display this picture. Choose Raw text to see its data." })
         return
     }
     let scale = std.num.min(1.0, std.num.min(room / area.w, 480.0 / area.h))

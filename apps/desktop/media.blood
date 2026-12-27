@@ -2,7 +2,8 @@ namespace desktop
 
 /// Pictures come from a cell's own output. Decoding is pure Blood and bounded, because a
 /// notebook from someone else can hold any bytes here. A small SVG can still take minutes to
-/// draw, so that only happens right after a trusted run. The result is kept as a PNG.
+/// draw, so that only happens right after a trusted run, in a process that can be stopped. The
+/// result is kept as a PNG.
 priv const PICTURE_W: u64 = 1200
 priv const PICTURE_H: u64 = 900
 priv const PICTURE_PIXELS: u64 = 16000000

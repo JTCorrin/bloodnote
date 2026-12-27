@@ -1,0 +1,69 @@
+namespace desktop
+
+test "typing works during a run, and its result is marked stale when the code changed" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-busy")?
+        defer dir.close_quiet()
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let s = fresh(dir.path(), dir.path())
+        update(mut s, .Run(2), mut jobs)
+        assert s.active == .Some(2)
+        let ev = ui.InputEvent { kind: .Text("// later\n"), x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 }
+        update(mut s, .Input { id: 3, ev: move ev, advance: 9.0, width: 80 }, mut jobs)
+        assert s.book.cells[2].source.contains("// later") && s.dirty && s.touched
+        // A click that has to wait says so.
+        let count = s.book.cells.len()
+        update(mut s, .Delete(0), mut jobs)
+        assert s.book.cells.len() == count && s.status == "Cell 3 is still busy. Press Stop first."
+        assert s.journal.lines[s.journal.lines.len() - 1].contains("Delete a cell")
+        // Panels are what someone reaches for when the app seems stuck.
+        update(mut s, .Show(.Logs), mut jobs)
+        assert s.panel == .Some(.Logs)
+        update(mut s, .KeepFile, mut jobs)
+        assert s.panel.is_none() && s.active == .Some(2)
+        while s.active.is_some() { update(mut s, .Tick, mut jobs) }
+        assert s.book.cells[2].output is .Some(out) && out.ok && out.stale
+        // The same goes for a question about trust.
+        s.trusted = false
+        update(mut s, .Run(2), mut jobs)
+        assert s.confirm == .Some(2)
+        update(mut s, .New, mut jobs)
+        assert s.tabs.is_empty() && s.status.starts_with("Answer the question")
+        update(mut s, .Title("Still editable"), mut jobs)
+        assert s.book.title == "Still editable" && s.confirm == .Some(2)
+        for line in s.journal.lines { assert !line.contains("later") && !line.contains("editable") }
+    }
+}
+
+test "a picture that cannot be drawn does not lose the result or stop the app" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-sketch")?
+        defer dir.close_quiet()
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let s = fresh(dir.path(), dir.path())
+        let text = "${SVG}<svg xmlns='http://www.w3.org/2000/svg'/>"
+        // `yes` stands in for a drawing that never ends.
+        s.painter = "/usr/bin/yes"
+        s.active = .Some(2)
+        finish(mut s, mut jobs, 2, notebook.Output { ok: true, elapsed_ms: 1, text: text.clone() })
+        assert s.sketching && s.active == .Some(2) && s.book.cells[2].output.is_some()
+        update(mut s, .Cancel, mut jobs)
+        assert !s.sketching && s.active.is_none() && jobs.is_empty() && s.deadline != 0
+        assert s.book.cells[2].output is .Some(kept) && kept.text == text && kept.drawing.is_empty()
+        s.active = .Some(2)
+        finish(mut s, mut jobs, 2, notebook.Output { ok: true, elapsed_ms: 1, text: text.clone() })
+        while s.active.is_some() { update(mut s, .Tick, mut jobs) }
+        assert s.status == "This picture is too complex to draw" && !s.sketching
+    }
+}
+
+test "large results are told apart without reading all of them" {
+    let a = std.text.repeat("abcdefgh", 40000)
+    let b = "${a[0..200000]}X${a[200001..a.len()]}"
+    assert text_mark(a) == text_mark(a.clone()) && text_mark("a") != text_mark("b")
+    // A change in compressed data reaches everything after it.
+    let c = "${a[0..200000]}${std.text.repeat("zz", 60000)}"
+    assert c.len() == a.len() && text_mark(a) != text_mark(c) && b.len() == a.len()
+}
