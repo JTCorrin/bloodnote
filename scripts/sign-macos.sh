@@ -44,16 +44,24 @@ while IFS= read -r -d '' binary; do
   esac
 done < <(find "$app/Contents/Resources/toolchain" -type f \( -perm -111 -o -name '*.dylib' \) -print0)
 sign "$app"
+notarize() {
+  xcrun notarytool submit "$1" --wait --output-format json \
+    --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" > "$temp/result.json"
+  if [[ $(plutil -extract status raw "$temp/result.json") != Accepted ]]; then
+    cat "$temp/result.json" >&2
+    exit 1
+  fi
+}
 ditto -c -k --keepParent "$app" "$temp/submit.zip"
-xcrun notarytool submit "$temp/submit.zip" --wait --output-format json \
-  --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" > "$temp/result.json"
-if [[ $(plutil -extract status raw "$temp/result.json") != Accepted ]]; then
-  cat "$temp/result.json" >&2
-  exit 1
-fi
+notarize "$temp/submit.zip"
 xcrun stapler staple "$app"
 xcrun stapler validate "$app"
 spctl --assess --type execute --verbose "$app"
-ditto -c -k --keepParent "$app" "$temp/final.zip"
-mv "$temp/final.zip" "dist/Bloodnote-${GITHUB_REF_NAME#v}-macos-arm64.zip"
+# The app keeps its own ticket after it is dragged out. The disk image needs one to open cleanly.
+bash scripts/make-dmg.sh "$app" "$temp/final.dmg"
+codesign --timestamp --keychain "$chain" --sign "$identity" "$temp/final.dmg"
+notarize "$temp/final.dmg"
+xcrun stapler staple "$temp/final.dmg"
+xcrun stapler validate "$temp/final.dmg"
+mv "$temp/final.dmg" "dist/Bloodnote-${GITHUB_REF_NAME#v}-macos-arm64.dmg"
 touch dist/notarized

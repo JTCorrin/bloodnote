@@ -43,7 +43,7 @@ PLIST
   codesign --force --sign - "$app"
   codesign --verify "$app"
   "$bin/bloodnote" --smoke
-  ditto -c -k --keepParent "$app" "$out/$name.zip"
+  bash "$GITHUB_WORKSPACE/scripts/make-dmg.sh" "$app" "$out/$name.dmg"
 else
   mkdir "$name"
   cp "$GITHUB_WORKSPACE/scripts/wgpu-native.LICENSE" "$GITHUB_WORKSPACE/brand/bloodnote.svg" "$name/"

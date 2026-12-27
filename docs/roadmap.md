@@ -67,4 +67,4 @@ and restrict who can push release tags.
 
 Only the signing step on macOS version tags receives these secrets. It signs the bundled
 tools and app, waits for Apple to accept the submission, staples the ticket and checks
-the app before replacing the ad hoc archive.
+the app, then does the same for the disk image before it replaces the ad hoc one.
