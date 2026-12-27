@@ -1,0 +1,138 @@
+namespace desktop
+
+/// Only inactive notebooks live here. Save before switching so closing a parked
+/// tab needs no filesystem write and can't silently discard unsaved work.
+priv struct Tab {
+    book: notebook.Notebook
+    file: str
+    trusted: bool = false
+    backup_needed: bool = false
+    buffers: Vec<editor.Buffer> = []
+    selected: u64 = 0
+    raw: Set<u64> = Set.new()
+    show_hint: bool = false
+}
+
+priv fn parked(s: State, index: u64) -> u64 {
+    if index < s.current { index } else { index - 1 }
+}
+
+priv fn tab_for(s: State, name: str) -> Option<u64> {
+    if s.file == name { return .Some(s.current) }
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].file == name { return .Some(if i < s.current { i } else { i + 1 }) }
+    }
+    .None
+}
+
+priv fn activate(mut s: State, index: u64, move incoming: Tab, close: bool) {
+    let previous = Tab {
+        book: std.mem.replace(mut s.book, move incoming.book),
+        file: std.mem.replace(mut s.file, move incoming.file),
+        buffers: std.mem.replace(mut s.buffers, move incoming.buffers),
+        raw: std.mem.replace(mut s.raw, move incoming.raw),
+        selected: s.selected, trusted: s.trusted, backup_needed: s.backup_needed, show_hint: s.show_hint
+    }
+    if !close {
+        let slot = if index < s.current { s.current - 1 } else { s.current }
+        s.tabs.insert(slot, move previous) ?? { return }
+    }
+    s.current = index
+    s.trusted = incoming.trusted
+    s.backup_needed = incoming.backup_needed
+    s.selected = incoming.selected
+    s.show_hint = incoming.show_hint
+    s.focused = 0
+    s.deadline = 0
+    s.match_index = 0
+    s.generation += 1
+    s.status = "Ready"
+}
+
+priv fn switch_tab(mut s: State, index: u64, close: bool) needs { std.sys.Fs } {
+    if index > s.tabs.len() { return }
+    if index != s.current && close {
+        let slot = parked(s, index)
+        let _ = s.tabs.remove(slot) ?? { return }
+        if index < s.current { s.current -= 1 }
+        return
+    }
+    if s.tabs.is_empty() || (index == s.current && !close) { return }
+    if s.dirty && !save(mut s) { return }
+    let next = if close { std.num.min(index, s.tabs.len() - 1) } else { index }
+    let slot = if close { next } else { parked(s, index) }
+    let tab = s.tabs.remove(slot) ?? { return }
+    activate(mut s, next, move tab, close)
+}
+
+priv fn new_tab(mut s: State, move book: notebook.Notebook) needs { std.sys.Fs } {
+    if s.dirty && !save(mut s) { return }
+    let id = s.files.len() + 1
+    while s.files.contains("Notes $id.bnotes") || tab_for(s, "Notes $id.bnotes").is_some() { id += 1 }
+    let index = s.tabs.len() + 1
+    activate(mut s, index, Tab { book: move book, file: "Notes $id.bnotes", trusted: true }, false)
+}
+
+priv fn open_file(mut s: State, i: u64) needs { std.sys.Fs } {
+    if i >= s.files.len() { return }
+    let file = s.files[i].clone()
+    if tab_for(s, file) is .Some(index) { switch_tab(mut s, index, false); return }
+    if s.dirty && !save(mut s) { return }
+    let book = storage.load(std.path.join(s.folder, file)) ?? {
+        s.status = "Invalid or unsupported notebook"
+        return
+    }
+    let index = s.tabs.len() + 1
+    activate(mut s, index, Tab { book: move book, file: move file, backup_needed: true }, false)
+}
+
+priv fn tab_strip(s: State, mut v: ui.View<Msg>) {
+    let capacity = std.num.max(1u64, (std.num.max(0.0, v.width() - 340.0) / 178.0).to_u64())
+    let start = s.current / capacity * capacity
+    let end = std.num.min(start + capacity, s.tabs.len() + 1)
+    v.row("tabs", ui.Box { gap: 5.0, align: .Center }) { mut v =>
+        if start > 0 { action(mut v, "previous", "‹", .Tab(start - 1)) }
+        for i in start..end {
+            let active = s.current == i
+            let name = if active { s.book.title.clone() } else { s.tabs[parked(s, i)].book.title.clone() }
+            let ink = if active { grey(241) } else { grey(175) }
+            let bg = if active { grey(38) } else { grey(23) }
+            let style = v.style(ui.Style { bg: .Some(bg), radius: 4.0, ..text(12.0, ui.FACE_SEMIBOLD, ink) })
+            v.row("tab-$i", ui.Box { w: .Fixed(172.0), align: .Center, style }) { mut v =>
+                v.button_box("name", if name.is_empty() { "Untitled" } else { name }, .Fill, .Fixed(26.0), style, .Tab(i))
+                action(mut v, "close", "×", .CloseTab(i))
+            }
+        }
+        if end <= s.tabs.len() { action(mut v, "next", "›", .Tab(end)) }
+    }
+}
+
+test "tabs preserve editor history and notebook identity across switching, saving and closing" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("blood-notes-tabs")?
+        defer dir.close_quiet()
+        let s = fresh(dir.path(), dir.path())
+        let k = select_cell(mut s, 2)
+        s.buffers[k].replace("new")
+        s.book.edit(2, s.buffers[k].doc.to_str())
+        s.dirty = true
+        new_tab(mut s, notebook.lesson(0))
+        new_tab(mut s, notebook.lesson(1))
+        assert s.tabs.len() == 2 && s.current == 2 && s.file == "Notes 3.bnotes"
+        open_file(mut s, 0)
+        assert s.tabs.len() == 2 && s.current == 0 && s.selected == 2
+        assert s.trusted && s.book.cells[2].source.starts_with("new")
+        s.buffers[0].history(false)
+        assert s.buffers[0].doc.text() == "double(21)"
+        switch_tab(mut s, 0, true)
+        assert s.book.lesson_number == 1
+        open_file(mut s, 0)
+        assert !s.trusted && s.backup_needed
+        switch_tab(mut s, 0, true)
+        assert s.current == 1 && s.file == "Notes 1.bnotes"
+        switch_tab(mut s, 0, false)
+        assert s.trusted && s.book.lesson_number == 2
+        switch_tab(mut s, 1, false)
+        assert !s.trusted && s.backup_needed
+    }
+}

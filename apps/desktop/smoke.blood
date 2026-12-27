@@ -19,6 +19,8 @@ priv fn smoke() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.
         if i == 2 && out.text.trim() != "42" { return 1 }
         if i == 4 && out.text.trim() != "hello" { return 1 }
     }
+    update(mut s, .New, mut jobs)
+    update(mut s, .CloseTab(0), mut jobs)
     update(mut s, .Open(0), mut jobs)
     update(mut s, .All, mut jobs)
     if s.confirm.is_none() || s.active.is_some() { return 1 }

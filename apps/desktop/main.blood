@@ -2,6 +2,8 @@ namespace desktop
 
 priv enum Msg {
     Run { index: u64 }, All, Cancel, Tick, Save, New, Confirm, Dismiss, Export, Raw { id: u64 },
+    Find, HideFind, FindText { query: str }, StepMatch { back: bool }, GoToMatch,
+    Tab { index: u64 }, CloseTab { index: u64 },
     Open { index: u64 }, Title { text: str }, Insert { at: u64, kind: notebook.Kind },
     Delete { index: u64 }, Up { index: u64 }, Down { index: u64 },
     RenderMarkdown { id: u64 }, Copy { index: u64, output: bool },
@@ -16,6 +18,8 @@ priv struct State {
     folder: str
     file: str
     scratch: str
+    tabs: Vec<Tab> = []
+    current: u64 = 0
     files: Vec<str> = []
     status: str = "Ready"
     active: Option<u64> = .None
@@ -27,6 +31,9 @@ priv struct State {
     show_hint: bool = false
     show_reference: bool = false
     query: str = ""
+    finding: bool = false
+    find_text: str = ""
+    match_index: u64 = 0
     deadline: u64 = 0
     messages: Vec<Msg> = []
     dirty: bool = false
@@ -169,57 +176,34 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             return
         }
         .Cancel | .Dismiss => { s.confirm = .None; s.all = false; return }
+        .Find | .GoToMatch => return
+        .HideFind => { s.finding = false; return }
+        .FindText(query) => { s.find_text = move query; s.match_index = 0; return }
+        .StepMatch(back) => {
+            let count = matches(s.book, s.find_text).len()
+            if count > 0 {
+                s.match_index = (s.match_index + (if back { count - 1 } else { 1 })) % count
+            }
+            return
+        }
         .ToggleHint => { s.show_hint = !s.show_hint; return }
-        .Reference => { s.show_reference = !s.show_reference; return }
+        .Reference => { s.show_reference = !s.show_reference; s.finding = false; return }
         .Search(query) => { s.query = move query; return }
         .CopyExample(i) => {
             let topics = notebook.reference(s.query)
             if i < topics.len() { copy_value(mut s, topics[i].example) }
             return
         }
-        .Learn(index) => {
-            if s.dirty && !save(mut s) { return }
-            let generation = s.generation + 1
-            let next = fresh(s.folder, s.scratch)
-            next.lessons_open = s.lessons_open
-            next.book = notebook.lesson(index)
-            s = move next
-            s.generation = generation
-            s.status = "Practice copy"
-            return
-        }
+        .Tab(index) => { switch_tab(mut s, index, false); return }
+        .CloseTab(index) => { switch_tab(mut s, index, true); return }
+        .Learn(index) => { new_tab(mut s, notebook.lesson(index)); return }
         .New => {
-            if s.dirty && !save(mut s) { return }
-            let generation = s.generation + 1
-            let next = fresh(s.folder, s.scratch)
-            next.lessons_open = s.lessons_open
-            s = move next
-            s.book = notebook.Notebook { title: "Untitled" }
-            s.book.append(.Code, "")
-            s.generation = generation
-        }
-        .Open(i) => {
-            if i >= s.files.len() { return }
-            let file = s.files[i].clone()
-            if s.dirty && !save(mut s) { return }
-            let book = storage.load(std.path.join(s.folder, file)) ?? {
-                s.status = "Invalid or unsupported notebook"
-                return
-            }
-            s.raw = Set.new()
-            s.buffers.clear()
-            s.focused = 0
-            s.show_hint = false
-            s.book = move book
-            s.file = move file
-            s.generation += 1
-            s.selected = 0
-            s.trusted = false
-            s.backup_needed = true
-            s.confirm = .None
-            s.status = "Opened"
+            let book = notebook.Notebook { title: "Untitled" }
+            book.append(.Code, "")
+            new_tab(mut s, move book)
             return
         }
+        .Open(i) => { open_file(mut s, i); return }
         .Title(text) => s.book.title = move text
         .RenderMarkdown(id) => {
             if s.focused == id { s.focused = 0 }
@@ -294,6 +278,27 @@ priv fn shell(_s: State, mut sh: ui.app.Shell<u64, Msg>) {
 
 priv fn receive(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if msg is .Focus(target) { cmds.focus(target); return }
+    if msg is .Find | .GoToMatch {
+        if s.active.is_some() || s.confirm.is_some() { return }
+        if msg is .Find {
+            s.finding = true
+            s.show_reference = false
+            cmds.focus(ui.key("window").child("work").child("find").child("bar").child("needle"))
+        } else {
+            let hits = matches(s.book, s.find_text)
+            if hits.is_empty() { return }
+            let hit = hits[s.match_index % hits.len()]
+            let end = hit.offset + s.find_text.len()
+            if hit.output {
+                s.selected = hit.index
+                let cells = ui.key("window").child("work").child("scroll").child("cells")
+                cmds.focus(cells.child("cell-${s.generation}-${s.book.cells[hit.index].id}").child("result-bar").child("copy-output"))
+            } else {
+                jump_source(mut s, hit.index, hit.offset, end, mut cmds)
+            }
+        }
+        return
+    }
     // The target must exist in the same UI turn as the focus command.
     if msg is .Insert { .. } | .Reset(_) {
         if s.active.is_some() || s.confirm.is_some() { return }

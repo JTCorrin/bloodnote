@@ -78,6 +78,7 @@ jobs:
             ${{ runner.temp }}/exercise.png
             ${{ runner.temp }}/reference.png
             ${{ runner.temp }}/collapsed.png
+            ${{ runner.temp }}/find.png
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build

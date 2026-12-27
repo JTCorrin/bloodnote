@@ -1,0 +1,108 @@
+namespace desktop
+
+@derive(Copy)
+priv struct Hit {
+    index: u64
+    output: bool
+    offset: u64
+    line: u64
+}
+
+priv const MATCH_LIMIT: u64 = 1000
+
+priv fn scan(mut hits: Vec<Hit>, value: str, needle: str, index: u64, output: bool) {
+    // ASCII folding preserves byte offsets, including those after multibyte text.
+    let haystack = std.text.ascii_lower_str(value)
+    let offset: u64 = 0
+    let line: u64 = 1
+    while offset < haystack.len() && hits.len() < MATCH_LIMIT {
+        let skip = std.text.find(haystack[offset..haystack.len()], needle) ?? { break }
+        let start = offset + skip
+        while offset < start {
+            if haystack.byte(offset) == '\n' { line += 1 }
+            offset += 1
+        }
+        hits.push(Hit { index, output, offset, line })
+        offset += needle.len()
+    }
+}
+
+priv fn matches(book: notebook.Notebook, query: str) -> Vec<Hit> {
+    let hits: Vec<Hit> = []
+    let needle = std.text.ascii_lower_str(query)
+    if needle.is_empty() { return hits }
+    for i in 0..book.cells.len() {
+        let c = book.cells[i]
+        scan(mut hits, c.source, needle, i, false)
+        if c.output is .Some(out) { scan(mut hits, out.text, needle, i, true) }
+        if hits.len() == MATCH_LIMIT { break }
+    }
+    move hits
+}
+
+priv fn excerpt(value: str, at: u64) -> str {
+    let a = at
+    for _ in 0..22 {
+        if a == 0 || value.byte(a - 1) == '\n' { break }
+        a = std.text.prev_grapheme(value, a)
+    }
+    let z = at
+    for _ in 0..50 {
+        if z == value.len() || value.byte(z) == '\n' { break }
+        z = std.text.next_grapheme(value, z)
+    }
+    value[a..z].clone()
+}
+
+priv fn find_panel(s: State, mut v: ui.View<Msg>) {
+    let hits = matches(s.book, s.find_text)
+    let count = hits.len()
+    let current = if count == 0 { 0 } else { s.match_index % count }
+    let label = if count == 0 { "No matches" } else if count == MATCH_LIMIT {
+        "${current + 1} of $count+"
+    } else { "${current + 1} of $count" }
+    let small = v.style(text(12.0, ui.FACE_MONO, grey(186)))
+    v.col("find", ui.Box { gap: 6.0 }) { mut v =>
+        v.row("bar", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            v.field("needle", "Find in source and output", s.find_text, ui.FieldSpec {}) { move query => .FindText(move query) }
+            v.on_key(.Enter, ui.Mods {}, .GoToMatch)
+            if !s.find_text.is_empty() { v.text("count", label, small) }
+            if count > 0 {
+                action(mut v, "prev", "Previous", .StepMatch(true))
+                action(mut v, "next", "Next", .StepMatch(false))
+                action(mut v, "jump", "Go to", .GoToMatch)
+            }
+            action(mut v, "close", "Close", .HideFind)
+        }
+        if count > 0 {
+            let hit = hits[current]
+            let c = s.book.cells[hit.index]
+            let part = if hit.output { "output" } else { "source" }
+            let sample = if hit.output && c.output is .Some(out) { excerpt(out.text, hit.offset) }
+                else { excerpt(c.source, hit.offset) }
+            v.text("sample", "Cell ${c.id} · $part · line ${hit.line}    $sample", small)
+        }
+    }
+}
+
+priv fn jump_source(mut s: State, i: u64, start: u64, end: u64, mut cmds: ui.Cmds<Msg>) {
+    let k = select_cell(mut s, i)
+    s.focused = s.book.cells[i].id
+    s.buffers[k].place(start, false)
+    s.buffers[k].place(end, true)
+    let cells = ui.key("window").child("work").child("scroll").child("cells")
+    cmds.focus(cells.child("cell-${s.generation}-${s.focused}").child("source"))
+}
+
+test "find counts repeated source, Markdown and saved output with exact UTF-8 byte positions" {
+    let n = notebook.Notebook { title: "Test" }
+    n.append(.Markdown, "# Notes\n🩸 Blood")
+    n.append(.Code, "\"Blood blood\"")
+    n.cells[1].output = .Some(notebook.Output { text: "One\nBLOOD", ok: true, elapsed_ms: 0 })
+    let hits = matches(n, "blood")
+    assert hits.len() == 4 && hits[0].line == 2 && hits[0].offset == 13
+    assert hits[2].index == 1 && !hits[2].output && hits[2].offset == 7
+    assert hits[3].output && hits[3].line == 2
+    assert excerpt(n.cells[0].source, hits[0].offset) == "🩸 Blood"
+    assert matches(n, "").is_empty() && matches(n, "missing").is_empty()
+}

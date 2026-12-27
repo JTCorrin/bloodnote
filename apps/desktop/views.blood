@@ -151,7 +151,8 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
     v.key(.Char('s'), ui.Mods { cmd: true }, .Save)
     v.key(.Char('n'), ui.Mods { cmd: true }, .New)
     v.key(.Enter, ui.Mods { cmd: true, shift: true }, .All)
-    v.key(.Escape, ui.Mods {}, .Cancel)
+    v.key(.Char('f'), ui.Mods { cmd: true }, .Find)
+    v.key(.Escape, ui.Mods {}, if s.finding && s.active.is_none() && s.confirm.is_none() { Msg.HideFind } else { Msg.Cancel })
     v.row("window", ui.Box { h: .Fill, style: base }) { mut v =>
         v.col("sidebar", ui.Box { w: .Fixed(208.0), h: .Fill, style: rail, pad: ui.Insets.xy(16.0, 24.0), gap: 14.0 }) { mut v =>
             v.row("brand", ui.Box { gap: 6.0, align: .Center }) { mut v =>
@@ -173,6 +174,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
         v.col("work", ui.Box { h: .Fill, gap: 15.0, pad: ui.Insets.all(24.0) }) { mut v =>
             v.row("toolbar", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                 v.field("name-${s.generation}", "Notebook title", s.book.title, ui.FieldSpec { style: title }) { move name => .Title(move name) }
+                action(mut v, "find", "Find", .Find)
                 action(mut v, "export", "Export .md", .Export)
                 if s.book.lesson_number > 0 {
                     action(mut v, "hint", if s.show_hint { "Hide hint" } else { "Hint" }, .ToggleHint)
@@ -184,8 +186,10 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                 if s.active.is_some() { v.button_styled("stop", "Stop", accent, .Cancel) }
                 else { v.button_styled("all", "Run all", accent, .All) }
             }
+            if s.finding { find_panel(s, mut v) }
             if s.show_reference { reference_panel(s, mut v) }
             if s.show_hint { v.text("lesson-hint", notebook.hint(s.book.lesson_number), muted) }
+            if !s.tabs.is_empty() { tab_strip(s, mut v) }
             if s.confirm.is_some() {
                 v.row("trust", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                     v.label("This runs native code with your permissions.")

@@ -107,14 +107,14 @@ sleep 0.5
 # Change an exercise, reset it, then use undo to recover the attempt.
 xdotool mousemove 70 528 click 1
 sleep 1
-xdotool mousemove 390 242 click 1
+xdotool mousemove 390 283 click 1
 printf 'fn attempt() {}' | xclip -selection clipboard
 xdotool key --delay 100 ctrl+a ctrl+v
 sleep 1
 practice="$HOME/Blood Notes/Notes 2.bnotes"
 import -window root "$RUNNER_TEMP/exercise.png"
 grep -q 'fn attempt' "$practice"
-xdotool mousemove 753 209 click 1
+xdotool mousemove 753 250 click 1
 sleep 1
 grep -q 'fn double' "$practice"
 xdotool key ctrl+z
@@ -131,3 +131,25 @@ xdotool mousemove 983 143 click 1
 sleep 0.5
 timeout 5 xclip -selection clipboard -o > "$RUNNER_TEMP/example.txt"
 grep -Fx 'std.num.parse_u64("later") ?? 5' "$RUNNER_TEMP/example.txt"
+# Return to the first tab and export its complete notebook.
+xdotool mousemove 866 42 click 1
+sleep 0.5
+xdotool mousemove 310 85 click 1
+sleep 0.5
+xdotool mousemove 770 42 click 1
+sleep 1
+grep -q 'double(5)' "$HOME/Blood Notes/Notes 1.md"
+grep -q 'unbound_name' "$HOME/Blood Notes/Notes 1.md"
+# Find a literal, select it in the source and verify the clipboard.
+xdotool key ctrl+f
+sleep 0.5
+printf 'double(5)' | xclip -selection clipboard
+xdotool key ctrl+v
+sleep 1
+import -window root "$RUNNER_TEMP/find.png"
+xdotool mousemove 958 89 click 1
+sleep 0.5
+printf 'sentinel' | xclip -selection clipboard
+xdotool key ctrl+c
+sleep 0.5
+timeout 5 xclip -selection clipboard -o | grep -Fx 'double(5)'
