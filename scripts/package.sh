@@ -27,7 +27,7 @@ if [[ $target == macos-arm64 ]]; then
 PLIST
   cp bloodnote "$bin/"
   mkdir -p "$app/Contents/Resources"
-  cp -R toolchain "$app/Contents/Resources/"
+  cp -R playground toolchain "$app/Contents/Resources/"
   mkdir Bloodnote.iconset
   render_icon() {
     local source="$GITHUB_WORKSPACE/brand/bloodnote.png"
@@ -48,7 +48,7 @@ else
   mkdir "$name"
   cp "$GITHUB_WORKSPACE/scripts/wgpu-native.LICENSE" "$GITHUB_WORKSPACE/brand/bloodnote.svg" "$name/"
   (cd "$GITHUB_WORKSPACE" && python3 -m zipfile -c "$out/Bloodnote-$version-brand.zip" brand)
-  cp -R toolchain bloodnote /usr/local/lib/libwgpu_native.so "$name/"
+  cp -R playground toolchain bloodnote /usr/local/lib/libwgpu_native.so "$name/"
   patchelf --set-rpath '$ORIGIN' "$name/bloodnote"
   ldd "$name/bloodnote" | grep libwgpu_native
   "$name/bloodnote" --smoke

@@ -52,7 +52,9 @@ jobs:
       - name: Test and build
         run: |
           blood --version
+          export BLOOD_PKG_CACHE="$RUNNER_TEMP/packages"
           blood pkg fetch
+          bash scripts/prepare-playground.sh "$RUNNER_TEMP/playground"
           blood test --timeout 180
           blood check
           blood lint
@@ -77,7 +79,9 @@ jobs:
           compression-level: 0
       - name: Capture Linux desktop preview
         if: runner.os == 'Linux'
-        run: xvfb-run -a bash scripts/preview.sh
+        run: |
+          xvfb-run -a bash scripts/preview.sh
+          xvfb-run -a bash scripts/playground.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && runner.os == 'Linux'
         with:
@@ -95,6 +99,7 @@ jobs:
             ${{ runner.temp }}/inspect.png
             ${{ runner.temp }}/table.png
             ${{ runner.temp }}/workspace*.png
+            ${{ runner.temp }}/ui-*.png
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
@@ -112,5 +117,5 @@ jobs:
           sha256sum Bloodnote-* > SHA256SUMS.txt
           signing="The app is ad hoc signed and has no Apple notarization."
           if [[ -f notarized ]]; then signing="The app is Developer ID signed and notarized."; fi
-          printf "%s\n" "Bloodnote $GITHUB_REF_NAME improves scrolling and navigation in long notebooks, groups edits for undo, restores deleted cells and retries failed saves. Stopped runs keep partial output. The new book logo is included in the app and the separate brand archive. Includes Blood 0.0.25. Existing notebooks stay in their original library. See the [installation guide](https://github.com/JTCorrin/bloodnote#try-the-preview)." "" "Apple Silicon requires macOS 15+ and Xcode Command Line Tools 16.3+. $signing Linux needs Clang, LLD and a Vulkan driver. Only run trusted notebooks." > notes.md
+          printf "%s\n" "Bloodnote $GITHUB_REF_NAME adds an interactive Blood UI playground. Open UI playground, run the counter, then choose Expand UI to edit the name and click Add one. Saving preserves a snapshot. Reopen and run again to interact. Includes Blood 0.0.25. Existing notebooks stay in their original library. See the [installation guide](https://github.com/JTCorrin/bloodnote#try-the-preview)." "" "Apple Silicon requires macOS 15+ and Xcode Command Line Tools 16.3+. $signing Linux needs Clang, LLD and a Vulkan driver. Only run trusted notebooks." > notes.md
           gh release create "$GITHUB_REF_NAME" Bloodnote-* SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file notes.md --generate-notes --prerelease
