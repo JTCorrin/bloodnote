@@ -163,3 +163,28 @@ replaces the full selection in one edit so Undo can recover the learner's attemp
 and executable Blood source. The compiler tests run each example in its own
 notebook, with the same planner as the desktop. Searching and copying examples
 require no compiler process.
+
+## Interactive UI cells
+
+The playground uses Model–View–Update twice. In the [lesson](../pkg/notebook/lessons.blood),
+`Counter` owns the data, `draw` describes widgets, and `update` handles messages such as
+`.Add`. In Bloodnote, [the drawer](../apps/desktop/preview_view.blood) displays a texture
+and converts local input coordinates to the child's 400 × 220 canvas.
+
+1. [The planner](../pkg/execution/planner.blood) recognises a standalone `preview(...)`
+   call and supplies the host capabilities. Functions and types keep their original
+   notebook line numbers for diagnostics. A preview is an ordinary Code cell.
+2. [The compiler service](../pkg/compiler/playground.blood) uses a separate scratch
+   workspace with the pinned UI sources supplied in the archive. The child builds
+   locally and opens a headless Blood window. It runs with the user's permissions.
+3. [The worker](../playground/scratch/preview.blood) presents a frame, writes a PNG
+   and signals readiness. It waits on stdin until the host sends an input batch.
+   A single outstanding batch keeps the host from reading a half-written frame.
+   The 60-second timeout applies during builds and frame requests. Idle time is free.
+4. [The desktop model](../apps/desktop/playground.blood) decodes at most 1.5 MiB
+   of PNG data at 1× or 2× and releases offscreen textures. The notebook keeps
+   the last frame as base64 alongside ordinary console output. Loading recreates
+   a texture without launching a process. Only the live drawer accepts input.
+
+**Try it.** Add a `.Double` message, render a third button, and implement its
+branch in `update`. Run the cell and compare the inline output with the drawer.

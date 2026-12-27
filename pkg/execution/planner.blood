@@ -11,6 +11,7 @@ pub struct Plan {
     pub source: str
     pub verb: str
     pub origins: Vec<Origin>
+    pub ui: bool = false
 }
 
 priv fn emit(mut p: Plan, line: str, origin: Origin) {
@@ -41,6 +42,19 @@ pub fn plan(n: notebook.Notebook, at: u64) -> Plan {
     if c.kind == .Markdown { return p }
     let roles = notebook.roles(c.source)
     include_lines(mut p, c, roles, .Shared)
+    let lines = c.source.split("\n")
+    for j in 0..lines.len() {
+        if roles[j] == .Local && lines[j].trim().starts_with("preview(") {
+            p.ui = true
+            p.verb = "preview"
+            emit(mut p, "pub fn main() {", Origin {})
+            emit(mut p, "provide { std.sys.Host, ui.WindowHost } {", Origin {})
+            include_lines(mut p, c, roles, .Local)
+            emit(mut p, "} }", Origin {})
+            return p
+        }
+    }
+    p.ui = notebook.uses_ui(p.source) || notebook.uses_ui(c.source)
     let tests = roles.contains(.Test)
     if tests {
         p.verb = "test"
@@ -85,4 +99,18 @@ test "only definitions above the target are visible" {
     assert !p.source.contains("secret") && !p.source.contains("later")
     assert location(p, "error main.blood:8:4") == "Cell 6, line 1"
     assert plan(n, 3).verb == "test"
+}
+
+test "the preview call gets a UI host and shares earlier definitions without replaying locals" {
+    let n = notebook.Notebook { title: "Test" }
+    n.append(.Code, "fn initial() -> u64 { 7 }\nlet local = 99")
+    n.append(.Code, "preview(initial(), draw, update)")
+    let p = plan(n, 1)
+    assert p.ui && p.verb == "preview"
+    assert p.source.contains("fn initial") && !p.source.contains("let local")
+    assert p.source.contains("ui.WindowHost") && !p.source.contains("bloodnote_display")
+    assert location(p, "main.blood:5:4") == "Cell 2, line 1"
+    let lesson = notebook.lesson(12)
+    let counter = plan(lesson, 1)
+    assert counter.verb == "preview" && counter.source.contains("fn draw(")
 }

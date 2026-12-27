@@ -70,14 +70,23 @@ priv fn output_view(s: State, i: u64, out: notebook.Output, small: ui.StyleId, m
     v.row("result-bar", ui.Box { align: .Center }) { mut v =>
         v.text("time", "$status   ${out.elapsed_ms} ms", small)
         v.space()
+        if !out.preview.is_empty() && s.play.drawer != id {
+            action(mut v, "expand", "Expand", .Expand(id))
+        }
         if !(rich is .Plain) {
             action(mut v, "raw", if raw { "Preview" } else { "Raw text" }, .Raw(id))
         }
-        icon_action(mut v, "copy-output", .Copy, if out.ok { "Copy output" } else { "Copy error" },
-            .Copy { index: i, output: true })
+        if !out.text.is_empty() {
+            icon_action(mut v, "copy-output", .Copy, if out.ok { "Copy output" } else { "Copy error" },
+                .Copy { index: i, output: true })
+        }
     }
     let advance = std.num.max(6.0, v.measure_text("0000000000", ui.Font.sized(14.0, ui.FACE_MONO)) / 10.0)
-    let width = (std.num.max(96.0, v.width() - 296.0) / advance).to_u64()
+    let width = (std.num.max(96.0, work_width(s, v.width()) - 296.0) / advance).to_u64()
+    if !out.preview.is_empty() {
+        let w = std.num.min(400.0, std.num.max(120.0, work_width(s, v.width()) - 284.0))
+        show_frame(s, id, w, false, mut v)
+    }
     if !raw && rich is .Table(records) {
         draw_table(records, mut v)
     } else if !raw && rich is .Markdown(body) {

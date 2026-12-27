@@ -95,3 +95,16 @@ test "lesson identity survives reopening and older files need no lesson metadata
         assert restored.exercise(2) is .Some(code) && code.contains("fn double")
     }
 }
+
+test "snapshots survive a save and old outputs load without a preview" {
+    provide { std.sys.MemFs } {
+        let old = std.json.decode<notebook.Output>("{\"text\":\"42\",\"ok\":true,\"elapsed_ms\":2,\"stale\":false}")?
+        assert old.preview.is_empty()
+        let n = notebook.lesson(12)
+        n.cells[1].output = .Some(notebook.Output { ok: true, elapsed_ms: 10, text: "", preview: "iVBORw==" })
+        n.edit(1, "preview(other, draw, update)")
+        save("counter.bnotes", n)?
+        let restored = load("counter.bnotes")?
+        assert restored.cells[1].output is .Some(out) && out.stale && out.preview == "iVBORw=="
+    }
+}

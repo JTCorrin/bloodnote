@@ -13,7 +13,7 @@ Download the archive for your machine from [Releases](https://github.com/JTCorri
 Both builds include Blood 0.0.25 and its standard library. The compiler also needs a system C toolchain.
 
 - **Apple Silicon, macOS 15+** — Install Xcode Command Line Tools 16.3 or later (`xcode-select --install`). Unzip and move Bloodnote to Applications. Check the release notes for signing status. macOS may block an ad hoc preview without Apple notarization. See [Apple's guidance](https://support.apple.com/en-us/102445).
-- **Arch Linux / Omarchy, x86-64-v3** — Install `clang lld wayland libxcb libxkbcommon freetype2 harfbuzz fontconfig vulkan-icd-loader` and your GPU's Vulkan driver. Extract the tarball and run `./bloodnote` inside the extracted folder. Keep the adjacent toolchain and wgpu library with it.
+- **Arch Linux / Omarchy, x86-64-v3** — Install `clang lld wayland libxcb libxkbcommon freetype2 harfbuzz fontconfig vulkan-icd-loader` and your GPU's Vulkan driver. Extract the tarball and run `./bloodnote` inside the extracted folder. Keep the adjacent toolchain, playground folder and wgpu library with it.
 
 The app runs locally. **Only run code you trust.** Cell programs run with your account's permissions. A temporary folder and timeout do not sandbox code.
 
@@ -23,6 +23,17 @@ The app runs locally. **Only run code you trust.** Cell programs run with your a
 2. Change `x * 2` to `x * 3`. Previous results become stale. Click the drop beside the expression to see 63.
 3. Run the test again. Check the assertion and decide whether the function or the test should change.
 4. Open **06 Ownership** under Learn Blood. Each lesson opens a fresh practice copy. Edit or run it to save your copy.
+
+## Try the UI playground
+
+1. Choose **UI playground** in the sidebar or **13 UI playground** under Learn Blood. Click **Run all**. The first build can take a little while.
+2. Scroll down to the inline snapshot, or choose **Expand UI** in the footer. The right-hand drawer opens beside your code. Drag the divider to resize it.
+3. Click **Add one**, type in the name field and try **Reset**. In the source, change `s.count += 1` to `s.count += 2`. Choose **Run cell** in the drawer and try the button again.
+4. Choose **Stop** to freeze the frame, or **Close** to return to the library. Reopening a saved notebook shows its snapshot. Run the cell to start a fresh session.
+
+To build your own example, use a regular **Code** cell. Define a model, a message type, `draw` and `update` as in the lesson. End the cell with a standalone call like `preview(Counter {}, draw, update)`. You can put functions and types in earlier cells.
+
+The playground runs one live cell at a time. Editing its source or shared definitions, switching notebooks or starting another run stops it. The preview scales a 400 × 220 canvas and redraws after input. It supports clicks, text and navigation keys. Continuous animation and native pop-up windows are outside this first version.
 
 ## Organize your notebooks
 
@@ -163,6 +174,8 @@ Use Blood 0.0.25. On Linux the renderer needs wgpu-native v29 and Clang 19 or ne
 
 ```sh
 blood pkg fetch
+bash scripts/prepare-playground.sh
+export BLOODNOTE_PLAYGROUND="$PWD/.tools/playground"
 blood test --timeout 180
 blood check
 blood lint
@@ -170,7 +183,7 @@ blood run desktop.main
 ```
 
 The optional `./blood` wrapper uses a local installation under `.tools/` when available.
-The desktop executable accepts `--smoke` to exercise the starter notebook in a temporary directory.
+The desktop executable accepts `--smoke` for the starter notebook and `--smoke-ui` for a round trip through the native renderer. Set `WGPU_PREFIX` before preparing the playground if the Linux headers live outside `/usr/local`.
 See [how the code works](docs/architecture.md) and [the release workflow](.github/workflows/release.yml).
 
 See the [milestones and preview limitations](docs/roadmap.md).

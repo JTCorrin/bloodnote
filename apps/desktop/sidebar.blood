@@ -67,6 +67,7 @@ priv fn sidebar(s: State, mut v: ui.View<Msg>) {
                 workspace_group(s, "space-$i", s.org.library.spaces[i], mut v)
             }
             workspace_group(s, "root", "", mut v)
+            action(mut v, "ui", "UI playground", .Learn(12))
         }
     }
     workspace_header(s, "course", storage.LEARN, s.lessons_open, .ToggleLessons, mut v)

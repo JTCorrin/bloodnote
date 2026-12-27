@@ -5,6 +5,7 @@ pub struct Job {
     pub started: u64
     pub bytes: std.bytes.Bytes
     pub plan: execution.Plan
+    pub folder: str
 }
 
 pub fn binary() -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
@@ -34,6 +35,11 @@ priv fn spawn(dir: str, move plan: execution.Plan, request: str) -> Job
     if plan.verb == "run" { cmd.args.push("scratch.main") }
     if plan.verb == "test" { cmd.args.push("--show-output") }
     if !request.is_empty() { cmd.args = ["lsp"] }
+    let folder = std.path.join(dir, "playground")
+    if plan.ui && request.is_empty() {
+        std.sys.Fs.make_dir_all(std.path.join(folder, ".git"))?
+        cmd = ui_command(folder, plan)?
+    }
     let opts = std.sys.SpawnOptions.piped()
     // Language server logs on stderr would corrupt its framed replies.
     if request.is_empty() { opts.stderr = .MergeStdout }
@@ -45,8 +51,8 @@ priv fn spawn(dir: str, move plan: execution.Plan, request: str) -> Job
         }
         plan.verb = "lsp"
     }
-    child.close_stdin()
-    Job { child: move child, started: std.perf.now_ns(), bytes: std.bytes.Bytes.new(), plan: move plan }
+    if plan.verb != "preview" { child.close_stdin() }
+    Job { folder: move folder, child: move child, started: std.perf.now_ns(), bytes: std.bytes.Bytes.new(), plan: move plan }
 }
 
 pub fn stop(mut pending: Vec<Job>) needs { std.sys.Process } {
@@ -67,24 +73,36 @@ priv fn stopped(late: bool, bytes: [u8]) -> str {
     "$reason\n$kept"
 }
 
-pub fn poll(mut pending: Vec<Job>) -> Option<notebook.Output> needs { std.sys.Process } {
+pub fn poll(mut pending: Vec<Job>) -> Option<notebook.Output> needs { std.sys.Process, std.sys.Fs } {
     let job = pending.pop_linear() ?? { return .None }
-    let elapsed = (std.perf.now_ns() - job.started) / 1000000
+    let elapsed: u64 = if job.started == 0 { 0 } else { (std.perf.now_ns() - job.started) / 1000000 }
     let eof = for _ in 0..8 {
         if (job.child.read_stdout_within(mut job.bytes, 0) ?? 1) == 0 {
             break true
         }
     } else { false }
 
-    let late = elapsed > TIME_LIMIT_MS
+    let late = job.started != 0 && elapsed > TIME_LIMIT_MS
     if late || job.bytes.len() > OUTPUT_LIMIT {
         std.sys.IoChild.abort(move job.child)
         return .Some(notebook.Output { text: stopped(late, job.bytes.view_of()), ok: false, elapsed_ms: elapsed })
     }
+    if job.plan.verb == "preview" && job.started != 0 && (std.sys.Fs.exists(std.path.join(job.folder, "ready")) ?? false) {
+        let frame = read_frame(job.folder)
+        if frame.is_empty() {
+            std.sys.IoChild.abort(move job.child)
+            return .Some(notebook.Output { text: "Cannot read UI frame or frame exceeds 1.5 MiB.", ok: false, elapsed_ms: elapsed })
+        }
+        let text = std.text.from_utf8_lossy(job.bytes.view_of())
+        job.started = 0
+        pending.push_linear(move job)
+        return .Some(notebook.Output { ok: true, text: move text, preview: move frame, elapsed_ms: elapsed })
+    }
     if eof && (job.child.try_wait() ?? .None).is_some() {
         let status = std.sys.IoChild.wait(move job.child) ?? .Unknown
-        let ok = status is .Code(0)
+        let ok = status is .Code(0) && job.plan.verb != "preview"
         let text = std.text.from_utf8_lossy(job.bytes.view_of())
+        if job.plan.verb == "preview" && text.is_empty() { text = "The preview process exited." }
         // A successful program may print text that looks like a diagnostic.
         let hint = if ok || job.plan.verb == "lsp" { "" } else { execution.location(job.plan, text) }
         if !hint.is_empty() { text = "$hint\n$text" }
@@ -144,7 +162,7 @@ test "code shares functions, runs a mixed cell once and keeps local variables pr
     }
 }
 
-test "run the entire learning collection" {
+test "run the console lessons (the native playground runs in the packaged UI smoke test)" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("blood-exercises")?
         defer dir.close_quiet()
@@ -152,6 +170,7 @@ test "run the entire learning collection" {
         defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
         for i in 0..notebook.LESSONS {
             let n = notebook.lesson(i)
+            if n.lesson_number == 13 { continue }
             for k in 0..n.cells.len() {
                 if n.cells[k].kind == .Markdown { continue }
                 jobs.push_linear(start(dir.path(), execution.plan(n, k))?)

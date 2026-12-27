@@ -75,13 +75,17 @@ priv fn symbol(mut c: ui.canvas.Ctx, glyph: Glyph) {
 }
 
 priv fn icon_action(mut v: ui.View<Msg>, key: str, glyph: Glyph, label: str, move msg: Msg) {
+    draw_action(mut v, key, glyph, label, true, move msg)
+}
+
+priv fn draw_action(mut v: ui.View<Msg>, key: str, glyph: Glyph, label: str, caption: bool, move msg: Msg) {
     let run = glyph == .RunAll
     let bg = if run { ui.Color.srgb(192, 34, 45, 1.0) } else { grey(29) }
     let style = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if run { red() } else { grey(50) }), radius: 4.0 })
     v.row(key, ui.Box { style, w: .Hug, h: .Fixed(if run { 32.0 } else { 25.0 }),
         gap: 5.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
         v.canvas("icon", ui.Size { w: 16.0, h: 16.0 }) { mut c, _ => symbol(mut c, glyph) }
-        if !label.is_empty() {
+        if caption && !label.is_empty() {
             v.text("label", label, v.style(text(12.0, ui.FACE_SEMIBOLD, if run { grey(255) } else { grey(213) })))
         }
     }

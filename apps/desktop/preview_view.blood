@@ -1,0 +1,90 @@
+namespace desktop
+
+priv fn drawer_width(s: State, width: f32) -> f32 {
+    std.num.max(260.0, std.num.min(s.play.width, width - 570.0))
+}
+
+/// The inspector replaces the library while open. Use the same wrapping width
+/// for source layout, caret placement and cached cell heights.
+priv fn work_width(s: State, width: f32) -> f32 {
+    if s.play.drawer == 0 { width } else { width + 208.0 - drawer_width(s, width) - 8.0 }
+}
+
+priv fn preview_input(ev: ui.InputEvent) -> ui.Reply<Msg> {
+    let kind = match ev.kind {
+        .Down { button: .Left, .. } => "down"
+        .Up { button: .Left } => "up"
+        .Move => "move"
+        .Cancel | .Blur => "cancel"
+        .Text(value) => {
+            if value.len() > 4096 { return .Take }
+            return .Send(.PreviewEvent(PreviewInput { kind: "text", text: value.clone() }))
+        }
+        .Key { key, .. } => match key {
+            .Char(ch) if ev.mods.cmd && ch == 'a' => "all"
+            .Backspace => "backspace"
+            .Delete => "delete"
+            .Left => "left"
+            .Right => "right"
+            .Up => "above"
+            .Down => "below"
+            .Enter => "enter"
+            .Tab => "tab"
+            .Space => "space"
+            .Home => "home"
+            .End => "end"
+            .Escape => return .Send(.ClosePreview)
+            _ => return .Take
+        }
+        _ => return .Pass
+    }
+    let x = ev.x * 400.0 / std.num.max(1.0, ev.rect.w)
+    let y = ev.y * 220.0 / std.num.max(1.0, ev.rect.h)
+    .Send(.PreviewEvent(PreviewInput { kind: kind.clone(), x, y, shift: ev.mods.shift, cmd: ev.mods.cmd }))
+}
+
+priv fn show_frame(s: State, id: u64, width: f32, interactive: bool, mut v: ui.View<Msg>) {
+    let size = ui.Size { w: width, h: width * 0.55 }
+    if preview_texture(s, id) is .Some(texture) && !texture.is_none() {
+        v.col("surface", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
+            v.image("frame", size, texture)
+            v.describe_image("Blood UI preview")
+        }
+        if interactive { v.on_input { move ev => preview_input(ev) } }
+    } else {
+        v.col("placeholder", ui.Box { h: .Fixed(size.h) }) { mut v =>
+            v.label(if preview_texture(s, id).is_some() { "Cannot display this snapshot." } else { "Loading snapshot…" })
+        }
+    }
+}
+
+priv fn preview_drawer(s: State, mut v: ui.View<Msg>) {
+    let id = s.play.drawer
+    let i = index_of_cell(s, id) ?? { return }
+    let width = v.width()
+    let w = drawer_width(s, width)
+    let live = s.play.live == id
+    let edge = v.style(ui.Style { bg: .Some(grey(38)), hover_bg: .Some(red()) })
+    v.rect("resize", ui.Box { w: .Fixed(8.0), h: .Fill, style: edge })
+    v.on_drag { event => .Some(.ResizePreview { event, width }) }
+    let panel = v.style(ui.Style { bg: .Some(grey(17)) })
+    v.col("playground", ui.Box { w: .Fixed(w), h: .Fill, style: panel, pad: ui.Insets.xy(14.0, 24.0), gap: 14.0 }) { mut v =>
+        v.row("title", ui.Box { align: .Center }) { mut v =>
+            v.text("label", "UI playground", v.style(text(17.0, ui.FACE_SEMIBOLD, grey(245))))
+            v.space()
+            action(mut v, "close", "Close", .ClosePreview)
+        }
+        v.row("actions", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            let busy = s.active is .Some(k) && i == k
+            let status = if busy { "Building" } else if live { "Live" } else { "Snapshot" }
+            v.text("status", status, v.style(text(12.0, ui.FACE_MONO, if live { red() } else { grey(180) })))
+            v.space()
+            if live { action(mut v, "stop", "Stop", .StopPreview) }
+            if busy { action(mut v, "cancel", "Cancel", .Cancel) }
+            else { action(mut v, "again", "Run cell", .Run(i)) }
+        }
+        show_frame(s, id, w - 28.0, live, mut v)
+        let note = if live { "Cell [$id]  ·  400 × 220" } else { "Run the cell to interact." }
+        v.text("info", note, v.style(text(12.0, ui.FACE_MONO, grey(175))))
+    }
+}

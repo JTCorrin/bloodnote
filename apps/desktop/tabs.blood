@@ -52,6 +52,7 @@ priv fn activate(mut s: State, index: u64, move incoming: Tab, close: bool) {
     s.match_index = 0
     s.inspection = .None
     s.org.panel = .None
+    s.play.drawer = 0
     s.generation += 1
     s.status = "Ready"
 }
@@ -121,7 +122,7 @@ priv fn tab_name(title: str, file: str) -> str {
 }
 
 priv fn tab_strip(s: State, mut v: ui.View<Msg>) {
-    let capacity = std.num.max(1u64, (std.num.max(0.0, v.width() - 340.0) / 178.0).to_u64())
+    let capacity = std.num.max(1u64, (std.num.max(0.0, work_width(s, v.width()) - 340.0) / 178.0).to_u64())
     let start = s.current / capacity * capacity
     let end = std.num.min(start + capacity, s.tabs.len() + 1)
     v.row("tabs", ui.Box { gap: 5.0, align: .Center }) { mut v =>
