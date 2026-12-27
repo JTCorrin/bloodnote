@@ -1,17 +1,17 @@
-# Blood Notes
+# Bloodnote
 
 A native desktop notebook for learning [Blood](https://github.com/anomalyco/blood).
 Write a function, run an expression against it, then turn an assumption into a test.
 
-![Blood Notes running a cell on Linux](docs/preview.png)
+![Bloodnote running a cell on Linux](docs/preview.png)
 
 ## Try the preview
 
 Download the archive for your machine from [Releases](https://github.com/JTCorrin/bloodnote/releases).
 Both builds include Blood 0.0.25 and its standard library. The compiler also needs a system C toolchain.
 
-- **Apple Silicon, macOS 15+** — Install Xcode Command Line Tools 16.3 or later (`xcode-select --install`). Unzip and move Blood Notes to Applications. Preview builds are ad hoc signed and have no Apple notarization. macOS may block them. See [Apple's guidance](https://support.apple.com/en-us/102445).
-- **Arch Linux / Omarchy, x86-64-v3** — Install `clang lld wayland libxcb libxkbcommon freetype2 harfbuzz fontconfig vulkan-icd-loader` and your GPU's Vulkan driver. Extract the tarball and run `./blood-notes` inside the extracted folder. Keep the adjacent toolchain and wgpu library with it.
+- **Apple Silicon, macOS 15+** — Install Xcode Command Line Tools 16.3 or later (`xcode-select --install`). Unzip and move Bloodnote to Applications. Check the release notes for signing status. macOS may block an ad hoc preview without Apple notarization. See [Apple's guidance](https://support.apple.com/en-us/102445).
+- **Arch Linux / Omarchy, x86-64-v3** — Install `clang lld wayland libxcb libxkbcommon freetype2 harfbuzz fontconfig vulkan-icd-loader` and your GPU's Vulkan driver. Extract the tarball and run `./bloodnote` inside the extracted folder. Keep the adjacent toolchain and wgpu library with it.
 
 The app runs locally. **Only run code you trust.** Cell programs run with your account's permissions. A temporary folder and timeout do not sandbox code.
 
@@ -21,6 +21,19 @@ The app runs locally. **Only run code you trust.** Cell programs run with your a
 2. Change `x * 2` to `x * 3`. Previous results become stale. Click the drop beside the expression to see 63.
 3. Run the test again. Check the assertion and decide whether the function or the test should change.
 4. Open **06 Ownership** under Learn Blood. Each lesson opens a fresh practice copy. Edit or run it to save your copy.
+
+## Organize your notebooks
+
+- Click **+** beside **Workspaces**, enter a folder name and press Return.
+- Drag a notebook from the sidebar onto a workspace. The destination lights up in red.
+  You can also open a notebook and choose **Move** at the bottom of the window.
+- Drop into **Notebooks** to return a file to the top level, or **Learn Blood** to keep a practice copy alongside the built-in lessons.
+- Choose **Rename** beside the pencil at the bottom, enter the new filename and press Return.
+  Bloodnote adds `.bnotes` for you. Tabs use the filename until you replace the default **Untitled** title above the cells.
+
+Workspaces are folders one level below the library. Moving or renaming a notebook
+also moves its backup. Existing files are never replaced by these operations.
+Markdown exports are independent snapshots and stay where you exported them.
 
 ## Practice with the lessons
 
@@ -71,7 +84,7 @@ inside `double` in `double(21)` in First steps. Choose **Inspect**, then
 leaves the last result intact. On a reopened file, **Inspect once** only grants
 permission for that lookup. Running code still requires trust.
 
-**Export .md** creates a snapshot in `~/Blood Notes/` using the notebook filename.
+**Export .md** creates a snapshot alongside the notebook using its filename.
 For example, `Notes 1.bnotes` exports to `Notes 1.md` and then `Notes 1 (2).md`.
 Markdown cells become prose. Code and complete stored results use fenced blocks,
 including errors and stale results. Review the file before sharing.
@@ -131,8 +144,9 @@ source and saved outputs.
 
 Run all stops at the first failure. Editing is paused during execution. Runs have a 60-second timeout and a 256 KiB output limit.
 
-Notebooks live in `~/Blood Notes/` as versioned JSON files with the extension `.bnotes`.
-The title is separate from the filename. Changes autosave after a short pause. Copy a shared file into this folder before launching. Reopened files ask for trust before execution.
+New installations store versioned JSON notebooks in `~/Bloodnote/` with the extension `.bnotes`.
+If `~/Blood Notes/` exists from an earlier preview, Bloodnote continues to use that library in place.
+The title is separate from the filename. Changes autosave after a short pause. Copy a shared file into your library before launching. Reopened files ask for trust before execution.
 Before overwriting a reopened notebook, the app keeps its previous contents in a sibling `.bnotes.bak` file.
 
 ## Development

@@ -80,7 +80,7 @@ writes it atomically. It declares `needs { std.sys.Fs }`. Tests supply
 
 For this preview the adapters are Blood packages calling standard services directly.
 A network runner would need its own transport, isolation and authentication.
-No server starts when you launch Blood Notes.
+No server starts when you launch Bloodnote.
 
 ## 7. Developer tools
 
@@ -103,6 +103,24 @@ inspection separately from run results, so a lookup cannot overwrite output.
 read the same result. A table preview may reorder fields to match the first row.
 The exporter keeps the original text and chooses a fence long enough to contain
 embedded backticks.
+
+## Organizing a notebook
+
+Follow a drag from [sidebar.blood](../apps/desktop/sidebar.blood) to
+[library.blood](../apps/desktop/library.blood). The view sends a file path and a drag
+event. The controller checks the pointer against the visible workspace rectangles
+in the current scene. A click opens the notebook. Dropping onto a group and choosing
+**Move** both call `move_file`.
+
+A notebook owns its title, cells and outputs. A tab owns its path relative to the
+library. [Storage](../pkg/storage/library.blood) checks names and reserves the
+destination before moving a file and its backup. Once that succeeds, the controller
+updates the active or parked tab and refreshes the sidebar. No notebook format change
+is needed. Opening a workspace on another machine just requires copying its folder.
+
+**Try it.** Rename a file with a second tab open, switch tabs and drag the first file
+onto Learn Blood. Reopen it and save. Check the test in the desktop library module
+to see why the file stays in its new folder.
 
 ## Checks worth reading
 
