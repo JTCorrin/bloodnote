@@ -53,6 +53,7 @@ priv fn activate(mut s: State, index: u64, move incoming: Tab, close: bool) {
     s.inspection = .None
     s.org.panel = .None
     s.play.drawer = 0
+    s.retitled = false
     s.generation += 1
     s.status = "Ready"
 }
@@ -73,20 +74,65 @@ priv fn switch_tab(mut s: State, index: u64, close: bool) needs { std.sys.Fs } {
     activate(mut s, next, move tab, close)
 }
 
-priv fn draft_name(s: State) -> str {
-    let id = s.org.library.files.len() + 1
-    while s.org.library.files.contains("Notes $id.bnotes") || tab_for(s, "Notes $id.bnotes").is_some() { id += 1 }
-    "Notes $id.bnotes"
+/// Whether another notebook has this name. macOS ignores the difference between capital and small letters.
+priv fn taken(s: State, name: str) -> bool {
+    let lower = std.text.lower(name)
+    for file in s.org.library.files { if std.text.lower(file) == lower { return true } }
+    for tab in s.tabs { if std.text.lower(tab.file) == lower { return true } }
+    std.text.lower(s.file) == lower
+}
+
+/// A new notebook is named after its title. The file is only made by the first save.
+priv fn draft_name(s: State, title: str) -> str {
+    let base = storage.title_name(title)
+    let number: u64 = 1
+    while taken(s, "${storage.numbered(base, number)}.bnotes") { number += 1 }
+    "${storage.numbered(base, number)}.bnotes"
+}
+
+/// The open notebook got another filename. An open menu or delete warning means the same notebook.
+priv fn renamed(mut s: State, name: str) {
+    if s.org.doomed is .Some(file) && file == s.file { s.org.doomed = .Some(name.clone()) }
+    if s.org.menu is .Some(menu) && menu.file == s.file {
+        s.org.menu = .Some(FileMenu { file: name.clone(), x: menu.x, y: menu.y })
+    }
+    s.file = name.clone()
+}
+
+/// After a title edit, give the file the matching name. If that fails, the old name still works.
+priv fn follow_title(mut s: State) needs { std.sys.Fs } {
+    if !s.retitled { return }
+    s.retitled = false
+    let old = s.file.clone()
+    let base = storage.title_name(s.book.title)
+    let number: u64 = 1
+    loop {
+        let name = storage.relative(storage.workspace(old), "${storage.numbered(base, number)}.bnotes")
+        if name == old { return }
+        let same = std.text.lower(name) == std.text.lower(old)
+        let path = std.path.join(s.folder, name)
+        // Skip a leftover backup too. It may be the only copy of another notebook.
+        let used = !same && (taken(s, name) || (std.sys.Fs.exists(path) ?? { return }) || (std.sys.Fs.exists("$path.bak") ?? { return }))
+        if !used {
+            if !s.create_needed { storage.move_notebook(s.folder, old, name) ?? { return } }
+            renamed(mut s, name)
+            return
+        }
+        number += 1
+    }
 }
 
 /// A suggestion is not a file identity. A newly discovered file may already own
 /// that name, even when the unsaved draft is parked in another tab.
 priv fn refresh_library(mut s: State) needs { std.sys.Fs } {
     s.org.library = storage.scan(s.folder)
-    if s.create_needed && s.org.library.files.contains(s.file) { s.file = draft_name(s) }
+    if s.create_needed && s.org.library.files.contains(s.file) {
+        let name = draft_name(s, s.book.title)
+        renamed(mut s, name)
+    }
     for i in 0..s.tabs.len() {
         if s.tabs[i].create_needed && s.org.library.files.contains(s.tabs[i].file) {
-            let name = draft_name(s)
+            let name = draft_name(s, s.tabs[i].book.title)
             s.tabs[i].file = move name
         }
     }
@@ -94,15 +140,22 @@ priv fn refresh_library(mut s: State) needs { std.sys.Fs } {
 
 priv fn new_tab(mut s: State, move book: notebook.Notebook) needs { std.sys.Fs } {
     if s.dirty && !save(mut s) { return }
-    let file = draft_name(s)
+    let file = draft_name(s, book.title)
     let index = s.tabs.len() + 1
     activate(mut s, index, Tab { book: move book, file: move file, trusted: true, create_needed: true }, false)
 }
 
-priv fn open_file(mut s: State, i: u64) needs { std.sys.Fs } {
-    if i >= s.org.library.files.len() { return }
-    let file = s.org.library.files[i].clone()
-    open_path(mut s, file)
+/// A lesson that is already open keeps its tab and the work in it.
+priv fn open_lesson(mut s: State, index: u64) needs { std.sys.Fs } {
+    let book = notebook.lesson(index)
+    if s.book.lesson_number == book.lesson_number { s.status = "This lesson is already open"; return }
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].book.lesson_number == book.lesson_number {
+            switch_tab(mut s, if i < s.current { i } else { i + 1 }, false)
+            return
+        }
+    }
+    new_tab(mut s, move book)
 }
 
 priv fn open_path(mut s: State, path: str) needs { std.sys.Fs } {
@@ -117,27 +170,42 @@ priv fn open_path(mut s: State, path: str) needs { std.sys.Fs } {
     activate(mut s, index, Tab { book: move book, file: move file, backup_needed: true }, false)
 }
 
-priv fn tab_name(title: str, file: str) -> str {
-    if title.is_empty() || title == "Untitled" { storage.stem(file) } else { title.clone() }
+/// The sidebar shows the same name.
+priv fn tab_name(s: State, index: u64) -> str {
+    storage.stem(if index == s.current { s.file } else { s.tabs[parked(s, index)].file })
+}
+
+/// The first visible tab. The last page is filled up, so opening one more tab doesn't hide the rest.
+priv fn first_tab(current: u64, total: u64, capacity: u64) -> u64 {
+    std.num.min(current / capacity * capacity, total - std.num.min(total, capacity))
+}
+
+test "the open tab is always visible and the strip stays full" {
+    assert first_tab(4, 5, 4) == 1 && first_tab(0, 5, 4) == 0 && first_tab(2, 3, 4) == 0
+    for total in 1..12 {
+        for capacity in 1..6 {
+            for current in 0..total {
+                let start = first_tab(current, total, capacity)
+                let end = std.num.min(start + capacity, total)
+                assert start <= current && current < end && end - start == std.num.min(total, capacity)
+            }
+        }
+    }
 }
 
 priv fn tab_strip(s: State, mut v: ui.View<Msg>) {
     let capacity = std.num.max(1u64, (std.num.max(0.0, work_width(s, v.width()) - 340.0) / 178.0).to_u64())
-    let start = s.current / capacity * capacity
+    let start = first_tab(s.current, s.tabs.len() + 1, capacity)
     let end = std.num.min(start + capacity, s.tabs.len() + 1)
     v.row("tabs", ui.Box { gap: 5.0, align: .Center }) { mut v =>
         if start > 0 { action(mut v, "previous", "‹", .Tab(start - 1)) }
         for i in start..end {
             let active = s.current == i
-            let name = if active { tab_name(s.book.title, s.file) } else {
-                let tab = s.tabs[parked(s, i)]
-                tab_name(tab.book.title, tab.file)
-            }
             let ink = if active { grey(241) } else { grey(175) }
             let bg = if active { grey(38) } else { grey(23) }
             let style = v.style(ui.Style { bg: .Some(bg), radius: 4.0, ..text(12.0, ui.FACE_SEMIBOLD, ink) })
             v.row("tab-$i", ui.Box { w: .Fixed(172.0), align: .Center, style }) { mut v =>
-                v.button_box("name", name, .Fill, .Fixed(26.0), style, .Tab(i))
+                v.button_box("name", tab_name(s, i), .Fill, .Fixed(26.0), style, .Tab(i))
                 action(mut v, "close", "×", .CloseTab(i))
             }
         }
@@ -156,18 +224,18 @@ test "tabs preserve editor history and notebook identity across switching, savin
         s.dirty = true
         new_tab(mut s, notebook.lesson(0))
         new_tab(mut s, notebook.lesson(1))
-        assert s.tabs.len() == 2 && s.current == 2 && s.file == "Notes 3.bnotes"
-        open_file(mut s, 0)
+        assert s.tabs.len() == 2 && s.current == 2 && s.file == "02 Variables.bnotes"
+        open_path(mut s, "First steps.bnotes")
         assert s.tabs.len() == 2 && s.current == 0 && s.selected == 2
         assert s.trusted && s.book.cells[2].source.starts_with("new")
         s.buffers[0].history(false)
         assert s.buffers[0].doc.text() == "double(21)"
         switch_tab(mut s, 0, true)
         assert s.book.lesson_number == 1
-        open_file(mut s, 0)
+        open_path(mut s, "First steps.bnotes")
         assert !s.trusted && s.backup_needed
         switch_tab(mut s, 0, true)
-        assert s.current == 1 && s.file == "Notes 1.bnotes"
+        assert s.current == 1 && s.file == "First steps.bnotes"
         switch_tab(mut s, 0, false)
         assert s.trusted && s.book.lesson_number == 2
         switch_tab(mut s, 1, false)

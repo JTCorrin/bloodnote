@@ -99,6 +99,7 @@ jobs:
             ${{ runner.temp }}/reference.png
             ${{ runner.temp }}/collapsed.png
             ${{ runner.temp }}/find.png
+            ${{ runner.temp }}/titled.png
             ${{ runner.temp }}/inspect.png
             ${{ runner.temp }}/table.png
             ${{ runner.temp }}/workspace*.png

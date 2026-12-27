@@ -11,7 +11,7 @@ test "two windows starting together never overwrite each other's notebook" {
         a.book.title = "From A"
         b.book.title = "From B"
         assert save(mut a) && save(mut b)
-        assert a.file == "Notes 1.bnotes" && b.file == "Notes 2.bnotes"
+        assert a.file == "First steps.bnotes" && b.file == "From B.bnotes"
         // Later saves stay with the file each window created.
         assert save(mut a) && save(mut b)
         assert storage.load(std.path.join(root, a.file))?.title == "From A"
@@ -34,7 +34,7 @@ test "renaming an unsaved notebook leaves another window's file alone" {
         apply_name(mut b)
         assert b.file == "Mine.bnotes"
         assert storage.load(std.path.join(root, "Mine.bnotes"))?.title == "From B"
-        assert storage.load(std.path.join(root, "Notes 1.bnotes"))?.title == "From A"
+        assert storage.load(std.path.join(root, "First steps.bnotes"))?.title == "From A"
     }
 }
 

@@ -20,7 +20,7 @@ priv fn workspace_files(s: State, space: str, mut v: ui.View<Msg>) {
     let files = s.org.library.files
     for i in 0..files.len() {
         if storage.workspace(files[i]) == space {
-            file_row(s, "file-$i", files[i], .Open(i), mut v)
+            file_row(s, "file-$i", files[i], .Open(files[i].clone()), mut v)
         }
     }
     if !files.contains(s.file) && storage.workspace(s.file) == space {

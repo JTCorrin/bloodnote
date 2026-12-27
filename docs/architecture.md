@@ -107,7 +107,12 @@ No server starts when you launch Bloodnote.
 [Tabs](../apps/desktop/tabs.blood) hold the inactive notebooks. Switching saves
 pending changes and moves the book, editor buffers, selection and trust state
 together. A new generation of UI keys prevents events for the outgoing document
-from editing the next one.
+from editing the next one. A tab and the sidebar both show the filename.
+
+A new notebook gets its filename from its title, and the file follows later title
+edits at the next save. `named_after` in [storage](../pkg/storage/library.blood)
+decides whether Bloodnote chose the current name. A name typed into **Rename** stays.
+A lesson that is already open is shown again instead of opening a second copy.
 
 [Find](../apps/desktop/find.blood) searches the original UTF-8 bytes and records
 the cell, offset and logical line. A source jump selects that range in the existing

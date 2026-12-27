@@ -95,6 +95,13 @@ priv fn apply_name(mut s: State) needs { std.sys.Fs } {
 }
 
 priv fn move_file(mut s: State, file: str, space: str) needs { std.sys.Fs } {
+    // Saving a new title renames the file, so finish that before working out the destination.
+    if file == s.file && s.retitled {
+        if !save(mut s) { return }
+        let now = s.file.clone()
+        change_path(mut s, now, space, storage.leaf(now))
+        return
+    }
     change_path(mut s, file, space, storage.leaf(file))
 }
 
@@ -172,7 +179,7 @@ test "renaming a draft refuses collisions and keeps a custom title separate from
         s.org.panel = .Some(.Rename)
         s.org.draft = "Tables"
         apply_name(mut s)
-        assert s.file == "Tables.bnotes" && tab_name(s.book.title, s.file) == "Tables"
+        assert s.file == "Tables.bnotes" && s.book.title == "Untitled"
         assert storage.load(std.path.join(root, s.file))?.title == "Untitled"
         new_tab(mut s, notebook.starter())
         let before = s.file.clone()
@@ -184,7 +191,7 @@ test "renaming a draft refuses collisions and keeps a custom title separate from
         }
         s.org.draft = "Basics"
         apply_name(mut s)
-        assert s.file == "Basics.bnotes" && tab_name(s.book.title, s.file) == "First steps"
+        assert s.file == "Basics.bnotes" && s.book.title == "First steps"
         assert storage.load(std.path.join(root, "Tables.bnotes"))?.title == "Untitled"
     }
 }

@@ -13,7 +13,7 @@ priv enum Msg {
     Tab { index: u64 }, CloseTab { index: u64 },
     Organize { action: LibraryAction }, Draft { name: str }, ApplyName, ClosePanel,
     MoveTo { space: str }, ToggleSpace { space: str }, DragFile { file: str, event: ui.DragEvent },
-    Open { index: u64 }, Title { text: str }, Insert { at: u64, kind: notebook.Kind },
+    Open { file: str }, Title { text: str }, Insert { at: u64, kind: notebook.Kind },
     Delete { index: u64 }, Restore, Up { index: u64 }, Down { index: u64 },
     RenderMarkdown { id: u64 }, Copy { index: u64, output: bool },
     Input { id: u64, ev: ui.InputEvent, advance: f32, width: u64 },
@@ -53,6 +53,8 @@ priv struct State {
     backup_needed: bool = false
     // The filename is only a suggestion until the first save creates it.
     create_needed: bool = false
+    // The title changed, and the filename came from the old one.
+    retitled: bool = false
     // Closing the window stopped because the notebook could not be saved.
     leaving: bool = false
     confirm: Option<u64> = .None
@@ -101,8 +103,9 @@ priv fn save(mut s: State) -> bool needs { std.sys.Fs } {
 
 /// Another window may have used the suggested name since it was chosen.
 priv fn create(mut s: State) -> bool needs { std.sys.Fs } {
-    let id: u64 = 1
     let suggested = s.file.clone()
+    let base = storage.title_name(s.book.title)
+    let number: u64 = 0
     loop {
         let made = storage.create(std.path.join(s.folder, s.file), s.book) ?? {
             s.status = "Save failed. Check folder permissions."
@@ -110,9 +113,10 @@ priv fn create(mut s: State) -> bool needs { std.sys.Fs } {
         }
         if made { break }
         // Only count upwards, so an unreadable folder cannot repeat a name forever.
-        while s.org.library.files.contains("Notes $id.bnotes") || tab_for(s, "Notes $id.bnotes").is_some() { id += 1 }
-        s.file = "Notes $id.bnotes"
-        id += 1
+        number += 1
+        while taken(s, "${storage.numbered(base, number)}.bnotes") { number += 1 }
+        let name = "${storage.numbered(base, number)}.bnotes"
+        renamed(mut s, name)
     }
     s.create_needed = false
     s.status = if s.file == suggested { "Saved" } else { "$suggested was taken. Saved as ${s.file}" }
@@ -120,12 +124,13 @@ priv fn create(mut s: State) -> bool needs { std.sys.Fs } {
 }
 
 priv fn persist(mut s: State) -> bool needs { std.sys.Fs } {
-    let path = std.path.join(s.folder, s.file)
     // The folder may have been moved or deleted while the notebook was open.
-    std.sys.Fs.make_dir_all(std.path.parent(path) ?? s.folder.clone()) ?? {
+    std.sys.Fs.make_dir_all(std.path.parent(std.path.join(s.folder, s.file)) ?? s.folder.clone()) ?? {
         s.status = "Save failed. Check folder permissions."
         return false
     }
+    follow_title(mut s)
+    let path = std.path.join(s.folder, s.file)
     if s.create_needed { return create(mut s) }
     if s.backup_needed {
         storage.backup(path) ?? {
@@ -153,13 +158,13 @@ priv fn fresh(folder: str, scratch: str) -> State needs { std.sys.Fs } {
     let library = storage.scan(folder)
     let lessons: Vec<str> = []
     for i in 0..notebook.LESSONS { lessons.push(notebook.lesson(i).title.clone()) }
-    let id = library.files.len() + 1
-    while library.files.contains("Notes $id.bnotes") { id += 1 }
-    State {
+    let s = State {
         book: notebook.starter(), folder: folder.clone(), scratch: scratch.clone(),
-        file: "Notes $id.bnotes", org: Organizer { library: move library }, lessons: move lessons, trusted: true,
+        file: "", org: Organizer { library: move library }, lessons: move lessons, trusted: true,
         create_needed: true,
     }
+    s.file = draft_name(s, s.book.title)
+    move s
 }
 
 priv fn launch(mut s: State, mut jobs: Vec<compiler.Job>, index: u64)
@@ -436,15 +441,15 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         }
         .Tab(index) => { switch_tab(mut s, index, false); return }
         .CloseTab(index) => { switch_tab(mut s, index, true); return }
-        .Learn(index) => { new_tab(mut s, notebook.lesson(index)); return }
+        .Learn(index) => { open_lesson(mut s, index); return }
         .New => {
             let book = notebook.Notebook { title: "Untitled" }
             book.append(.Code, "")
             new_tab(mut s, move book)
             return
         }
-        .Open(i) => { open_file(mut s, i); return }
-        .Title(text) => s.book.title = move text
+        .Open(file) => { open_path(mut s, file); return }
+        .Title(text) => retitle(mut s, text)
         .RenderMarkdown(id) => {
             if s.focused == id { s.focused = 0 }
             return
@@ -463,6 +468,20 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         }
     }
     edited(mut s)
+}
+
+priv fn retitle(mut s: State, title: str) {
+    if storage.named_after(s.file, s.book.title) { s.retitled = true }
+    s.book.title = title.clone()
+}
+
+/// A text field sends its whole new value. Two keys can arrive before the queue is
+/// handled, so the second has to find the first already in place.
+priv fn keep_typing(mut s: State, msg: Msg) {
+    if msg is .Title(text) { retitle(mut s, text); edited(mut s) }
+    if msg is .Draft(text) { s.org.draft = text.clone() }
+    if msg is .FindText(text) { s.find_text = text.clone() }
+    if msg is .Search(text) { s.query = text.clone() }
 }
 
 priv fn edited(mut s: State) {
@@ -631,6 +650,7 @@ priv fn receive(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         cmds.focus(target)
         return
     }
+    keep_typing(mut s, msg)
     s.messages.push(move msg)
 }
 
