@@ -30,6 +30,10 @@ one keypress. The stable cell ID connects an editor to its source after reorderi
 A successful document edit increments the revision. The controller copies the new source into
 `Notebook.edit` only when that revision changes. Merely moving a caret cannot invalidate output.
 
+The **Copy error** button sends a `Copy` message. The controller reads the stored
+result through `copy_text` and writes it to the system clipboard. Only the view uses
+`editor.first_rows` to limit the preview. Copying leaves the notebook untouched.
+
 [Source rendering](../apps/desktop/source.blood) feeds logical lines into Blood's `syntax`
 lexer. Visual rows are ranges into that original source. Long lines wrap without changing
 line numbers in compiler diagnostics. The Markdown preview uses `md.parse_events` and
@@ -44,6 +48,11 @@ system clipboard test in `scripts/preview.sh`.
 [Notebook](../pkg/notebook/notebook.blood) is the central resource. Its methods
 manage cell identity, order, source and output validity. The package has no host
 capabilities. [Lessons](../pkg/notebook/lessons.blood) use those same methods.
+
+For a function pasted into an Expression or Code cell, the view offers **Use Definitions**.
+The controller calls `Notebook.use_definitions` only when you choose it. The cell keeps its
+ID, source and editing history. Its previous result is cleared and later results become
+stale because their next run will include the new declaration.
 
 **Try it.** Change a Markdown cell and observe which results stay fresh.
 Then edit a definition. Follow the difference through `Notebook.edit` and `invalidate`.

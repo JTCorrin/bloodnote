@@ -7,7 +7,7 @@ Write a function, run an expression against it, then turn an assumption into a t
 
 ## Try the preview
 
-Download the archive for your machine from [Releases](https://github.com/JTCorrin/blood-notes/releases).
+Download the archive for your machine from [Releases](https://github.com/JTCorrin/bloodnote/releases).
 Both builds include Blood 0.0.25 and its standard library. The compiler also needs a system C toolchain.
 
 - **Apple Silicon, macOS 15+** — Install Xcode Command Line Tools 16.3 or later (`xcode-select --install`). Unzip and move Blood Notes to Applications. Preview builds are ad hoc signed and have no Apple notarization. macOS may block them. See [Apple's guidance](https://support.apple.com/en-us/102445).
@@ -21,6 +21,24 @@ The app runs locally. **Only run code you trust.** Cell programs run with your a
 2. Change `x * 2` to `x * 3`. Previous results become stale. Click the drop beside the expression to see 63.
 3. Run the test again. Check the assertion and decide whether the function or the test should change.
 4. Open **06 Ownership** under Learn Blood. Each lesson opens a fresh practice copy. Edit or run it to save your copy.
+
+## Define and call a function
+
+A new notebook starts with an **Expression** cell. Paste this function and click
+**Use Definitions** to change the cell in place.
+
+```blood
+fn greet() -> str {
+    "Ready\n"
+}
+```
+
+Run the Definitions cell to check the declaration. Click **+ Expression** below,
+type `greet()` and run it to see `Ready`. Each run includes the definitions above it.
+
+If you run the declaration as an expression, Blood reports a syntax error at
+`main.blood:4:1` in an otherwise empty notebook. This is the generated file.
+Look at the cell and line shown above the compiler message to find the original source.
 
 ## Editing
 
@@ -36,6 +54,11 @@ edit the source and focus another cell to return to the preview.
 | Select the cell source | ⌘ A | Ctrl A |
 | Undo / redo | ⌘ Z / ⌘ Shift Z | Ctrl Z / Ctrl Shift Z |
 | Insert four spaces | Tab | Tab |
+
+Use **Copy source** for the whole cell or select part of the source and press ⌘ C
+on Mac or Ctrl C on Linux. **Copy error** and **Copy output** copy the full saved
+result, including text beyond the 60-row preview. Visual wrapping adds no line breaks
+to the clipboard.
 
 Paste multiline snippets directly. Copy, cut and paste use the system clipboard.
 Hold Shift while moving the cursor to extend a selection. Double-click to select a visual line.
