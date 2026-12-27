@@ -1,0 +1,25 @@
+namespace desktop
+
+@derive(Copy, Eq) priv enum Msg { Run }
+priv struct State { result: str = "Ready" }
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    v.col("page", ui.Box { pad: ui.Insets.all(24.0) }) { mut v =>
+        v.text("title", "Blood Notes", ui.StyleId.none())
+        v.text("result", s.result, ui.StyleId.none())
+        v.button("run", "Run", .Run)
+    }
+}
+
+priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg { .Run => s.result = "Ready to experiment" }
+    move cmds
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } { ui.run("Blood Notes", 1040.0, 760.0, State {}, draw, on) }
+}
+
+test "initial state" {
+    assert State {}.result == "Ready"
+}

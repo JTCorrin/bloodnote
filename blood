@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+tools="$(cd "$(dirname "$0")" && pwd)/.tools"
+export PATH="$tools/blood:$tools/llvm/bin:$PATH"
+# Blood keeps the compiler cache outside the checkout.
+export BLOOD_CACHE_DIR="${BLOOD_CACHE_DIR:-${TMPDIR:-/tmp}/blood-notes-$(id -u)}"
+if [ -d "$tools/src" ]; then export BLOOD_PKG_OFFICIAL_REPO="$tools/src"; fi
+exec "$tools/blood/blood" "$@"

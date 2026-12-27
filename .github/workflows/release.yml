@@ -1,0 +1,79 @@
+name: Native builds
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: macos-arm64
+          - os: ubuntu-24.04
+            target: linux-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Linux renderer
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 lld-19 libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig1-dev patchelf
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          curl -fsSL --retry 3 https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip -o /tmp/wgpu.zip
+          echo '95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  /tmp/wgpu.zip' | sha256sum -c -
+          sudo unzip -o /tmp/wgpu.zip 'include/*' 'lib/libwgpu_native.so' -d /usr/local
+          sudo ldconfig
+      - name: Install pinned Blood
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive=blood-0.0.25-${{ matrix.target }}.tar.gz
+          gh release download v0.0.25 -R anomalyco/blood -p "$archive" -p SHA256SUMS.txt -D "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          grep "  $archive$" SHA256SUMS.txt | shasum -a 256 -c -
+          mkdir toolchain
+          tar xzf "$archive" -C toolchain
+          echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
+      - name: Test and build
+        run: |
+          blood --version
+          blood pkg fetch
+          blood test
+          blood check
+          blood lint
+          blood build desktop.main -o "$RUNNER_TEMP/blood-notes"
+      - name: Package
+        run: bash scripts/package.sh "${{ matrix.target }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+          compression-level: 0
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum Blood-Notes-* > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" Blood-Notes-* SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --prerelease
