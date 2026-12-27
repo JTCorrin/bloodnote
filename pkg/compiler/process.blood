@@ -1,0 +1,85 @@
+namespace compiler
+
+pub struct Job {
+    pub child: std.sys.IoChild
+    pub started: u64
+    pub bytes: std.bytes.Bytes
+    pub plan: execution.Plan
+}
+
+pub fn binary() -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let exe = std.sys.Process.self_path() ?? ""
+    let dir = std.path.parent(exe) ?? "."
+    for rel in ["../Resources/toolchain/blood", "toolchain/blood"] {
+        let path = std.path.join(dir, rel)
+        if std.sys.Fs.exists(path) ?? false { return path }
+    }
+    std.sys.Env.var("BLOOD_BIN") ?? "blood"
+}
+
+pub fn start(dir: str, move plan: execution.Plan) -> Job
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    // Keep parent Git checkout discovery out of the scratch package.
+    std.sys.Fs.make_dir_all(std.path.join(dir, ".git"))?
+    std.sys.write_text(std.path.join(dir, "package.blood"), "Package { name: \"scratch\" }\n")?
+    std.sys.write_text(std.path.join(dir, "main.blood"), plan.source)?
+    let cmd = std.sys.command(binary())
+    cmd.cwd = dir.clone()
+    cmd.args = [plan.verb.clone(), "--no-color"]
+    if plan.verb == "run" { cmd.args.push("scratch.main") }
+    if plan.verb == "test" { cmd.args.push("--show-output") }
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stderr = .MergeStdout
+    let child = std.sys.spawn_io(cmd, opts)?
+    child.close_stdin()
+    Job { child: move child, started: std.perf.now_ns(), bytes: std.bytes.Bytes.new(), plan: move plan }
+}
+
+pub fn stop(mut pending: Vec<Job>) needs { std.sys.Process } {
+    while !pending.is_empty() {
+        let job = pending.pop_linear() ?? { return }
+        std.sys.IoChild.abort(move job.child)
+    }
+}
+
+pub fn poll(mut pending: Vec<Job>) -> Option<notebook.Output> needs { std.sys.Process } {
+    let job = pending.pop_linear() ?? { return .None }
+    let elapsed = (std.perf.now_ns() - job.started) / 1000000
+    let eof = false
+    for _ in 0..8 {
+        if (job.child.read_stdout_within(mut job.bytes, 0) ?? 1) == 0 {
+            eof = true
+            break
+        }
+    }
+    if elapsed > 60000 || job.bytes.len() > 262144 {
+        std.sys.IoChild.abort(move job.child)
+        return .Some(notebook.Output { text: "Stopped at 60 seconds or 256 KiB output.", ok: false, elapsed_ms: elapsed })
+    }
+    if eof && (job.child.try_wait() ?? .None).is_some() {
+        let status = std.sys.IoChild.wait(move job.child) ?? .Unknown
+        let text = job.bytes.to_str() ?? "Output is not UTF-8"
+        let hint = execution.location(job.plan, text)
+        if !hint.is_empty() { text = "$hint\n$text" }
+        return .Some(notebook.Output { text: move text, ok: status is .Code(0), elapsed_ms: elapsed })
+    }
+    pending.push_linear(move job)
+    .None
+}
+
+test "run the starter expression with the real compiler" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("blood-notes-test")?
+        defer dir.close_quiet()
+        let jobs = Vec.new_linear<Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        jobs.push_linear(start(dir.path(), execution.plan(notebook.starter(), 2))?)
+        loop {
+            if poll(mut jobs) is .Some(out) {
+                dbg(out.text.clone())
+                assert out.ok && out.text.trim() == "42"
+                break
+            }
+        }
+    }
+}

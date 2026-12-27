@@ -1,0 +1,1 @@
+Package { name: "compiler", deps: [Dep { name: "notebook" }, Dep { name: "execution" }] }
