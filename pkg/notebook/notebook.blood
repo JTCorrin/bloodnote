@@ -1,0 +1,96 @@
+namespace notebook
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Kind { Markdown, Definitions, Expression, Code, Test }
+
+@derive(std.Json)
+pub struct Output {
+    pub text: str
+    pub ok: bool
+    pub elapsed_ms: u64
+    pub stale: bool = false
+}
+
+@derive(std.Json)
+pub struct Cell {
+    pub id: u64
+    pub kind: Kind
+    pub source: str
+    pub output: Option<Output> = .None
+}
+
+@derive(std.Json)
+pub struct Notebook {
+    pub format_version: u64 = 1
+    pub title: str
+    pub blood_version: str = "0.0.25"
+    pub cells: Vec<Cell> = []
+    pub next_id: u64 = 1
+}
+
+pub fn Notebook.valid(n: Notebook) -> bool {
+    if n.format_version != 1 || n.next_id == 0 { return false }
+    let ids: Set<u64> = Set.new()
+    for c in n.cells {
+        if c.id == 0 || c.id >= n.next_id || !ids.insert(c.id) { return false }
+    }
+    true
+}
+
+pub fn Notebook.append(mut n: Notebook, kind: Kind, source: str) {
+    n.cells.push(Cell { id: n.next_id, kind, source: source.clone() })
+    n.next_id += 1
+}
+
+priv fn invalidate(mut n: Notebook, start: u64, downstream: bool) {
+    for i in start..n.cells.len() {
+        if i > start && !downstream { break }
+        if n.cells[i].output.clone() is .Some(out) {
+            n.cells[i].output = .Some(Output { stale: true, ..out.clone() })
+        }
+    }
+}
+
+pub fn Notebook.edit(mut n: Notebook, i: u64, move source: str) {
+    if n.cells[i].source == source { return }
+    n.cells[i].source = move source
+    let shared = n.cells[i].kind == .Definitions
+    invalidate(mut n, i, shared)
+}
+
+pub fn Notebook.delete(mut n: Notebook, i: u64) {
+    if i >= n.cells.len() { return }
+    let old = n.cells.remove(i) ?? { return }
+    if old.kind == .Definitions { invalidate(mut n, i, true) }
+}
+
+pub fn Notebook.swap(mut n: Notebook, a: u64, b: u64) {
+    if a >= n.cells.len() || b >= n.cells.len() { return }
+    n.cells.swap(a, b)
+    if n.cells[a].kind == .Definitions || n.cells[b].kind == .Definitions {
+        invalidate(mut n, std.num.min(a, b), true)
+    }
+}
+
+pub fn starter() -> Notebook {
+    let n = Notebook { title: "First steps" }
+    n.append(.Markdown, "# Functions and values\nChange the multiplier, then run the expression again.")
+    n.append(.Definitions, "pub fn double(x: u64) -> u64 { x * 2 }")
+    n.append(.Expression, "double(21)")
+    n.append(.Test, "test \"double a number\" { assert double(21) == 42 }")
+    n
+}
+
+test "definition edits preserve stale results" {
+    let n = starter()
+    n.cells[2].output = .Some(Output { text: "42", ok: true, elapsed_ms: 10 })
+    n.edit(0, "Notes")
+    assert n.cells[2].output is .Some(a) && !a.stale
+    n.edit(1, "new")
+    assert n.cells[2].output is .Some(b) && b.stale
+    n.swap(1, 2)
+    assert n.cells[1].id == 3
+    n.delete(2)
+    n.append(.Code, "")
+    assert n.cells[3].id == 5 && n.valid()
+}
