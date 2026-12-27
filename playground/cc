@@ -1,0 +1,5 @@
+#!/bin/sh
+# Blood clears CPATH. Only the trusted, bundled UI host needs wgpu headers.
+set -eu
+dir=$(dirname "$0")
+exec clang -DUI_LINUX_HAS_WGPU=1 -I"$dir/include" -L"$dir/.." -Wl,-rpath,"$dir/.." "$@"

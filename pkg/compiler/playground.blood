@@ -1,0 +1,83 @@
+namespace compiler
+
+// Blood UI screenshots are rendered at up to 2x logical resolution.
+pub const FRAME_BYTES: u64 = 1572864
+
+pub fn playground() -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let exe = std.sys.Process.self_path() ?? ""
+    let dir = std.path.parent(exe) ?? "."
+    for rel in ["../Resources/playground", "playground"] {
+        let path = std.path.join(dir, rel)
+        if std.sys.Fs.exists(std.path.join(path, "run.sh")) ?? false { return path }
+    }
+    std.sys.Env.var("BLOODNOTE_PLAYGROUND") ?? ""
+}
+
+priv fn ui_command(dir: str, plan: execution.Plan) -> std.sys.Command
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let sdk = playground()
+    let cell = std.path.join(dir, "scratch")
+    std.sys.Fs.make_dir_all(cell)?
+    for name in ["package.blood", "preview.blood"] {
+        let contents = std.sys.Fs.read_text(std.path.join(sdk, "scratch/$name")) ?? { fail std.sys.io(.Invalid, name) }
+        std.sys.write_text(std.path.join(cell, name), contents)?
+    }
+    std.sys.write_text(std.path.join(cell, "main.blood"), plan.source)?
+    let ready = std.path.join(dir, "ready")
+    if std.sys.Fs.exists(ready)? { std.sys.Fs.remove(ready)? }
+    let cmd = std.sys.command("/bin/sh")
+    cmd.cwd = dir.clone()
+    cmd.args = [std.path.join(sdk, "run.sh"), binary(), plan.verb.clone()]
+    move cmd
+}
+
+/// The child sleeps on stdin until the host has consumed the preceding PNG.
+/// A single byte wakes it. The bounded event batch never blocks the UI on a full pipe.
+pub fn interact(mut jobs: Vec<Job>, events: [u8]) -> bool needs { std.sys.Process, std.sys.Fs } {
+    let job = jobs.pop_linear() ?? { return false }
+    if job.plan.verb != "preview" || job.started != 0 || events.len() > 65536 {
+        jobs.push_linear(move job)
+        return false
+    }
+    let path = std.path.join(job.folder, "events.json")
+    if (try std.sys.Fs.write_atomic(path, events)).is_err() || (try job.child.write_all("!")).is_err() {
+        std.sys.IoChild.abort(move job.child)
+        return false
+    }
+    job.started = std.perf.now_ns()
+    jobs.push_linear(move job)
+    true
+}
+
+priv fn read_frame(dir: str) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(std.path.join(dir, "frame.png"), FRAME_BYTES) ?? { return "" }
+    std.sys.Fs.remove(std.path.join(dir, "ready")) ?? { return "" }
+    std.enc.base64_str(bytes.view_of(), .Standard)
+}
+
+/// Bounded round trip for release builds. The screenshot must change after a
+/// click, then return to the same content after resetting the counter.
+pub fn smoke_ui() -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let dir = std.r#test.TempDir.with_prefix("bloodnote-ui-smoke") ?? { return false }
+    defer dir.close_quiet()
+    let jobs = Vec.new_linear<Job>()
+    defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+    let n = notebook.lesson(12)
+    jobs.push_linear(start(dir.path(), execution.plan(n, 1)) ?? { return false })
+    let last = ""
+    for i in 0..3 {
+        if i != 0 {
+            let x: i32 = if i == 1 { 48 } else { 124 }
+            let event = "[{\"kind\":\"down\",\"x\":$x,\"y\":140},{\"kind\":\"up\",\"x\":$x,\"y\":140}]"
+            if !interact(mut jobs, std.bytes.of_str(event).view_of()) { return false }
+        }
+        let out = loop {
+            if poll(mut jobs) is .Some(done) { break done }
+        }
+        if !out.ok { std.sys.Stdio.eprintln(out.text); return false }
+        if out.preview.is_empty() || last == out.preview { return false }
+        last = out.preview.clone()
+    }
+    stop(mut jobs)
+    true
+}

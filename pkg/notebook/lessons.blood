@@ -1,6 +1,6 @@
 namespace notebook
 
-pub const LESSONS: u64 = 12
+pub const LESSONS: u64 = 13
 
 /// Each lesson is a fresh, editable notebook. Opening it never rewrites an earlier exercise.
 pub fn lesson(index: u64) -> Notebook {
@@ -65,6 +65,11 @@ pub fn lesson(index: u64) -> Notebook {
             n.append(.Code, "button(false)")
             n.append(.Code, "button(true)")
         }
+        12 => {
+            n.title = "13  UI playground"
+            n.append(.Markdown, "# A live counter\nRun the cell and choose Expand. Type your name, click Add one, then edit the label or padding and rerun.")
+            n.append(.Code, "struct Counter { count: u64 = 0, name: str = \"Blood\" }\nenum Msg { Add, Reset, Name { value: str } }\n\nfn draw(s: Counter, mut v: ui.View<Msg>) {\n    v.col(\"body\", ui.Box { pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>\n        v.label(\"Hello, $${s.name}!\")\n        v.field(\"name\", \"Name\", s.name, ui.FieldSpec {}) { move name => .Name(move name) }\n        v.label(\"Count $${s.count}\")\n        v.row(\"buttons\", ui.Box { gap: 10.0 }) { mut v =>\n            v.button(\"plus\", \"Add one\", .Add)\n            v.button(\"reset\", \"Reset\", .Reset)\n        }\n    }\n}\nfn update(mut s: Counter, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {\n    match move msg {\n        .Add => s.count += 1\n        .Reset => s.count = 0\n        .Name(value) => s.name = move value\n    }\n    move cmds\n}\n\npreview(Counter {}, draw, update)")
+        }
         _ => {
             n.title = "12  Inside Bloodnote"
             n.append(.Markdown, "# Model, View, Update\nThe view sends a message. The controller matches it and changes the model.")
@@ -106,6 +111,7 @@ pub fn hint(number: u64) -> str {
         9 => "Compute the left side of == first. Does it match the expected value?"
         10 => "Compare the two delays. The branch with the shorter delay supplies the result."
         11 => "Trace which branch of if runs for each value of the running flag."
+        13 => "Draw reads the model. Update receives messages. Try changing .Add to increment by 2."
         12 => "Run sets busy to true. Cancel must clear it before the last assertion."
         _ => ""
     }

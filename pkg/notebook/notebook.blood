@@ -10,6 +10,8 @@ pub struct Output {
     pub ok: bool
     pub elapsed_ms: u64
     pub stale: bool = false
+    /// A bounded, inert PNG. Never contains live state or executable callbacks.
+    pub preview: str = ""
 }
 
 @derive(std.Json)

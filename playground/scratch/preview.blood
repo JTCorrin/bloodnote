@@ -1,0 +1,67 @@
+namespace scratch
+
+// One input batch per frame. The parent acknowledges a captured frame before
+// allowing the next one, so even a fast sequence of keys can't tear a snapshot.
+@derive(std.Json)
+priv struct BloodnoteEvent {
+    kind: str
+    x: f32 = 0.0
+    y: f32 = 0.0
+    text: str = ""
+    shift: bool = false
+    cmd: bool = false
+}
+
+priv fn bloodnote_input(e: BloodnoteEvent) -> ui.Input {
+    let key: ui.KeyIn = match e.kind {
+        "down" => return .Down { x: e.x, y: e.y }
+        "up" => return .Up { x: e.x, y: e.y }
+        "move" => return .Move { x: e.x, y: e.y }
+        "text" => return .Commit { text: e.text.clone() }
+        "cancel" => return .Cancel
+        "left" => .Left
+        "right" => .Right
+        "above" => .Up
+        "below" => .Down
+        "backspace" => .Backspace
+        "delete" => .Delete
+        "enter" => .Enter
+        "tab" => .Tab
+        "space" => .Space
+        "home" => .Home
+        "end" => .End
+        "all" => .Char('a')
+        _ => return .Cancel
+    }
+    .Key { key, mods: ui.Mods { shift: e.shift, cmd: e.cmd } }
+}
+
+fn preview<A, M: std.Clone + std.Storable>(
+    move state: A,
+    draw: |A, mut ui.View<M>| -> () from { draw },
+    update: |mut A, move M, move ui.Cmds<M>| -> ui.Cmds<M> from { update },
+) needs { std.sys.Stdio, std.sys.Fs, ui.WindowHost } {
+    let w = ui.Window.open(400.0, 220.0, "Bloodnote preview", .Dark, .Headless)
+    if !w.is_open() { std.sys.Stdio.eprintln("UI could not open the offscreen renderer."); return }
+    defer w.close()
+    let scene = ui.Scene.new<M>(400.0, 220.0)
+    scene.prefer(.Instant)
+    let text = w.host_text()
+    loop {
+        scene.invalidate()
+        let kind = scene.step_host_text_with(state, mut w, text, draw)
+        let _ = w.present(mut scene, kind, true)
+        if !w.screenshot("frame.png") { std.sys.Stdio.eprintln("Cannot capture UI frame."); return }
+        std.sys.write_text("ready", "ok") ?? { return }
+        let next = std.bytes.Bytes.new()
+        if (std.sys.Stdio.read_in_max(mut next, 1) ?? 0) == 0 { return }
+        let input = std.sys.Fs.read_text("events.json") ?? { return }
+        let events = std.json.decode<Vec<BloodnoteEvent>>(input) ?? { return }
+        let i: u64 = 0
+        while i < events.len() {
+            let event = events[i]
+            i += 1
+            scene.input_with(mut state, bloodnote_input(event), draw, update)
+        }
+    }
+}
