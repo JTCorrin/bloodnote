@@ -29,6 +29,7 @@ pub fn Buffer.selected(b: Buffer) -> str {
 }
 
 pub fn Buffer.place(mut b: Buffer, at: u64, extend: bool) {
+    b.run = .Single
     b.caret = ui.doc.boundary(b.doc.text(), at, .Before)
     if !extend { b.anchor = b.caret }
 }
@@ -44,8 +45,23 @@ priv fn apply(mut b: Buffer, edit: ui.doc.Edit) -> bool {
 /// Commit one document edit. It extends the newest undo step when `joins` is set.
 priv fn commit(mut b: Buffer, move text: str, run: Run, joins: bool) {
     let range = ui.doc.Selection { anchor: b.anchor, caret: b.caret }
+    let before = b.doc.undo_len()
     if !apply(mut b, .Replace { selection: range, text: move text }) { return }
     b.redo.clear()
+    // The document can evict part of a word or clear history on a large paste.
+    // Keep only the groups whose edits are still available to undo.
+    let kept = b.doc.undo_len()
+    if kept == 0 { b.undo.clear(); b.run = .Single; return }
+    let evicted = before + 1 - kept
+    if evicted > 0 {
+        let start: u64 = 0
+        while evicted > 0 {
+            if b.undo[start] > evicted { b.undo[start] -= evicted; break }
+            evicted -= b.undo[start]
+            start += 1
+        }
+        b.undo.drop_front(start)
+    }
     if joins && !b.undo.is_empty() {
         let last = b.undo.len() - 1
         b.undo[last] += 1
@@ -251,4 +267,21 @@ test "moving the caret, pasting and erasing begin separate undo steps" {
     b.replace("!")
     b.history(true)
     assert b.doc.text() == "ab!"
+}
+
+test "word groups track history eviction and a round trip with the caret" {
+    let b = Buffer { id: 8, doc: ui.doc.Document.new("", ui.doc.HistoryLimit { edits: 3, bytes: 6 }) }
+    for ch in ["a", "b", "c", " ", "d"] { b.replace(ch) }
+    assert b.undo.len() == 2 && b.undo[0] == 2
+    b.history(false)
+    b.history(false)
+    assert b.doc.text() == "ab"
+    b.replace("too much to undo")
+    assert b.undo.is_empty()
+    b.replace("e")
+    b.navigate(80, .Left, false)
+    b.navigate(80, .Right, false)
+    b.replace("f")
+    b.history(false)
+    assert b.doc.text() == "abtoo much to undoe"
 }

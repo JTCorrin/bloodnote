@@ -73,7 +73,7 @@ priv fn save(mut s: State) -> bool needs { std.sys.Fs } {
     s.dirty = false
     s.leaving = false
     // Autosave runs often. Only a file the sidebar has not seen needs another scan.
-    if !s.org.library.files.contains(s.file) { s.org.library = storage.scan(s.folder) }
+    if !s.org.library.files.contains(s.file) { refresh_library(mut s) }
     true
 }
 
@@ -87,7 +87,6 @@ priv fn create(mut s: State) -> bool needs { std.sys.Fs } {
             return false
         }
         if made { break }
-        s.org.library = storage.scan(s.folder)
         // Only count upwards, so an unreadable folder cannot repeat a name forever.
         while s.org.library.files.contains("Notes $id.bnotes") || tab_for(s, "Notes $id.bnotes").is_some() { id += 1 }
         s.file = "Notes $id.bnotes"
@@ -233,7 +232,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             return
         }
         .Save => {
-            if save(mut s) { s.org.library = storage.scan(s.folder) }
+            if save(mut s) { refresh_library(mut s) }
             return
         }
         .Select(i) => { if i < s.book.cells.len() { s.selected = i }; return }

@@ -72,12 +72,30 @@ priv fn switch_tab(mut s: State, index: u64, close: bool) needs { std.sys.Fs } {
     activate(mut s, next, move tab, close)
 }
 
-priv fn new_tab(mut s: State, move book: notebook.Notebook) needs { std.sys.Fs } {
-    if s.dirty && !save(mut s) { return }
+priv fn draft_name(s: State) -> str {
     let id = s.org.library.files.len() + 1
     while s.org.library.files.contains("Notes $id.bnotes") || tab_for(s, "Notes $id.bnotes").is_some() { id += 1 }
+    "Notes $id.bnotes"
+}
+
+/// A suggestion is not a file identity. A newly discovered file may already own
+/// that name, even when the unsaved draft is parked in another tab.
+priv fn refresh_library(mut s: State) needs { std.sys.Fs } {
+    s.org.library = storage.scan(s.folder)
+    if s.create_needed && s.org.library.files.contains(s.file) { s.file = draft_name(s) }
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].create_needed && s.org.library.files.contains(s.tabs[i].file) {
+            let name = draft_name(s)
+            s.tabs[i].file = move name
+        }
+    }
+}
+
+priv fn new_tab(mut s: State, move book: notebook.Notebook) needs { std.sys.Fs } {
+    if s.dirty && !save(mut s) { return }
+    let file = draft_name(s)
     let index = s.tabs.len() + 1
-    activate(mut s, index, Tab { book: move book, file: "Notes $id.bnotes", trusted: true, create_needed: true }, false)
+    activate(mut s, index, Tab { book: move book, file: move file, trusted: true, create_needed: true }, false)
 }
 
 priv fn open_file(mut s: State, i: u64) needs { std.sys.Fs } {

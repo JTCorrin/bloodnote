@@ -95,3 +95,27 @@ test "closing the window is routed through the controller" {
     shell(s, mut sh)
     assert sh.items[0].close_msg.is_some()
 }
+
+test "refreshing the sidebar keeps draft paths distinct from another window's files" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-refresh")?
+        defer dir.close_quiet()
+        let root = dir.path()
+        let s = fresh(root, root)
+        new_tab(mut s, notebook.lesson(0))
+        let parked_path = s.tabs[0].file.clone()
+        let active_path = s.file.clone()
+        storage.save(std.path.join(root, parked_path), notebook.Notebook { title: "Other A" })?
+        storage.save(std.path.join(root, active_path), notebook.Notebook { title: "Other B" })?
+        s.org.draft = "Practice"
+        add_space(mut s)
+        assert tab_for(s, parked_path).is_none() && tab_for(s, active_path).is_none()
+        assert s.file != s.tabs[0].file
+        let draft = s.file.clone()
+        move_file(mut s, draft, "Practice")
+        assert storage.load(std.path.join(root, s.file))?.title == s.book.title
+        open_path(mut s, parked_path)
+        assert s.book.title == "Other A" && !s.trusted
+        assert storage.load(std.path.join(root, active_path))?.title == "Other B"
+    }
+}
