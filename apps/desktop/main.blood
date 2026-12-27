@@ -58,6 +58,7 @@ priv struct State {
     host: u64 = 0
     generation: u64 = 0
     window: Option<Window> = .None
+    observed_frame: u64 = 0
     reveal: Option<Reveal> = .None
 }
 

@@ -126,15 +126,24 @@ priv fn look(mut s: State, mut runner: ui.app.Runner<u64, Msg>, changed: bool) -
 
 /// Move a pending jump along, then follow the position it scrolled to.
 priv fn advance(mut s: State, mut scene: ui.Scene<Msg>, changed: bool) -> Step {
+    // Idle runner wakeups can return the same scene. Do not rehash every
+    // notebook source and result unless the UI advanced or a jump is pending.
+    if !changed && s.reveal.is_none() && s.window is .Some(w)
+        && w.generation == s.generation && s.observed_frame == scene.frames {
+        return Step {}
+    }
     let step = reveal(mut s, mut scene)
     let seen = observe(s, scene, step.shift)
+    s.observed_frame = scene.frames
     if follow(mut s, move seen, changed || step.shift != 0.0) { step.again = true }
     step
 }
 
 priv fn follow(mut s: State, move seen: Option<(Window, bool)>, changed: bool) -> bool {
     let .Some((window, missing)) = move seen else { return false }
-    if changed || missing || s.window.is_none() { s.window = .Some(move window) }
+    if changed || missing || !(s.window is .Some(old) && old.generation == window.generation) {
+        s.window = .Some(move window)
+    }
     missing
 }
 
@@ -246,5 +255,23 @@ test "scrolling draws every visible cell and row while most of a long notebook i
         s.focused = s.book.cells[40].id
         turn(mut part, mut shell, mut s, [])
         assert part.rect_of(source.child("row-0")).is_some()
+    }
+}
+
+test "the first frame after a tab change replaces viewport measurements even without further input" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let shell = ui.Window.headless(.Dark)
+        turn(mut scene, mut shell, mut s, [])
+        let _ = advance(mut s, mut scene, false)
+        assert s.window is .Some(before) && before.places.len() == 4
+        s.generation += 1
+        s.book = notebook.lesson(0)
+        turn(mut scene, mut shell, mut s, [])
+        let _ = advance(mut s, mut scene, false)
+        assert s.window is .Some(after) && after.generation == 1 && after.places.len() == s.book.cells.len()
+        assert s.observed_frame == scene.frames && !advance(mut s, mut scene, false).again
     }
 }
