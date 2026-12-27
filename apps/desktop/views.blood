@@ -111,6 +111,14 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                     }
                 }
             }
+            v.text("course", "LEARN BLOOD", muted)
+            v.scroll("lessons", ui.Box { h: .Fill }) { mut v =>
+                v.col("topics", ui.Box { gap: 5.0 }) { mut v =>
+                    for i in 0..s.lessons.len() {
+                        action(mut v, "lesson-$i", s.lessons[i], .Learn(i))
+                    }
+                }
+            }
             v.text("version", "Blood  0.0.25", muted)
         }
         v.col("work", ui.Box { h: .Fill, gap: 15.0, pad: ui.Insets.all(24.0) }) { mut v =>

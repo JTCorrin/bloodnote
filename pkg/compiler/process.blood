@@ -82,3 +82,26 @@ test "run the starter expression with the real compiler" {
         }
     }
 }
+
+test "run the entire learning collection" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("blood-exercises")?
+        defer dir.close_quiet()
+        let jobs = Vec.new_linear<Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        for i in 0..notebook.LESSONS {
+            let n = notebook.lesson(i)
+            for k in 0..n.cells.len() {
+                if n.cells[k].kind == .Markdown || n.cells[k].kind == .Definitions { continue }
+                jobs.push_linear(start(dir.path(), execution.plan(n, k))?)
+                loop {
+                    if poll(mut jobs) is .Some(out) {
+                        if !out.ok { dbg(n.title.clone()); dbg(out.text.clone()) }
+                        assert out.ok
+                        break
+                    }
+                }
+            }
+        }
+    }
+}

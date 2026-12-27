@@ -6,7 +6,7 @@ priv enum Msg {
     Delete { index: u64 }, Up { index: u64 }, Down { index: u64 },
     Line { cell: u64, line: u64, value: str },
     Insert { cell: u64, line: u64 }, Remove { cell: u64, line: u64 },
-    Flush { rev: u64 }
+    Learn { index: u64 }
 }
 
 priv struct State {
@@ -19,7 +19,7 @@ priv struct State {
     active: Option<u64> = .None
     all: bool = false
     tick: u64 = 0
-    revision: u64 = 0
+    lessons: Vec<str> = []
     deadline: u64 = 0
     messages: Vec<Msg> = []
     dirty: bool = false
@@ -49,11 +49,13 @@ priv fn save(mut s: State) -> bool needs { std.sys.Fs } {
 
 priv fn fresh(folder: str, scratch: str) -> State needs { std.sys.Fs } {
     let files = library(folder)
+    let lessons: Vec<str> = []
+    for i in 0..notebook.LESSONS { lessons.push(notebook.lesson(i).title.clone()) }
     let id = files.len() + 1
     while files.contains("Notes $id.bnotes") { id += 1 }
     State {
         book: notebook.starter(), folder: folder.clone(), scratch: scratch.clone(),
-        file: "Notes $id.bnotes", files: move files, trusted: true,
+        file: "Notes $id.bnotes", files: move files, lessons: move lessons, trusted: true,
     }
 }
 
@@ -72,7 +74,6 @@ priv fn launch(mut s: State, mut jobs: Vec<compiler.Job>, index: u64)
     s.status = "Running cell ${s.book.cells[i].id}"
     s.active = .Some(i)
     s.tick = 0
-
 }
 
 priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
@@ -80,10 +81,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
     if msg is .Tick {
         let .Some(i) = s.active else { return }
         s.tick += 1
-        let .Some(out) = compiler.poll(mut jobs) else {
-
-            return
-        }
+        let .Some(out) = compiler.poll(mut jobs) else { return }
         let ok = out.ok
         s.book.cells[i].output = .Some(move out)
         s.active = .None
@@ -91,10 +89,6 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         if !save(mut s) { s.all = false; return }
         s.status = if ok { "Finished" } else { "Check the output below" }
         if ok && s.all { launch(mut s, mut jobs, i + 1) } else { s.all = false }
-        return
-    }
-    if msg is .Flush(rev) {
-        if rev == s.revision && s.dirty { let _ = save(mut s) }
         return
     }
     if s.active.is_some() {
@@ -106,8 +100,9 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         }
         return
     }
+    if s.confirm.is_some() && !(msg is .Confirm | .Dismiss | .Cancel) { return }
     match move msg {
-        .Tick | .Flush(_) => return
+        .Tick => return
         .Save => { let _ = save(mut s); return }
         .Run(i) => { s.all = false; launch(mut s, mut jobs, i); return }
         .All => { s.all = true; launch(mut s, mut jobs, 0); return }
@@ -119,14 +114,27 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             return
         }
         .Cancel | .Dismiss => { s.confirm = .None; s.all = false; return }
+        .Learn(index) => {
+            if s.dirty && !save(mut s) { return }
+            let generation = s.generation + 1
+            let next = fresh(s.folder, s.scratch)
+            next.book = notebook.lesson(index)
+            s = move next
+            s.generation = generation
+            s.status = "Practice copy"
+            return
+        }
         .New => {
             if s.dirty && !save(mut s) { return }
             let generation = s.generation + 1
             let next = fresh(s.folder, s.scratch)
             s = move next
+            s.book = notebook.Notebook { title: "Untitled" }
+            s.book.append(.Expression, "")
             s.generation = generation
         }
         .Open(i) => {
+            if i >= s.files.len() { return }
             let file = s.files[i].clone()
             if s.dirty && !save(mut s) { return }
             let book = storage.load(std.path.join(s.folder, file)) ?? {
@@ -167,7 +175,6 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             s.book.edit(cell, std.text.join(lines, "\n"))
         }
     }
-    s.revision += 1
     s.dirty = true
     s.status = "Edited"
     s.deadline = std.perf.now_ns() + 400000000
