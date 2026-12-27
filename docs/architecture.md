@@ -90,3 +90,16 @@ No server starts when you launch Blood Notes.
 - Compiler integration tests execute the lesson collection with Blood itself.
 - The desktop tests render a headless frame. Packaging runs the actual executable
   with `--smoke` to verify compilation, output, storage and trust handling.
+
+## Practice and reference
+
+The optional `lesson_number` in the saved notebook identifies a built-in exercise.
+Older files default to zero, which means an ordinary notebook. Lesson titles can
+change without breaking reset. [The lesson module](../pkg/notebook/lessons.blood)
+looks up original code by stable cell ID. [The desktop controller](../apps/desktop/learning.blood)
+replaces the full selection in one edit so Undo can recover the learner's attempt.
+
+[Reference topics](../pkg/notebook/reference.blood) contain a short explanation
+and executable Blood source. The compiler tests run each example in its own
+notebook, with the same planner as the desktop. Searching and copying examples
+require no compiler process.

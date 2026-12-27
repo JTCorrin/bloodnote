@@ -1,0 +1,41 @@
+namespace notebook
+
+pub struct Topic {
+    pub title: str
+    pub note: str
+    pub example: str
+}
+
+/// Short, self-contained examples for the bundled compiler. No network lookup.
+pub fn reference(query: str) -> Vec<Topic> {
+    let topics = [
+        Topic { title: "Variables and types", note: "Annotate the binding or use a numeric suffix. Locals stay in their cell.", example: "let count: u64 = 2\ncount + 1" },
+        Topic { title: "Functions", note: "The last expression is the return value. Later cells can call this function.", example: "fn twice(n: u64) -> u64 { n * 2 }\ntwice(21)" },
+        Topic { title: "Strings and interpolation", note: "Insert a variable into a string with a dollar sign.", example: "let name = \"Blood\"\n\"Hello, $$name!\"" },
+        Topic { title: "If expressions", note: "Both branches produce the same type.", example: "let done = true\nif done { \"Ready\" } else { \"Wait\" }" },
+        Topic { title: "Loops and ranges", note: "Use ..= to include the endpoint.", example: "let sum = 0u64\nfor i in 1..=4 { sum += i }\nsum" },
+        Topic { title: "Structs", note: "Construct a value with named fields. Access a field with a dot.", example: "struct Point { pub x: u64 }\nlet p = Point { x: 7 }\np.x" },
+        Topic { title: "Enums and match", note: "Provide a result for each variant.", example: "enum State { Busy, Idle }\nlet s = State.Idle\nmatch s { .Busy => \"Stop\", .Idle => \"Run\" }" },
+        Topic { title: "Ownership and mut", note: "An exclusive borrow allows a function to change the caller’s value.", example: "fn bump(mut n: u64) { n += 1 }\nlet x = 1u64\nbump(mut x)\nx" },
+        Topic { title: "Failures and fallback", note: "Use ?? to supply a value when parsing fails.", example: "std.num.parse_u64(\"later\") ?? 5" },
+        Topic { title: "Standard output", note: "The notebook supplies Stdio. Use ? to propagate an I/O failure.", example: "std.sys.Stdio.write_out(\"Ready\\n\")?" },
+        Topic { title: "Tests", note: "A test block checks an assumption. Its name appears in the test report.", example: "test \"addition\" { assert 1u64 + 2 == 3 }" },
+        Topic { title: "Services", note: "Declare what a function needs and provide a test implementation.", example: "fn title() -> str needs { std.sys.Fs } { std.sys.Fs.read_text(\"name\") ?? \"Notes\" }\ntest \"fallback\" { provide { std.sys.MemFs } { assert title() == \"Notes\" } }" }
+    ]
+    let needle = std.text.lower(query.trim())
+    let matches: Vec<Topic> = []
+    for t in move topics {
+        if needle.is_empty() || std.text.lower(t.title).contains(needle) ||
+            std.text.lower(t.note).contains(needle) || std.text.lower(t.example).contains(needle) {
+            matches.push(move t)
+        }
+    }
+    move matches
+}
+
+test "reference searches titles, notes and examples" {
+    assert reference("  FUNCTIONS  ").len() == 1
+    assert reference("parse_u64").len() == 1
+    assert reference("exclusive borrow").len() == 1
+    assert reference("nonsense query").is_empty()
+}

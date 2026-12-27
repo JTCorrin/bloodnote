@@ -22,6 +22,17 @@ The app runs locally. **Only run code you trust.** Cell programs run with your a
 3. Run the test again. Check the assertion and decide whether the function or the test should change.
 4. Open **06 Ownership** under Learn Blood. Each lesson opens a fresh practice copy. Edit or run it to save your copy.
 
+## Practice with the lessons
+
+Open a lesson under **Learn Blood** and choose **Hint** to get a pointer for
+the current exercise. Edit an original Code cell to reveal **Reset cell**.
+Reset restores just that cell. Undo brings back your attempt. New practice
+copies remember the lesson when you reopen them, even if you rename the title.
+
+Open **Reference** in any notebook to search the offline examples by topic
+or syntax. Try `mut`, `parse_u64` or `test`, then use **Copy example** and
+paste into a new Code cell. You decide when to run it.
+
 ## Define and call a function
 
 Use **+ Code** or **+ Markdown** below a block to insert a cell there.

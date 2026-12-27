@@ -9,7 +9,7 @@ The UI and compiler run on the same machine. The notebook and execution packages
 | 1 · Notebook | Saved output, versioned JSON, invalidation, atomic save, session backup | Offer recovery and version migration in the UI |
 | 2 · Runner | Shared definitions, scoped locals, cancellation, diagnostics, Run all | Map all compiler diagnostics and add clickable locations |
 | 3 · Editor | Multiline editing, source and result copying, undo, syntax highlighting, Markdown preview, keyboard navigation | Refine long-document scrolling, input method composition and inline Markdown styling |
-| 4 · Learning | Twelve working notebooks and an architecture walkthrough | Add hints, exercise reset per cell and offline reference lookup |
+| 4 · Learning | Twelve working notebooks, hints, undoable exercise reset, offline reference and architecture walkthrough | Try the exercises on macOS and Wayland |
 | 5 · Developer tools | Source origins and independent execution planner | Language server, search, tabs, rich output and Markdown export |
 | 6 · Distribution | Bundled toolchain, Linux archive, macOS app and checksums | Developer ID signing, notarization and release testing on target hardware |
 

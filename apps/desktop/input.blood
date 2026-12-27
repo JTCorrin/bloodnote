@@ -1,5 +1,11 @@
 namespace desktop
 
+priv fn copy_value(mut s: State, value: str) needs { ui.WindowHost } {
+    s.status = if ui.engine.host_clipboard_write(s.host, value) {
+        "Copied to clipboard"
+    } else { "Could not write to clipboard" }
+}
+
 /// Copy the stored text without visual wraps, line numbers or preview limits.
 priv fn copy_text(cell: notebook.Cell, output: bool) -> Option<str> {
     if !output { return .Some(cell.source.clone()) }

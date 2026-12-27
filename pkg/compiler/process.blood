@@ -138,3 +138,24 @@ test "run the entire learning collection" {
         }
     }
 }
+
+test "every reference example runs in a new Code cell" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("blood-notes-reference")?
+        defer dir.close_quiet()
+        let jobs = Vec.new_linear<Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        for topic in notebook.reference("") {
+            let n = notebook.Notebook { title: topic.title.clone() }
+            n.append(.Code, topic.example)
+            jobs.push_linear(start(dir.path(), execution.plan(n, 0))?)
+            loop {
+                if poll(mut jobs) is .Some(out) {
+                    if !out.ok { dbg(topic.title.clone()); dbg(out.text.clone()) }
+                    assert out.ok
+                    break
+                }
+            }
+        }
+    }
+}

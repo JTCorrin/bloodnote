@@ -52,3 +52,16 @@ test "a saved edit leaves the previous session recoverable" {
         assert load("test.bnotes")?.title == "Renamed"
     }
 }
+
+test "lesson identity survives reopening and older files need no lesson metadata" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("old.bnotes", "{\"format_version\":1,\"title\":\"Notes\",\"blood_version\":\"0.0.25\",\"cells\":[],\"next_id\":1}")?
+        assert load("old.bnotes")?.lesson_number == 0
+        let n = notebook.lesson(2)
+        n.title = "My copy"
+        n.edit(1, "changed")
+        save("practice.bnotes", n)?
+        let restored = load("practice.bnotes")?
+        assert restored.exercise(2) is .Some(code) && code.contains("fn double")
+    }
+}

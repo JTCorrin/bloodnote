@@ -66,6 +66,9 @@ priv fn cell(s: State, i: u64, mut v: ui.View<Msg>) {
             }
             v.text("kind", "  [$id]", small)
             v.space()
+            if item.kind == .Code && s.book.exercise(id) is .Some(original) && original != item.source {
+                action(mut v, "reset", "Reset cell", .Reset(i))
+            }
             action(mut v, "copy-source", "Copy source", .Copy { index: i, output: false })
             if i > 0 { action(mut v, "up", "↑", .Up(i)) }
             if i + 1 < s.book.cells.len() { action(mut v, "down", "↓", .Down(i)) }
@@ -133,12 +136,18 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
         v.col("work", ui.Box { h: .Fill, gap: 15.0, pad: ui.Insets.all(24.0) }) { mut v =>
             v.row("toolbar", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                 v.field("name-${s.generation}", "Notebook title", s.book.title, ui.FieldSpec { style: title }) { move name => .Title(move name) }
+                if s.book.lesson_number > 0 {
+                    action(mut v, "hint", if s.show_hint { "Hide hint" } else { "Hint" }, .ToggleHint)
+                }
+                action(mut v, "reference", if s.show_reference { "Close reference" } else { "Reference" }, .Reference)
                 action(mut v, "save", "Save", .Save)
                 let accent = v.style(ui.Style { bg: .Some(ui.Color.srgb(192, 34, 45, 1.0)), radius: 4.0,
                     pad: ui.Insets.xy(14.0, 7.0), ..text(13.0, ui.FACE_SEMIBOLD, grey(255)) })
                 if s.active.is_some() { v.button_styled("stop", "Stop", accent, .Cancel) }
                 else { v.button_styled("all", "Run all", accent, .All) }
             }
+            if s.show_reference { reference_panel(s, mut v) }
+            if s.show_hint { v.text("lesson-hint", notebook.hint(s.book.lesson_number), muted) }
             if s.confirm.is_some() {
                 v.row("trust", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                     v.label("This runs native code with your permissions.")

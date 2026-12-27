@@ -96,3 +96,29 @@ assert cells[0]['source'] == '# Revised\nBody text', cells
 assert cells[1]['kind'] == 'Code' and cells[1]['source'] == 'double(5)', cells
 assert cells[2]['id'] == 2, cells
 PY
+# Change an exercise, reset it, then use undo to recover the attempt.
+xdotool mousemove 70 523 click 1
+sleep 1
+xdotool mousemove 390 250 click 1
+printf 'fn attempt() {}' | xclip -selection clipboard
+xdotool key --delay 100 ctrl+a ctrl+v
+sleep 1
+practice="$HOME/Blood Notes/Notes 2.bnotes"
+import -window root "$RUNNER_TEMP/exercise.png"
+grep -q 'fn attempt' "$practice"
+xdotool mousemove 753 217 click 1
+sleep 1
+grep -q 'fn double' "$practice"
+xdotool key ctrl+z
+sleep 1
+grep -q 'fn attempt' "$practice"
+# Search the offline reference, then copy the matching example.
+xdotool mousemove 866 42 click 1
+sleep 0.5
+xdotool mousemove 320 95 click 1
+xdotool type --delay 70 'parse_u64'
+sleep 1
+import -window root "$RUNNER_TEMP/reference.png"
+xdotool mousemove 983 129 click 1
+sleep 0.5
+timeout 5 xclip -selection clipboard -o | grep -q 'parse_u64'

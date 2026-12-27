@@ -7,7 +7,8 @@ priv enum Msg {
     RenderMarkdown { id: u64 }, Copy { index: u64, output: bool },
     Input { id: u64, ev: ui.InputEvent, advance: f32, width: u64 },
     Focus { target: ui.Id },
-    Learn { index: u64 }
+    Learn { index: u64 }, ToggleHint, Reset { index: u64 },
+    Reference, Search { query: str }, CopyExample { index: u64 }
 }
 
 priv struct State {
@@ -21,6 +22,9 @@ priv struct State {
     all: bool = false
     tick: u64 = 0
     lessons: Vec<str> = []
+    show_hint: bool = false
+    show_reference: bool = false
+    query: str = ""
     deadline: u64 = 0
     messages: Vec<Msg> = []
     dirty: bool = false
@@ -108,9 +112,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
     if msg is .Copy { index, output } {
         if index >= s.book.cells.len() { return }
         let .Some(value) = copy_text(s.book.cells[index], output) else { return }
-        s.status = if ui.engine.host_clipboard_write(s.host, value) {
-            "Copied to clipboard"
-        } else { "Could not write to clipboard" }
+        copy_value(mut s, value)
         return
     }
     if msg is .Input { id, ev, advance, width } && ev.kind is .Blur {
@@ -140,6 +142,14 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             return
         }
         .Cancel | .Dismiss => { s.confirm = .None; s.all = false; return }
+        .ToggleHint => { s.show_hint = !s.show_hint; return }
+        .Reference => { s.show_reference = !s.show_reference; return }
+        .Search(query) => { s.query = move query; return }
+        .CopyExample(i) => {
+            let topics = notebook.reference(s.query)
+            if i < topics.len() { copy_value(mut s, topics[i].example) }
+            return
+        }
         .Learn(index) => {
             if s.dirty && !save(mut s) { return }
             let generation = s.generation + 1
@@ -169,6 +179,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             }
             s.buffers.clear()
             s.focused = 0
+            s.show_hint = false
             s.book = move book
             s.file = move file
             s.generation += 1
@@ -184,7 +195,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             if s.focused == id { s.focused = 0 }
             return
         }
-        .Insert { .. } => return
+        .Insert { .. } | .Reset(_) => return
         .Delete(i) => {
             if i >= s.book.cells.len() { return }
             if buffer_index(s.buffers, s.book.cells[i].id) is .Some(k) {
@@ -252,12 +263,17 @@ priv fn shell(_s: State, mut sh: ui.app.Shell<u64, Msg>) {
 priv fn receive(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if msg is .Focus(target) { cmds.focus(target); return }
     // The target must exist in the same UI turn as the focus command.
-    if msg is .Insert { at, kind } {
-        if s.active.is_some() || s.confirm.is_some() || at > s.book.cells.len() { return }
-        s.book.insert(at, kind)
-        let _ = select_cell(mut s, at)
-        s.focused = s.book.cells[at].id
-        edited(mut s)
+    if msg is .Insert { .. } | .Reset(_) {
+        if s.active.is_some() || s.confirm.is_some() { return }
+        if msg is .Insert { at, kind } {
+            if at > s.book.cells.len() { return }
+            s.book.insert(at, kind)
+            let _ = select_cell(mut s, at)
+            s.focused = s.book.cells[at].id
+            edited(mut s)
+        } else if msg is .Reset(i) {
+            if !reset_exercise(mut s, i) { return }
+        }
         let cells = ui.key("window").child("work").child("scroll").child("cells")
         cmds.focus(cells.child("cell-${s.generation}-${s.focused}").child("source"))
         return

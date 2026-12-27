@@ -1,0 +1,59 @@
+namespace desktop
+
+/// One editor replacement keeps the learner's attempt available through Undo.
+priv fn reset_exercise(mut s: State, i: u64) -> bool {
+    if i >= s.book.cells.len() || s.book.cells[i].kind != .Code { return false }
+    let id = s.book.cells[i].id
+    let .Some(original) = s.book.exercise(id) else { return false }
+    if s.book.cells[i].source == original { return false }
+    let k = select_cell(mut s, i)
+    s.buffers[k].anchor = 0
+    s.buffers[k].caret = s.buffers[k].doc.len()
+    s.buffers[k].replace(original)
+    s.book.edit(i, s.buffers[k].doc.to_str())
+    s.focused = id
+    edited(mut s)
+    true
+}
+
+priv fn reference_panel(s: State, mut v: ui.View<Msg>) {
+    let topics = notebook.reference(s.query)
+    let heading = v.style(text(14.0, ui.FACE_SEMIBOLD, grey(241)))
+    let body = v.style(text(14.0, ui.FACE_REGULAR, grey(198)))
+    let code = v.style(text(13.0, ui.FACE_MONO, ui.Color.srgb(161, 205, 244, 1.0)))
+    let frame = v.style(ui.Style { bg: .Some(grey(19)), radius: 5.0 })
+    v.col("reference", ui.Box { style: frame, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
+        v.field("query", "Search Blood syntax and examples", s.query, ui.FieldSpec { style: body }) { move query => .Search(move query) }
+        v.scroll("matches-${s.query}", ui.Box { h: .Fixed(160.0) }) { mut v =>
+            v.col("topics", ui.Box { gap: 14.0 }) { mut v =>
+                if topics.is_empty() { v.text("empty", "No matches. Try fn, mut or test.", body) }
+                for i in 0..topics.len() {
+                    let t = topics[i]
+                    v.col("topic-$i", ui.Box { gap: 4.0 }) { mut v =>
+                        v.row("top", ui.Box { align: .Center }) { mut v =>
+                            v.text("heading", t.title, heading)
+                            v.space()
+                            action(mut v, "copy", "Copy example", .CopyExample(i))
+                        }
+                        v.text("note", t.note, body)
+                        let lines = t.example.lines()
+                        for j in 0..lines.len() { v.text("line-$j", lines[j], code) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "reset restores a single exercise, marks dependents stale and supports undo" {
+    let s = State { book: notebook.lesson(2), folder: ".", file: "demo.bnotes", scratch: "." }
+    let original = s.book.cells[1].source.clone()
+    s.book.edit(1, "fn changed() {}")
+    s.book.cells[2].output = .Some(notebook.Output { text: "42", ok: true, elapsed_ms: 2 })
+    assert reset_exercise(mut s, 1)
+    assert s.book.cells[1].source == original && s.book.cells[2].source == "double(21)"
+    assert s.book.cells[2].output is .Some(out) && out.stale
+    s.buffers[0].history(false)
+    assert s.buffers[0].doc.text() == "fn changed() {}"
+    assert !reset_exercise(mut s, 0)
+}

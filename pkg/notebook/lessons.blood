@@ -72,6 +72,7 @@ pub fn lesson(index: u64) -> Notebook {
             n.append(.Code, "test \"cancel a run\" {\n    let busy = false\n    update(mut busy, .Run)\n    assert busy\n    update(mut busy, .Cancel)\n    assert !busy\n}")
         }
     }
+    n.lesson_number = index + 1
     move n
 }
 
@@ -80,4 +81,44 @@ test "all lessons are valid notebooks with prompts" {
         let n = lesson(i)
         assert n.valid() && n.cells.len() >= 2 && n.cells[0].kind == .Markdown
     }
+}
+
+/// Original practice cells have stable IDs even after the learner inserts or moves cells.
+pub fn Notebook.exercise(n: Notebook, id: u64) -> Option<str> {
+    if n.lesson_number == 0 || n.lesson_number > LESSONS { return .None }
+    let template = lesson(n.lesson_number - 1)
+    for c in template.cells {
+        if c.id == id && c.kind == .Code { return .Some(c.source.clone()) }
+    }
+    .None
+}
+
+pub fn hint(number: u64) -> str {
+    match number {
+        1 => "Change the text between the quotes. The final ? propagates an I/O failure."
+        2 => "u64 is unsigned. Try i64 for a count that can go below zero."
+        3 => "Follow the argument 21 into x. If the multiplier changes, check the test too."
+        4 => "1..5 stops at 4. With 1..=5, the loop also adds 5."
+        5 => "A match must cover every Status. Add a branch for the new variant in label."
+        6 => "Pass mut title to let rename change the caller’s string in place."
+        7 => "The ?? operator gives a fallback when parsing fails. Try an empty string."
+        8 => "provide selects MemFs for the block. The test and title must use the same path."
+        9 => "Compute the left side of == first. Does it match the expected value?"
+        10 => "Compare the two delays. The branch with the shorter delay supplies the result."
+        11 => "Trace which branch of if runs for each value of the running flag."
+        12 => "Run sets busy to true. Cancel must clear it before the last assertion."
+        _ => ""
+    }
+}
+
+test "exercise lookup follows the original ID and excludes newly inserted cells" {
+    for index in 0..LESSONS {
+        let n = lesson(index)
+        assert !hint(n.lesson_number).is_empty()
+        let original = n.cells[1].source.clone()
+        n.insert(1, .Code)
+        assert n.exercise(n.cells[1].id).is_none()
+        assert n.exercise(n.cells[2].id) is .Some(code) && code == original
+    }
+    assert starter().exercise(2).is_none()
 }
