@@ -73,3 +73,24 @@ test "multi-line strings keep blank lines and lines that resemble declarations" 
     for i in 0..7 { assert lines[i] == .Local }
     assert lines[7] == .Shared
 }
+
+/// Resolve the UI package only for code. Mentioning ui.View in a comment or
+/// a printed string should keep a plain console cell lightweight.
+pub fn uses_ui(source: str) -> bool {
+    if !source.contains("ui.") { return false }
+    let lexer = syntax.start("blood")
+    let spans: Vec<syntax.Span> = []
+    for line in source.split("\n") {
+        syntax.lex_line(mut lexer, line, mut spans)
+        for span in spans {
+            if span.tone is .Comment | .StringLit | .Space { continue }
+            if line[span.start..].starts_with("ui.") { return true }
+        }
+    }
+    false
+}
+
+test "UI dependency detection skips literals and comments" {
+    assert uses_ui("fn draw(mut v: ui.View<Msg>) {}")
+    assert !uses_ui("// ui.Box\n\"ui.View\"")
+}

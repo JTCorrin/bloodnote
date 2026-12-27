@@ -54,30 +54,3 @@ priv fn read_frame(dir: str) -> str needs { std.sys.Fs } {
     std.sys.Fs.remove(std.path.join(dir, "ready")) ?? { return "" }
     std.enc.base64_str(bytes.view_of(), .Standard)
 }
-
-/// Bounded round trip for release builds. The screenshot must change after a
-/// click, then return to the same content after resetting the counter.
-pub fn smoke_ui() -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let dir = std.r#test.TempDir.with_prefix("bloodnote-ui-smoke") ?? { return false }
-    defer dir.close_quiet()
-    let jobs = Vec.new_linear<Job>()
-    defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
-    let n = notebook.lesson(12)
-    jobs.push_linear(start(dir.path(), execution.plan(n, 1)) ?? { return false })
-    let last = ""
-    for i in 0..3 {
-        if i != 0 {
-            let x: i32 = if i == 1 { 48 } else { 124 }
-            let event = "[{\"kind\":\"down\",\"x\":$x,\"y\":140},{\"kind\":\"up\",\"x\":$x,\"y\":140}]"
-            if !interact(mut jobs, std.bytes.of_str(event).view_of()) { return false }
-        }
-        let out = loop {
-            if poll(mut jobs) is .Some(done) { break done }
-        }
-        if !out.ok { std.sys.Stdio.eprintln(out.text); return false }
-        if out.preview.is_empty() || last == out.preview { return false }
-        last = out.preview.clone()
-    }
-    stop(mut jobs)
-    true
-}

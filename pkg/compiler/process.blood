@@ -75,7 +75,7 @@ priv fn stopped(late: bool, bytes: [u8]) -> str {
 
 pub fn poll(mut pending: Vec<Job>) -> Option<notebook.Output> needs { std.sys.Process, std.sys.Fs } {
     let job = pending.pop_linear() ?? { return .None }
-    let elapsed = (std.perf.now_ns() - job.started) / 1000000
+    let elapsed: u64 = if job.started == 0 { 0 } else { (std.perf.now_ns() - job.started) / 1000000 }
     let eof = for _ in 0..8 {
         if (job.child.read_stdout_within(mut job.bytes, 0) ?? 1) == 0 {
             break true

@@ -54,7 +54,7 @@ pub fn plan(n: notebook.Notebook, at: u64) -> Plan {
             return p
         }
     }
-    p.ui = p.source.contains("ui.") || c.source.contains("ui.")
+    p.ui = notebook.uses_ui(p.source) || notebook.uses_ui(c.source)
     let tests = roles.contains(.Test)
     if tests {
         p.verb = "test"

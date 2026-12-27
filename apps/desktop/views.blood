@@ -112,13 +112,14 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
         v.col("work", ui.Box { h: .Fill, gap: 15.0, pad: ui.Insets.all(24.0) }) { mut v =>
             v.row("toolbar", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                 v.field("name-${s.generation}", "Notebook title", s.book.title, ui.FieldSpec { style: title }) { move name => .Title(move name) }
-                icon_action(mut v, "find", .Find, "Find", .Find)
-                icon_action(mut v, "export", .Export, "Export .md", .Export)
+                let caption = s.play.drawer == 0 || work_width(s, v.width()) >= 960.0
+                draw_action(mut v, "find", .Find, "Find", caption, .Find)
+                draw_action(mut v, "export", .Export, "Export .md", caption, .Export)
                 if s.book.lesson_number > 0 {
                     action(mut v, "hint", if s.show_hint { "Hide hint" } else { "Hint" }, .ToggleHint)
                 }
                 if s.play.drawer == 0 { action(mut v, "reference", if s.show_reference { "Close reference" } else { "Reference" }, .Reference) }
-                icon_action(mut v, "save", .Save, "Save", .Save)
+                draw_action(mut v, "save", .Save, "Save", caption, .Save)
                 let accent = v.style(ui.Style { bg: .Some(ui.Color.srgb(192, 34, 45, 1.0)), radius: 4.0,
                     pad: ui.Insets.xy(14.0, 7.0), ..text(13.0, ui.FACE_SEMIBOLD, grey(255)) })
                 if s.active.is_some() { v.button_styled("stop", "Stop", accent, .Cancel) }

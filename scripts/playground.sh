@@ -31,12 +31,23 @@ sleep 0.5
 xdotool type --delay 100 note
 sleep 2
 capture name
+# Only the number changes in this strip. Typing changes the greeting above the field.
+region() { convert "$RUNNER_TEMP/ui-$1.png" -crop "$2" +repage -format '%#' info:; }
+count='100x21+690+192'
+greeting='200x21+690+119'
+[[ $(region drawer "$count") != "$(region count "$count")" ]]
+[[ $(region count "$count") == "$(region name "$count")" ]]
+[[ $(region count "$greeting") != "$(region name "$greeting")" ]]
 python3 - "$file" "$RUNNER_TEMP/before.bnotes" <<'PY'
 import json, sys
 after, before = (json.load(open(p))["cells"][1] for p in sys.argv[1:])
 assert after["source"] == before["source"]
 assert after["output"]["ok"] and after["output"]["preview"] != before["output"]["preview"]
 PY
+xdotool mousemove 656 380 mousedown 1 sleep 0.3 mousemove 674 380 sleep 0.3 mousemove 716 380 sleep 0.3 mouseup 1
+sleep 1
+capture resized
+[[ $(region name "$count") != "$(region resized "$count")" ]]
 xdotool mousemove 1033 36 click 1
 sleep 1
 capture closed

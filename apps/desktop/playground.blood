@@ -22,6 +22,7 @@ priv struct PreviewInput {
     cmd: bool = false
 }
 
+@derive(Copy)
 priv struct PreviewTexture {
     id: u64
     generation: u64
@@ -46,6 +47,7 @@ priv fn stop_if_changed(mut s: State, mut jobs: Vec<compiler.Job>) needs { std.s
     if s.play.live == 0 { return }
     if s.play.generation == s.generation && index_of_cell(s, s.play.live) is .Some(i)
         && s.book.cells[i].output is .Some(out) && !out.stale { return }
+    if s.play.generation == s.generation { s.status = "UI stopped" }
     end_preview(mut s, mut jobs)
 }
 
@@ -103,6 +105,8 @@ priv fn sync_textures(mut s: State, mut sh: ui.Window) -> bool needs { ui.Window
             && w.places.lookup(c.id) is .Some(p) && p.far { continue }
         let .Some(out) = c.output else { continue }
         if out.preview.is_empty() { continue }
+        // Layout can be unavailable during the first frame of a long notebook.
+        if next.len() >= 12 && s.play.drawer != c.id { continue }
         let stamp = ui.Stamp.stamp(out.preview)
         let old: Option<PreviewTexture> = for k in 0..s.play.textures.len() {
             let t = s.play.textures[k]
