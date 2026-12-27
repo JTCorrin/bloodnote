@@ -1,29 +1,36 @@
 namespace execution
 
+/// One-based notebook coordinates. Zero denotes a generated line.
+@derive(Copy, Eq)
+pub struct Origin {
+    pub cell: u64 = 0
+    pub line: u64 = 0
+}
+
 pub struct Plan {
     pub source: str
     pub verb: str
-    pub origins: Vec<str>
+    pub origins: Vec<Origin>
 }
 
-priv fn emit(mut p: Plan, line: str, origin: str) {
+priv fn emit(mut p: Plan, line: str, origin: Origin) {
     p.source.push(line)
     p.source.push("\n")
-    p.origins.push(origin.clone())
+    p.origins.push(origin)
 }
 
 priv fn include_lines(mut p: Plan, c: notebook.Cell, roles: Vec<notebook.Role>, wanted: notebook.Role) {
     let lines = c.source.split("\n")
     for j in 0..lines.len() {
         if roles[j] == wanted {
-            emit(mut p, lines[j], "Cell ${c.id}, line ${j + 1}")
+            emit(mut p, lines[j], Origin { cell: c.id, line: j + 1 })
         }
     }
 }
 
 pub fn plan(n: notebook.Notebook, at: u64) -> Plan {
     let p = Plan { source: "", verb: "check", origins: [] }
-    emit(mut p, "namespace scratch", "")
+    emit(mut p, "namespace scratch", Origin {})
     for i in 0..at {
         let earlier = n.cells[i]
         if earlier.kind != .Markdown {
@@ -41,19 +48,19 @@ pub fn plan(n: notebook.Notebook, at: u64) -> Plan {
     }
     if roles.contains(.Local) {
         // Evaluate once. A unit-valued statement has no result to display.
-        emit(mut p, "priv fn bloodnote_display<T: std.Show>(value: T) needs { std.sys.Stdio } fails { std.sys.IoError } {", "")
-        emit(mut p, "    if std.mem.size_of<T>() > 0 { std.sys.Stdio.write_out(std.text.show(value))? }", "")
-        emit(mut p, "}", "")
+        emit(mut p, "priv fn bloodnote_display<T: std.Show>(value: T) needs { std.sys.Stdio } fails { std.sys.IoError } {", Origin {})
+        emit(mut p, "    if std.mem.size_of<T>() > 0 { std.sys.Stdio.write_out(std.text.show(value))? }", Origin {})
+        emit(mut p, "}", Origin {})
         if tests {
-            emit(mut p, "test \"notebook body\" { provide { std.sys.Host } {", "")
+            emit(mut p, "test \"notebook body\" { provide { std.sys.Host } {", Origin {})
         } else {
             p.verb = "run"
-            emit(mut p, "pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {", "")
+            emit(mut p, "pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {", Origin {})
         }
-        emit(mut p, "bloodnote_display({", "")
+        emit(mut p, "bloodnote_display({", Origin {})
         include_lines(mut p, c, roles, .Local)
-        emit(mut p, "})?", "")
-        emit(mut p, if tests { "} }" } else { "}" }, "")
+        emit(mut p, "})?", Origin {})
+        emit(mut p, if tests { "} }" } else { "}" }, Origin {})
     }
     move p
 }
@@ -63,7 +70,9 @@ pub fn location(p: Plan, diagnostic: str) -> str {
     if parts.len() < 2 { return "" }
     let number = std.num.parse_u64(parts[1].split(":")[0]) ?? 0
     if number == 0 || number > p.origins.len() { return "" }
-    p.origins[number - 1].clone()
+    let origin = p.origins[number - 1]
+    if origin.cell == 0 { return "" }
+    "Cell ${origin.cell}, line ${origin.line}"
 }
 
 test "only definitions above the target are visible" {

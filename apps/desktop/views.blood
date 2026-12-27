@@ -95,6 +95,7 @@ priv fn cell(s: State, i: u64, mut v: ui.View<Msg>) {
             }
             v.text("kind", "  [$id]", small)
             v.space()
+            if item.kind == .Code { action(mut v, "inspect", "Inspect", .Inspect(i)) }
             if item.kind == .Code && s.book.exercise(id) is .Some(original) && original != item.source {
                 action(mut v, "reset", "Reset cell", .Reset(i))
             }
@@ -104,6 +105,7 @@ priv fn cell(s: State, i: u64, mut v: ui.View<Msg>) {
             action(mut v, "delete", "Delete", .Delete(i))
         }
         source_view(s, i, parent, mut v)
+        if s.inspection is .Some(note) && note.id == item.id { inspection_view(note.info, mut v) }
         if item.output is .Some(out) {
             let rich = if out.ok { display(out.text) } else { Display.Plain }
             let raw = s.raw.contains(id)
@@ -192,8 +194,8 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
             if !s.tabs.is_empty() { tab_strip(s, mut v) }
             if s.confirm.is_some() {
                 v.row("trust", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    v.label("This runs native code with your permissions.")
-                    action(mut v, "yes", "Trust and run", .Confirm)
+                    v.label(if s.inspecting { "Send this code to the local Blood language server?" } else { "This runs native code with your permissions." })
+                    action(mut v, "yes", if s.inspecting { "Inspect once" } else { "Trust and run" }, .Confirm)
                     action(mut v, "no", "Cancel", .Dismiss)
                 }
             }

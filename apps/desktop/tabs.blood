@@ -45,6 +45,7 @@ priv fn activate(mut s: State, index: u64, move incoming: Tab, close: bool) {
     s.focused = 0
     s.deadline = 0
     s.match_index = 0
+    s.inspection = .None
     s.generation += 1
     s.status = "Ready"
 }

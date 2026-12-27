@@ -15,6 +15,7 @@ priv fn source_view(s: State, i: u64, parent: ui.Id, mut v: ui.View<Msg>) {
     }
     v.on_input { move ev => route_input(id, move ev, advance, width, dragging) }
     if item.kind != .Markdown {
+        v.on_key(.Char('i'), ui.Mods { cmd: true }, .Inspect(i))
         v.on_key(.Enter, ui.Mods { shift: true }, .Run(i))
         v.on_key(.Enter, ui.Mods { cmd: true }, .Run(i))
     } else if s.focused == id {

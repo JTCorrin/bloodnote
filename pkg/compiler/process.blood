@@ -19,6 +19,11 @@ pub fn binary() -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
 
 pub fn start(dir: str, move plan: execution.Plan) -> Job
     needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    spawn(dir, move plan, "")?
+}
+
+priv fn spawn(dir: str, move plan: execution.Plan, request: str) -> Job
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     // Keep parent Git checkout discovery out of the scratch package.
     std.sys.Fs.make_dir_all(std.path.join(dir, ".git"))?
     std.sys.write_text(std.path.join(dir, "package.blood"), "Package { name: \"scratch\" }\n")?
@@ -28,9 +33,17 @@ pub fn start(dir: str, move plan: execution.Plan) -> Job
     cmd.args = [plan.verb.clone(), "--no-color"]
     if plan.verb == "run" { cmd.args.push("scratch.main") }
     if plan.verb == "test" { cmd.args.push("--show-output") }
+    if !request.is_empty() { cmd.args = ["lsp"] }
     let opts = std.sys.SpawnOptions.piped()
     opts.stderr = .MergeStdout
     let child = std.sys.spawn_io(cmd, opts)?
+    if !request.is_empty() {
+        child.write_all(std.bytes.of_str(request).view_of()) ?? {
+            std.sys.IoChild.abort(move child)
+            fail std.sys.io(.BrokenPipe, "blood lsp")
+        }
+        plan.verb = "lsp"
+    }
     child.close_stdin()
     Job { child: move child, started: std.perf.now_ns(), bytes: std.bytes.Bytes.new(), plan: move plan }
 }
@@ -58,7 +71,7 @@ pub fn poll(mut pending: Vec<Job>) -> Option<notebook.Output> needs { std.sys.Pr
     if eof && (job.child.try_wait() ?? .None).is_some() {
         let status = std.sys.IoChild.wait(move job.child) ?? .Unknown
         let text = job.bytes.to_str() ?? "Output is not UTF-8"
-        let hint = execution.location(job.plan, text)
+        let hint = if job.plan.verb == "lsp" { "" } else { execution.location(job.plan, text) }
         if !hint.is_empty() { text = "$hint\n$text" }
         return .Some(notebook.Output { text: move text, ok: status is .Code(0), elapsed_ms: elapsed })
     }

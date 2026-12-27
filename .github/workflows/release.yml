@@ -79,6 +79,8 @@ jobs:
             ${{ runner.temp }}/reference.png
             ${{ runner.temp }}/collapsed.png
             ${{ runner.temp }}/find.png
+            ${{ runner.temp }}/inspect.png
+            ${{ runner.temp }}/table.png
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
@@ -94,5 +96,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum Blood-Notes-* > SHA256SUMS.txt
-          printf "%s\n" "Collapse Learn Blood to give notebooks more room. Select a cell to show + Code and + Markdown beneath it. Single-click rendered Markdown to select it or double-click to edit. Includes Blood 0.0.25. See the [installation guide](https://github.com/JTCorrin/bloodnote#try-the-preview)." "" "Apple Silicon requires macOS 15+ and Xcode Command Line Tools 16.3+. The app is ad hoc signed and has no Apple notarization. Linux needs Clang, LLD and a Vulkan driver. Only run trusted notebooks." > notes.md
+          printf "%s\n" "Phase 5 adds notebook tabs, Find, language-server inspection, Markdown export and rich output previews. Includes Blood 0.0.25. See the [installation guide](https://github.com/JTCorrin/bloodnote#try-the-preview)." "" "Apple Silicon requires macOS 15+ and Xcode Command Line Tools 16.3+. The app is ad hoc signed and has no Apple notarization. Linux needs Clang, LLD and a Vulkan driver. Only run trusted notebooks." > notes.md
           gh release create "$GITHUB_REF_NAME" Blood-Notes-* SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file notes.md --generate-notes --prerelease

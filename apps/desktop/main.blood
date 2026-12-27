@@ -2,6 +2,7 @@ namespace desktop
 
 priv enum Msg {
     Run { index: u64 }, All, Cancel, Tick, Save, New, Confirm, Dismiss, Export, Raw { id: u64 },
+    Inspect { index: u64 }, HideInspection, Jump { origin: execution.Origin },
     Find, HideFind, FindText { query: str }, StepMatch { back: bool }, GoToMatch,
     Tab { index: u64 }, CloseTab { index: u64 },
     Open { index: u64 }, Title { text: str }, Insert { at: u64, kind: notebook.Kind },
@@ -22,6 +23,8 @@ priv struct State {
     current: u64 = 0
     files: Vec<str> = []
     status: str = "Ready"
+    inspecting: bool = false
+    inspection: Option<Inspection> = .None
     active: Option<u64> = .None
     all: bool = false
     tick: u64 = 0
@@ -109,6 +112,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         let .Some(i) = s.active else { return }
         s.tick += 1
         let .Some(out) = compiler.poll(mut jobs) else { return }
+        if s.inspecting { finish_inspection(mut s, i, out); return }
         let ok = out.ok
         s.book.cells[i].output = .Some(move out)
         s.active = .None
@@ -137,6 +141,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
     if s.active.is_some() {
         if msg is .Cancel {
             compiler.stop(mut jobs)
+            s.inspecting = false
             s.active = .None
             s.all = false
             s.status = "Cancelled"
@@ -167,15 +172,26 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             launch(mut s, mut jobs, i)
             return
         }
+        .Inspect(i) => {
+            if i >= s.book.cells.len() || s.book.cells[i].kind == .Markdown { return }
+            s.selected = i
+            s.all = false
+            if !s.trusted { s.inspecting = true; s.confirm = .Some(i); return }
+            inspect_cell(mut s, mut jobs, i)
+            return
+        }
+        .HideInspection => { s.inspection = .None; return }
+        .Jump(_) => return
         .All => { s.all = true; launch(mut s, mut jobs, 0); return }
         .Confirm => {
             let .Some(i) = s.confirm else { return }
-            s.trusted = true
             s.confirm = .None
+            if s.inspecting { inspect_cell(mut s, mut jobs, i); return }
+            s.trusted = true
             launch(mut s, mut jobs, i)
             return
         }
-        .Cancel | .Dismiss => { s.confirm = .None; s.all = false; return }
+        .Cancel | .Dismiss => { s.inspecting = false; s.confirm = .None; s.all = false; return }
         .Find | .GoToMatch => return
         .HideFind => { s.finding = false; return }
         .FindText(query) => { s.find_text = move query; s.match_index = 0; return }
@@ -231,6 +247,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
 }
 
 priv fn edited(mut s: State) {
+    s.inspection = .None
     s.dirty = true
     s.status = "Edited"
     s.deadline = std.perf.now_ns() + 400000000
@@ -278,6 +295,10 @@ priv fn shell(_s: State, mut sh: ui.app.Shell<u64, Msg>) {
 
 priv fn receive(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if msg is .Focus(target) { cmds.focus(target); return }
+    if msg is .Jump(origin) {
+        if s.active.is_none() && s.confirm.is_none() { jump_line(mut s, origin, mut cmds) }
+        return
+    }
     if msg is .Find | .GoToMatch {
         if s.active.is_some() || s.confirm.is_some() { return }
         if msg is .Find {

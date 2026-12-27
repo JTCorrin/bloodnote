@@ -1,0 +1,91 @@
+namespace desktop
+
+priv struct Inspection {
+    id: u64
+    info: compiler.Info
+}
+
+priv fn inspect_cell(mut s: State, mut jobs: Vec<compiler.Job>, index: u64)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    s.inspecting = false
+    s.inspection = .None
+    if index >= s.book.cells.len() { return }
+    let c = s.book.cells[index]
+    if c.kind == .Markdown { return }
+    let caret = if buffer_index(s.buffers, c.id) is .Some(k) {
+        std.num.min(s.buffers[k].caret, s.buffers[k].anchor)
+    } else { 0 }
+    let plan = execution.plan(s.book, index)
+    let .Some(at) = compiler.position(plan, c, caret) else {
+        s.status = "Place the caret on a symbol to inspect it."
+        return
+    }
+    let job = compiler.inspect(s.scratch, move plan, at) ?? {
+        s.status = "Cannot launch the Blood language server."
+        return
+    }
+    jobs.push_linear(move job)
+    s.inspecting = true
+    s.status = "Inspecting cell ${c.id}"
+    s.active = .Some(index)
+    s.tick = 0
+}
+
+priv fn finish_inspection(mut s: State, i: u64, out: notebook.Output) {
+    s.active = .None
+    s.inspecting = false
+    if !out.ok { s.status = "Blood language server failed. Try Run for compiler errors."; return }
+    let info = compiler.information(out.text, s.scratch, execution.plan(s.book, i))
+    if info.signature.is_empty() && info.target.cell == 0 {
+        s.status = "No symbol found. Place the caret inside a name."
+        return
+    }
+    s.status = "Blood language server"
+    s.inspection = .Some(Inspection { id: s.book.cells[i].id, info: move info })
+}
+
+priv fn inspection_view(info: compiler.Info, mut v: ui.View<Msg>) {
+    let frame = v.style(ui.Style { bg: .Some(grey(28)), radius: 4.0 })
+    v.col("inspection", ui.Box { style: frame, gap: 5.0, pad: ui.Insets.all(10.0) }) { mut v =>
+        v.row("top", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.text("language", "BLOOD LSP", v.style(text(12.0, ui.FACE_MONO, grey(165))))
+            if info.target.cell > 0 {
+                action(mut v, "go", "Definition · Cell ${info.target.cell}, line ${info.target.line}", .Jump(info.target))
+            }
+            v.space()
+            action(mut v, "close", "Close", .HideInspection)
+        }
+        if !info.signature.is_empty() { preview(info.signature, 80, mut v) }
+    }
+}
+
+priv fn jump_line(mut s: State, origin: execution.Origin, mut cmds: ui.Cmds<Msg>) {
+    for i in 0..s.book.cells.len() {
+        let c = s.book.cells[i]
+        if c.id != origin.cell { continue }
+        let rows = editor.rows(c.source, 0)
+        if origin.line == 0 || origin.line > rows.len() { return }
+        let line = rows[origin.line - 1]
+        s.inspection = .None
+        jump_source(mut s, i, line.start, line.end, mut cmds)
+        return
+    }
+}
+
+test "inspection never runs the notebook or replaces its last output" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("blood-notes-inspect")?
+        defer dir.close_quiet()
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let s = fresh(dir.path(), dir.path())
+        s.trusted = false
+        s.book.cells[2].output = .Some(notebook.Output { text: "previous", ok: true, elapsed_ms: 10 })
+        update(mut s, .Inspect(2), mut jobs)
+        assert s.confirm == .Some(2) && s.active.is_none()
+        update(mut s, .Confirm, mut jobs)
+        while s.active.is_some() { update(mut s, .Tick, mut jobs) }
+        assert !s.trusted && !s.dirty && s.inspection is .Some(info) && info.info.target.cell == 2
+        assert s.book.cells[2].output is .Some(result) && result.text == "previous"
+    }
+}

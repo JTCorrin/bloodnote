@@ -1,0 +1,124 @@
+namespace compiler
+
+@derive(Copy)
+pub struct Position {
+    pub line: u64
+    pub character: u64
+}
+
+pub struct Info {
+    pub signature: str = ""
+    pub target: execution.Origin = execution.Origin {}
+}
+
+/// Map the editor's UTF-8 byte offset into the generated file's UTF-16 position.
+pub fn position(plan: execution.Plan, cell: notebook.Cell, caret: u64) -> Option<Position> {
+    if caret > cell.source.len() { return .None }
+    let line: u64 = 1
+    let base: u64 = 0
+    for i in 0..caret {
+        if cell.source.byte(i) == '\n' { line += 1; base = i + 1 }
+    }
+    let target = execution.Origin { cell: cell.id, line }
+    for i in 0..plan.origins.len() {
+        if plan.origins[i] == target {
+            let column = std.utf16.utf8_to_utf16(cell.source[base..caret]).len()
+            return .Some(Position { line: i, character: column })
+        }
+    }
+    .None
+}
+
+priv fn send(mut request: str, method: str, id: u64, params: str) {
+    let tag = if id == 0 { "" } else { "\"id\":$id," }
+    let body = "{\"jsonrpc\":\"2.0\",${tag}\"method\":\"$method\",\"params\":$params}"
+    request.push("Content-Length: ${body.len()}\r\n\r\n$body")
+}
+
+priv fn uri(path: str) -> str {
+    let url = "file://"
+    std.enc.push_percent(mut url, path, .Path)
+    move url
+}
+
+/// A self-contained LSP session per explicit inspection. No stale open documents.
+pub fn inspect(dir: str, move plan: execution.Plan, at: Position) -> Job
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let root = std.json.encode(uri(dir))
+    let file = std.json.encode(uri(std.path.join(dir, "main.blood")))
+    let source = std.json.encode(plan.source)
+    let query = "{\"textDocument\":{\"uri\":$file},\"position\":{\"line\":${at.line},\"character\":${at.character}}}"
+    let request = ""
+    send(mut request, "initialize", 1, "{\"rootUri\":$root,\"capabilities\":{}}")
+    send(mut request, "initialized", 0, "{}")
+    send(mut request, "textDocument/didOpen", 0,
+        "{\"textDocument\":{\"uri\":$file,\"languageId\":\"blood\",\"version\":1,\"text\":$source}}")
+    send(mut request, "textDocument/hover", 2, query)
+    send(mut request, "textDocument/definition", 3, query)
+    send(mut request, "shutdown", 4, "null")
+    send(mut request, "exit", 0, "{}")
+    spawn(dir, move plan, request)?
+}
+
+priv fn read_target(result: std.json.Value, dir: str, plan: execution.Plan) -> execution.Origin {
+    let none = execution.Origin {}
+    let file = result.get("uri") ?? { return none }
+    if (file.as_str() ?? "") != uri(std.path.join(dir, "main.blood")) { return none }
+    let range = result.get("range") ?? { return none }
+    let start = range.get("start") ?? { return none }
+    let line = start.get("line") ?? { return none }
+    let index = line.as_u64() ?? { return none }
+    if index < plan.origins.len() { plan.origins[index] } else { none }
+}
+
+pub fn information(raw: str, dir: str, plan: execution.Plan) -> Info {
+    let info = Info {}
+    let cursor: u64 = 0
+    let prefix = "Content-Length: "
+    while cursor < raw.len() {
+        let rest = raw[cursor..raw.len()]
+        if !rest.starts_with(prefix) { break }
+        let end = std.text.find(rest, "\r\n\r\n") ?? { break }
+        let length = std.num.parse_u64(rest[prefix.len()..end]) ?? { break }
+        cursor += end + 4
+        if length > raw.len() - cursor { break }
+        let message = std.json.decode<std.json.Value>(raw[cursor..cursor + length]) ?? { break }
+        cursor += length
+        let tag = message.get("id") ?? { continue }
+        let result = message.get("result") ?? { continue }
+        if tag.as_u64() == .Some(2) {
+            let contents = result.get("contents") ?? { continue }
+            let value = contents.get("value") ?? { continue }
+            info.signature = value.as_str() ?? ""
+        } else if tag.as_u64() == .Some(3) {
+            info.target = read_target(result, dir, plan)
+        }
+    }
+    move info
+}
+
+test "real language server resolves an earlier declaration from a notebook call" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("blood-notes-lsp")?
+        defer dir.close_quiet()
+        let jobs = Vec.new_linear<Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let n = notebook.starter()
+        let p = execution.plan(n, 2)
+        let at = position(p, n.cells[2], 2) ?? Position { line: 0, character: 0 }
+        assert at.line == 7 && at.character == 2
+        jobs.push_linear(inspect(dir.path(), execution.plan(n, 2), at)?)
+        loop {
+            if poll(mut jobs) is .Some(out) {
+                let info = information(out.text, dir.path(), p)
+                if info.signature.is_empty() { dbg(out.text.clone()) }
+                assert out.ok && info.signature.contains("fn double")
+                assert info.target.cell == 2 && info.target.line == 1
+                break
+            }
+        }
+        n.edit(2, "// note\n\"🩸\"")
+        let p2 = execution.plan(n, 2)
+        assert position(p2, n.cells[2], 13) is .Some(end) && end.character == 3
+    }
+}

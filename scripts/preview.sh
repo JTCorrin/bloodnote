@@ -20,6 +20,17 @@ grep -q '"42"' "$HOME/Blood Notes/Notes 1.bnotes"
 # Exercise focus, the native clipboard, multiline replacement and undo.
 window=$(xdotool search --name 'Blood Notes' | head -1)
 xdotool windowfocus "$window"
+# Inspect the call, jump to its definition and copy the selected source line.
+xdotool mousemove 303 359 click 1
+sleep 0.4
+xdotool key ctrl+i
+sleep 3
+import -window root "$RUNNER_TEMP/inspect.png"
+xdotool mousemove 416 401 click 1
+sleep 0.5
+xdotool key ctrl+c
+sleep 0.5
+timeout 5 xclip -selection clipboard -o | grep -Fx 'pub fn double(x: u64) -> u64 { x * 2 }'
 xdotool mousemove 372 359 click 1
 sleep 0.4
 printf 'double(\n    23\n)' | xclip -selection clipboard
@@ -153,3 +164,21 @@ printf 'sentinel' | xclip -selection clipboard
 xdotool key ctrl+c
 sleep 0.5
 timeout 5 xclip -selection clipboard -o | grep -Fx 'double(5)'
+# Display JSON records as a table in a new tab. Raw clipboard bytes are unchanged.
+xdotool mousemove 1026 89 click 1
+sleep 0.5
+xdotool key ctrl+n
+sleep 1
+xdotool mousemove 306 173 click 1
+printf '%s' '"[{\"item\":\"Notebook\",\"count\":2},{\"item\":\"Pen\",\"count\":4}]"' | xclip -selection clipboard
+xdotool key ctrl+v
+sleep 0.5
+xdotool key ctrl+Return
+for n in {1..30}; do
+  if grep -q '"ok":true' "$HOME/Blood Notes/Notes 3.bnotes" 2>/dev/null; then break; fi
+  sleep 1
+done
+import -window root "$RUNNER_TEMP/table.png"
+xdotool mousemove 985 204 click 1
+sleep 0.5
+timeout 5 xclip -selection clipboard -o | grep -Fx '[{"item":"Notebook","count":2},{"item":"Pen","count":4}]'
