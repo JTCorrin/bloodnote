@@ -21,7 +21,25 @@ This is Model–View–Update. A controller in a web API handles a request.
 Our controller handles a message and changes the state the next frame will display.
 Look for `mut s` (exclusive access to state) and `move msg` (take ownership of the event).
 
-## 3. The notebook owns the rules
+## 3. How editing reaches the notebook
+
+[Input routing](../apps/desktop/input.blood) translates pointer, keyboard and clipboard events.
+[Buffer](../pkg/editor/buffer.blood) stores a Blood `ui.doc.Document`, a caret and an anchor.
+It uses UTF-8 byte offsets for slices and moves over graphemes, so deleting an emoji takes
+one keypress. The stable cell ID connects an editor to its source after reordering.
+A successful document edit increments the revision. The controller copies the new source into
+`Notebook.edit` only when that revision changes. Merely moving a caret cannot invalidate output.
+
+[Source rendering](../apps/desktop/source.blood) feeds logical lines into Blood's `syntax`
+lexer. Visual rows are ranges into that original source. Long lines wrap without changing
+line numbers in compiler diagnostics. The Markdown preview uses `md.parse_events` and
+projects blocks into native labels. Nothing gets executed while rendering.
+
+**Try it.** Paste a three-line expression over a result, move to a different cell, then come
+back and undo. Compare the headless test in `apps/desktop/input_tests.blood` with the
+system clipboard test in `scripts/preview.sh`.
+
+## 4. The notebook owns the rules
 
 [Notebook](../pkg/notebook/notebook.blood) is the central resource. Its methods
 manage cell identity, order, source and output validity. The package has no host
@@ -30,7 +48,7 @@ capabilities. [Lessons](../pkg/notebook/lessons.blood) use those same methods.
 **Try it.** Change a Markdown cell and observe which results stay fresh.
 Then edit a definition. Follow the difference through `Notebook.edit` and `invalidate`.
 
-## 4. A pure planner builds a program
+## 5. A pure planner builds a program
 
 [The planner](../pkg/execution/planner.blood) builds a scratch package's source.
 It records the original cell and line for each generated line. A function definition
@@ -40,7 +58,7 @@ A statement cell gets its own main. Earlier statement cells are never replayed.
 **Try it.** Replace `double(21)` with `double("abc")`. Find the generated line
 in the diagnostic, then see how `location` maps it back to the cell.
 
-## 5. Adapters perform external work
+## 6. Adapters perform external work
 
 [Compiler](../pkg/compiler/process.blood) translates a plan into a child process.
 Blood enforces that the linear child handle is consumed. A successful run waits for

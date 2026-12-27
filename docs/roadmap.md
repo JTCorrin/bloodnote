@@ -8,7 +8,7 @@ The UI and compiler run on the same machine. The notebook and execution packages
 | 0 · Foundation | Pinned Blood, dependency lock, native UI, CI matrix and tagged prereleases | Verify a downloaded app on a physical Mac and Wayland desktop |
 | 1 · Notebook | Saved output, versioned JSON, invalidation, atomic save, session backup | Offer recovery and version migration in the UI |
 | 2 · Runner | Shared definitions, scoped locals, cancellation, diagnostics, Run all | Map all compiler diagnostics and add clickable locations |
-| 3 · Editor | Dark UI, file sidebar, line editing, heading styles, animated drop, shortcuts | Full multiline paste, syntax highlighting, Markdown preview and keyboard cell navigation |
+| 3 · Editor | Multiline editing and paste, undo, syntax highlighting, Markdown preview, keyboard navigation | Refine long-document scrolling, input method composition and inline Markdown styling |
 | 4 · Learning | Twelve working notebooks and an architecture walkthrough | Add hints, exercise reset per cell and offline reference lookup |
 | 5 · Developer tools | Source origins and independent execution planner | Language server, search, tabs, rich output and Markdown export |
 | 6 · Distribution | Bundled toolchain, Linux archive, macOS app and checksums | Developer ID signing, notarization and release testing on target hardware |

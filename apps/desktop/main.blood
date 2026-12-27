@@ -103,6 +103,11 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         if ok && s.all { launch(mut s, mut jobs, i + 1) } else { s.all = false }
         return
     }
+    // Focus can leave a cell while compilation or a trust prompt pauses edits.
+    if msg is .Input { id, ev, advance, width } && ev.kind is .Blur {
+        let _ = handle_input(mut s, id, ev, advance, width)
+        return
+    }
     if s.active.is_some() {
         if msg is .Cancel {
             compiler.stop(mut jobs)
@@ -207,7 +212,12 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, ui.WindowH
         s.host = runner.window_handle(1)
         let messages = std.mem.replace(mut s.messages, [])
         let changed = !messages.is_empty() || s.active.is_some()
-        for msg in move messages { update(mut s, move msg, mut jobs) }
+        // The rest of the batch refers to the old notebook after New, Open or Learn.
+        let generation = s.generation
+        for msg in move messages {
+            if s.generation != generation { break }
+            update(mut s, move msg, mut jobs)
+        }
         if s.active.is_some() { update(mut s, .Tick, mut jobs) }
         if s.dirty && s.deadline != 0 && std.perf.now_ns() >= s.deadline {
             s.deadline = 0

@@ -22,7 +22,26 @@ The app runs locally. **Only run code you trust.** Cell programs run with your a
 3. Run the test again. Check the assertion and decide whether the function or the test should change.
 4. Open **06 Ownership** under Learn Blood. Each lesson opens a fresh practice copy. Edit or run it to save your copy.
 
-Use **+** and **−** beside a line to edit multi-line cells one line at a time.
+## Editing
+
+Click anywhere in a code cell to edit it. Each cell has its own selection and undo history.
+Long lines wrap visually without changing the saved source. Click a Markdown preview to
+edit the source and focus another cell to return to the preview.
+
+| Action | macOS | Linux |
+| --- | --- | --- |
+| Insert a newline | Enter | Enter |
+| Run a focused code cell | ⌘ Enter or Shift Enter | Ctrl Enter or Shift Enter |
+| Move between cells | ⌘ ↑ / ↓ | Ctrl ↑ / ↓ |
+| Select the cell source | ⌘ A | Ctrl A |
+| Undo / redo | ⌘ Z / ⌘ Shift Z | Ctrl Z / Ctrl Shift Z |
+| Insert four spaces | Tab | Tab |
+
+Paste multiline snippets directly. Copy, cut and paste use the system clipboard.
+Hold Shift while moving the cursor to extend a selection. Double-click to select a visual line.
+The preview supports headings, paragraphs, list items and code blocks. Links appear as text.
+
+
 The drop runs one cell. Click it again or press Escape to cancel. Use Command on Mac or Control on Linux with S to save, N for a new notebook, or Shift+Enter to run all.
 
 | Cell | Meaning |

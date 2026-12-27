@@ -1,0 +1,42 @@
+namespace desktop
+
+priv fn enqueue(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    receive(mut s, move msg, mut cmds)
+    move cmds
+}
+
+priv fn route(mut scene: ui.Scene<Msg>, mut s: State, event: ui.Input)
+    needs { ui.WindowHost } {
+    scene.input_with(mut s, event, draw, enqueue)
+    let messages = std.mem.replace(mut s.messages, [])
+    for msg in move messages {
+        if msg is .Input { id, ev, advance, width } {
+            let _ = handle_input(mut s, id, ev, advance, width)
+        }
+    }
+}
+
+test "cell editor commits multiline source, navigates and preserves undo by cell id" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let cells = ui.key("window").child("work").child("scroll").child("cells")
+        route(mut scene, mut s, .Focus(cells.child("cell-0-3").child("source")))
+        assert s.focused == 3
+        let cmd = ui.Mods { cmd: true }
+        route(mut scene, mut s, .Key { key: .Char('a'), mods: cmd })
+        route(mut scene, mut s, .Commit { text: "double(\n    23\n)" })
+        assert s.book.cells[2].source == "double(\n    23\n)"
+        route(mut scene, mut s, .Key { key: .Up, mods: cmd })
+        assert s.focused == 2
+        route(mut scene, mut s, .Key { key: .Down, mods: cmd })
+        assert s.focused == 3
+        route(mut scene, mut s, .Key { key: .Char('z'), mods: cmd })
+        assert s.book.cells[2].source == "double(21)"
+        route(mut scene, mut s, .Key { key: .End })
+        route(mut scene, mut s, .Key { key: .Enter })
+        assert s.book.cells[2].source == "double(21)\n"
+    }
+}
