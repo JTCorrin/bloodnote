@@ -82,6 +82,28 @@ For this preview the adapters are Blood packages calling standard services direc
 A network runner would need its own transport, isolation and authentication.
 No server starts when you launch Blood Notes.
 
+## 7. Developer tools
+
+[Tabs](../apps/desktop/tabs.blood) hold the inactive notebooks. Switching saves
+pending changes and moves the book, editor buffers, selection and trust state
+together. A new generation of UI keys prevents events for the outgoing document
+from editing the next one.
+
+[Find](../apps/desktop/find.blood) searches the original UTF-8 bytes and records
+the cell, offset and logical line. A source jump selects that range in the existing
+buffer. The same selection code handles a jump from **Inspect**.
+
+The [language-server adapter](../pkg/compiler/lsp.blood) sends the planner's
+generated source to the local `blood lsp` process. Blood's language server uses
+UTF-16 columns. The adapter translates the caret offset and maps a returned
+definition line back through the plan's `Origin` entries. The controller handles
+inspection separately from run results, so a lookup cannot overwrite output.
+
+[Rich output](../apps/desktop/output.blood) and [Markdown export](../pkg/storage/export.blood)
+read the same result. A table preview may reorder fields to match the first row.
+The exporter keeps the original text and chooses a fence long enough to contain
+embedded backticks.
+
 ## Checks worth reading
 
 - The domain test shows why moving a cell preserves identity.

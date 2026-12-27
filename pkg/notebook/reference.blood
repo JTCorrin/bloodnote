@@ -19,6 +19,8 @@ pub fn reference(query: str) -> Vec<Topic> {
         Topic { title: "Ownership and mut", note: "An exclusive borrow allows a function to change the caller’s value.", example: "fn bump(mut n: u64) { n += 1 }\nlet x = 1u64\nbump(mut x)\nx" },
         Topic { title: "Failures and fallback", note: "Use ?? to supply a value when parsing fails.", example: "std.num.parse_u64(\"later\") ?? 5" },
         Topic { title: "Standard output", note: "The notebook supplies Stdio. Use ? to propagate an I/O failure.", example: "std.sys.Stdio.write_out(\"Ready\\n\")?" },
+        Topic { title: "Table output", note: "Encode a vector of records as JSON. Use Raw text to see the original data.", example: "@derive(std.Json)\nstruct Point { pub x: u64, pub y: u64 }\nlet points: Vec<Point> = [Point { x: 2, y: 4 }, Point { x: 3, y: 9 }]\nstd.json.encode(points)" },
+        Topic { title: "Markdown output", note: "A text/markdown header on the first line requests a rendered preview.", example: "let count = 3u64\n\"text/markdown\\n## Summary\\n$$count items\"" },
         Topic { title: "Tests", note: "A test block checks an assumption. Its name appears in the test report.", example: "test \"addition\" { assert 1u64 + 2 == 3 }" },
         Topic { title: "Services", note: "Declare what a function needs and provide a test implementation.", example: "fn title() -> str needs { std.sys.Fs } { std.sys.Fs.read_text(\"name\") ?? \"Notes\" }\ntest \"fallback\" { provide { std.sys.MemFs } { assert title() == \"Notes\" } }" }
     ]

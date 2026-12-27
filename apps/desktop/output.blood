@@ -60,10 +60,69 @@ priv fn draw_table(rows: Vec<Vec<str>>, mut v: ui.View<Msg>) {
     }
 }
 
+priv fn output_view(s: State, i: u64, out: notebook.Output, small: ui.StyleId, mut v: ui.View<Msg>) {
+    let id = s.book.cells[i].id
+    let rich = if out.ok { display(out.text) } else { Display.Plain }
+    let raw = s.raw.contains(id)
+    let color = if out.stale { grey(145) } else if out.ok { grey(232) } else { ui.Color.srgb(255, 137, 137, 1.0) }
+    let result = v.style(text(14.0, ui.FACE_MONO, color))
+    let status = if out.stale { "Stale" } else if out.ok { "Output" } else { "Failed" }
+    v.row("result-bar", ui.Box { align: .Center }) { mut v =>
+        v.text("time", "$status   ${out.elapsed_ms} ms", small)
+        v.space()
+        if !(rich is .Plain) {
+            action(mut v, "raw", if raw { "Preview" } else { "Raw text" }, .Raw(id))
+        }
+        action(mut v, "copy-output", if out.ok { "Copy output" } else { "Copy error" },
+            .Copy { index: i, output: true })
+    }
+    let advance = std.num.max(6.0, v.measure_text("0000000000", ui.Font.sized(14.0, ui.FACE_MONO)) / 10.0)
+    let width = (std.num.max(96.0, v.width() - 296.0) / advance).to_u64()
+    if !raw && rich is .Table(records) {
+        draw_table(records, mut v)
+    } else if !raw && rich is .Markdown(body) {
+        preview(body, width, mut v)
+    } else {
+        plain_output(out.text, width, result, small, mut v)
+    }
+}
+
+priv fn plain_output(value: str, width: u64, result: ui.StyleId, small: ui.StyleId, mut v: ui.View<Msg>) {
+    let rows = editor.first_rows(value, width, 61)
+    for row in 0..std.num.min(rows.len(), 60) {
+        let line = rows[row]
+        if line.start < value.len() { v.text("out-$row", value[line.start..line.end], result) }
+    }
+    if rows.len() > 60 && rows[60].start < value.len() {
+        v.text("more", "Showing the first 60 rows. Copy to get the full text.", small)
+    }
+}
+
 test "rich output preserves column order and falls back for malformed or irregular data" {
     let data = "[{\"name\":\"One\",\"n\":1},{\"n\":2,\"name\":\"Two\"}]"
     assert display(data) is .Table(rows) && rows[2][0] == "Two" && rows[2][1] == "2"
     assert display("[{\"x\":1},{\"y\":false}]") is .Plain
     assert display("[1,2") is .Plain
     assert display("text/markdown\n# Result") is .Markdown(body) && body == "# Result"
+}
+
+test "rendering a table and toggling raw text leaves notebook output intact" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let data = "[{\"x\":2,\"y\":4}]"
+        s.book.cells[2].output = .Some(notebook.Output { ok: true, elapsed_ms: 2, text: data.clone() })
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        let cell = ui.key("window").child("work").child("scroll").child("cells").child("cell-0-3")
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(cell.child("table")).is_some()
+        update(mut s, .Raw(3), mut jobs)
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(cell.child("table")).is_none() && scene.rect_of(cell.child("out-0")).is_some()
+        assert !s.dirty && copy_text(s.book.cells[2], true) == .Some(data.clone())
+    }
 }

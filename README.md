@@ -50,6 +50,51 @@ Click **+ Code** below, type `greet()` and run it to see `Ready`.
 You can also put the call on a new line in the original cell. The runner shares
 top-level functions and types with later cells and keeps local variables private.
 
+## Developer tools
+
+Opening another notebook or lesson adds a **tab**. Click its title to switch or
+the × to close it. Changes save before switching. Each tab keeps its own
+selection and undo history for the session.
+
+| Action | macOS | Linux |
+| --- | --- | --- |
+| Find in this notebook | ⌘ F | Ctrl F |
+| Inspect the symbol at the caret | ⌘ I | Ctrl I |
+
+**Find** searches Code, Markdown source and full saved output. Use Previous
+and Next to preview matches, then **Go to** to select source or focus the
+matching result. Search ignores ASCII case and lists up to 1,000 matches.
+
+**Inspect** asks the bundled Blood language server for a signature. Try clicking
+inside `double` in `double(21)` in First steps. Choose **Inspect**, then
+**Definition** to jump to the declaration. Inspection happens on demand and
+leaves the last result intact. On a reopened file, **Inspect once** only grants
+permission for that lookup. Running code still requires trust.
+
+**Export .md** creates a snapshot in `~/Blood Notes/` using the notebook filename.
+For example, `Notes 1.bnotes` exports to `Notes 1.md` and then `Notes 1 (2).md`.
+Markdown cells become prose. Code and complete stored results use fenced blocks,
+including errors and stale results. Review the file before sharing.
+
+### Rich output
+
+Search **Reference** for **Table output** or **Markdown output** to copy a
+working example. Try this in a fresh Code cell to build a table.
+
+```blood
+@derive(std.Json)
+struct Point { pub x: u64, pub y: u64 }
+let points: Vec<Point> = [Point { x: 2, y: 4 }, Point { x: 3, y: 9 }]
+std.json.encode(points)
+```
+
+Successful results containing JSON arrays of records with matching fields render
+as tables. For a Markdown preview, put `text/markdown` on its own first line.
+For example, run `"text/markdown\n## Summary\nThree items"`.
+**Raw text** shows the original result, which is also what Copy and Export use.
+Previews support up to 32 KiB and tables of up to 60 rows and six scalar columns.
+Other output uses the text viewer.
+
 ## Editing
 
 Click anywhere in a code cell to edit it. Each cell has its own selection and undo history.

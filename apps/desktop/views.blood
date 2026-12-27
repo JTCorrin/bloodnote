@@ -106,42 +106,7 @@ priv fn cell(s: State, i: u64, mut v: ui.View<Msg>) {
         }
         source_view(s, i, parent, mut v)
         if s.inspection is .Some(note) && note.id == item.id { inspection_view(note.info, mut v) }
-        if item.output is .Some(out) {
-            let rich = if out.ok { display(out.text) } else { Display.Plain }
-            let raw = s.raw.contains(id)
-            let color = if out.stale { grey(145) } else if out.ok { grey(232) } else { ui.Color.srgb(255, 137, 137, 1.0) }
-            let result = v.style(text(14.0, ui.FACE_MONO, color))
-            let status = if out.stale { "Stale" } else if out.ok { "Output" } else { "Failed" }
-            v.row("result-bar", ui.Box { align: .Center }) { mut v =>
-                v.text("time", "$status   ${out.elapsed_ms} ms", small)
-                v.space()
-                if !(rich is .Plain) {
-                    action(mut v, "raw", if raw { "Preview" } else { "Raw text" }, .Raw(id))
-                }
-                action(mut v, "copy-output", if out.ok { "Copy output" } else { "Copy error" },
-                    .Copy { index: i, output: true })
-            }
-            let advance = std.num.max(6.0, v.measure_text("0000000000", ui.Font.sized(14.0, ui.FACE_MONO)) / 10.0)
-            let width = (std.num.max(96.0, v.width() - 296.0) / advance).to_u64()
-            if !raw && rich is .Table(records) {
-                draw_table(records, mut v)
-            } else if !raw && rich is .Markdown(body) {
-                preview(body, width, mut v)
-            } else {
-                plain_output(out.text, width, result, small, mut v)
-            }
-        }
-    }
-}
-
-priv fn plain_output(value: str, width: u64, result: ui.StyleId, small: ui.StyleId, mut v: ui.View<Msg>) {
-    let rows = editor.first_rows(value, width, 61)
-    for row in 0..std.num.min(rows.len(), 60) {
-        let line = rows[row]
-        if line.start < value.len() { v.text("out-$row", value[line.start..line.end], result) }
-    }
-    if rows.len() > 60 && rows[60].start < value.len() {
-        v.text("more", "Showing the first 60 rows. Copy to get the full text.", small)
+        if item.output is .Some(out) { output_view(s, i, out, small, mut v) }
     }
 }
 
