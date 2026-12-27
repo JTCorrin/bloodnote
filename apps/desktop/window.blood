@@ -141,7 +141,10 @@ priv fn advance(mut s: State, mut scene: ui.Scene<Msg>, changed: bool) -> Step {
 
 priv fn follow(mut s: State, move seen: Option<(Window, bool)>, changed: bool) -> bool {
     let .Some((window, missing)) = move seen else { return false }
-    if changed || missing || !(s.window is .Some(old) && old.generation == window.generation) {
+    // Messages can arrive before their layout. Replace partial measurements once
+    // more cells have been drawn, but keep the overscan during small scrolls.
+    let complete = s.window is .Some(old) && old.generation == window.generation && old.places.len() >= window.places.len()
+    if changed || missing || !complete {
         s.window = .Some(move window)
     }
     missing
@@ -269,6 +272,8 @@ test "the first frame after a tab change replaces viewport measurements even wit
         assert s.window is .Some(before) && before.places.len() == 4
         s.generation += 1
         s.book = notebook.lesson(0)
+        // A tab switch can be delivered before the new notebook is drawn.
+        let _ = advance(mut s, mut scene, true)
         turn(mut scene, mut shell, mut s, [])
         let _ = advance(mut s, mut scene, false)
         assert s.window is .Some(after) && after.generation == 1 && after.places.len() == s.book.cells.len()
