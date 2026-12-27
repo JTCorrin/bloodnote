@@ -18,12 +18,14 @@ jobs:
         include:
           - os: macos-15
             target: macos-arm64
+            blood_sha256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
           - os: ubuntu-24.04
             target: linux-x86_64
+            blood_sha256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install Linux renderer
@@ -41,9 +43,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           archive=blood-0.0.25-${{ matrix.target }}.tar.gz
-          gh release download v0.0.25 -R anomalyco/blood -p "$archive" -p SHA256SUMS.txt -D "$RUNNER_TEMP"
+          gh release download v0.0.25 -R anomalyco/blood -p "$archive" -D "$RUNNER_TEMP"
           cd "$RUNNER_TEMP"
-          grep "  $archive$" SHA256SUMS.txt | shasum -a 256 -c -
+          echo "${{ matrix.blood_sha256 }}  $archive" | shasum -a 256 -c -
           mkdir toolchain
           tar xzf "$archive" -C toolchain
           echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
@@ -68,7 +70,7 @@ jobs:
         run: bash scripts/sign-macos.sh
       - name: Test extracted archive
         run: bash scripts/verify-archive.sh "${{ matrix.target }}"
-      - uses: actions/upload-artifact@v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}
           path: dist/*
@@ -76,7 +78,7 @@ jobs:
       - name: Capture Linux desktop preview
         if: runner.os == 'Linux'
         run: xvfb-run -a bash scripts/preview.sh
-      - uses: actions/upload-artifact@v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && runner.os == 'Linux'
         with:
           name: preview
@@ -100,7 +102,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           merge-multiple: true
           pattern: '*-*'
@@ -110,5 +112,5 @@ jobs:
           sha256sum Bloodnote-* > SHA256SUMS.txt
           signing="The app is ad hoc signed and has no Apple notarization."
           if [[ -f notarized ]]; then signing="The app is Developer ID signed and notarized."; fi
-          printf "%s\n" "Phase 6 renames the app to Bloodnote and adds workspace folders, drag and drop, file renaming and toolbar icons. Existing notebooks stay in their original library. Includes Blood 0.0.25. See the [installation guide](https://github.com/JTCorrin/bloodnote#try-the-preview)." "" "Apple Silicon requires macOS 15+ and Xcode Command Line Tools 16.3+. $signing Linux needs Clang, LLD and a Vulkan driver. Only run trusted notebooks." > notes.md
+          printf "%s\n" "Bloodnote $GITHUB_REF_NAME improves scrolling and navigation in long notebooks, groups edits for undo, restores deleted cells and retries failed saves. Stopped runs keep partial output. The new book logo is included in the app and the separate brand archive. Includes Blood 0.0.25. Existing notebooks stay in their original library. See the [installation guide](https://github.com/JTCorrin/bloodnote#try-the-preview)." "" "Apple Silicon requires macOS 15+ and Xcode Command Line Tools 16.3+. $signing Linux needs Clang, LLD and a Vulkan driver. Only run trusted notebooks." > notes.md
           gh release create "$GITHUB_REF_NAME" Bloodnote-* SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file notes.md --generate-notes --prerelease

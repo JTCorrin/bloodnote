@@ -15,6 +15,7 @@ priv fn start_role(word: str) -> Role {
 
 /// Keep nested lines in their enclosing block. Strings and comments can contain
 /// arbitrary braces. Capabilities in a function signature have their own braces.
+/// Every line of a multi-line string belongs to the code that opened it.
 pub fn roles(source: str) -> Vec<Role> {
     let lexer = syntax.start("blood")
     let spans: Vec<syntax.Span> = []
@@ -50,7 +51,7 @@ pub fn roles(source: str) -> Vec<Role> {
             }
         }
         result.push(role)
-        if depth == 0 && !awaiting_body { role = .Blank; contract = false }
+        if depth == 0 && !awaiting_body && lexer.state() is .Normal { role = .Blank; contract = false }
     }
     move result
 }
@@ -64,4 +65,11 @@ test "classify declarations, nested bodies, comments and tests by source line" {
     assert lines[0] == .Blank
     for i in 1..8 { assert lines[i] == .Shared }
     assert lines[8] == .Local && lines[9] == .Local && lines[10] == .Test
+}
+
+test "multi-line strings keep blank lines and lines that resemble declarations" {
+    let quotes = std.text.repeat("\"", 3)
+    let lines = roles("let s = $quotes\na\n\n@bob hi\nfn\n$quotes\ns\nfn f() {}")
+    for i in 0..7 { assert lines[i] == .Local }
+    assert lines[7] == .Shared
 }

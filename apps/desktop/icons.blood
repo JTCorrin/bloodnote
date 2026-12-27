@@ -88,3 +88,33 @@ priv fn icon_action(mut v: ui.View<Msg>, key: str, glyph: Glyph, label: str, mov
     v.on_click(move msg)
     v.describe_click_label(if label.is_empty() { "New workspace" } else { label })
 }
+
+/// The compact version of brand/bloodnote.svg. Keep the crease and brush
+/// stroke legible at sidebar size without loading a texture on every frame.
+priv fn book_logo(mut v: ui.View<Msg>) {
+    v.canvas("book", ui.Size { w: 34.0, h: 26.0 }) { mut c, _ =>
+        let white = ui.canvas.StrokeStyle { width: 1.65, ink: grey(253) }
+        let edge = ui.canvas.StrokeStyle { width: 1.1, ink: grey(245) }
+        let left = ui.canvas.Pt.new(2.5, 7.5)
+        let top = ui.canvas.Pt.new(15.0, 7.0)
+        let right = ui.canvas.Pt.new(26.5, 1.5)
+        let foot = ui.canvas.Pt.new(18.5, 20.5)
+        let a = ui.canvas.Pt.new(5.5, 22.0)
+        let b = ui.canvas.Pt.new(31.0, 16.0)
+        c.line(left, a, white)
+        c.cubic_bezier(left, ui.canvas.Pt.new(6.5, 7.0), ui.canvas.Pt.new(11.5, 3.5), top, white)
+        c.cubic_bezier(top, ui.canvas.Pt.new(17.0, 3.0), ui.canvas.Pt.new(23.0, 2.5), right, white)
+        c.line(right, b, white)
+        c.line(top, foot, edge)
+        c.cubic_bezier(a, ui.canvas.Pt.new(9.0, 20.0), ui.canvas.Pt.new(15.0, 18.0), foot, white)
+        c.cubic_bezier(foot, ui.canvas.Pt.new(20.0, 17.5), ui.canvas.Pt.new(26.0, 15.5), b, white)
+        c.quad_bezier(ui.canvas.Pt.new(5.5, 24.5), ui.canvas.Pt.new(14.0, 21.0),
+            ui.canvas.Pt.new(18.5, 22.5), edge)
+        c.quad_bezier(ui.canvas.Pt.new(18.5, 22.5), ui.canvas.Pt.new(24.0, 18.0),
+            ui.canvas.Pt.new(32.0, 18.5), edge)
+        let ink = ui.Color.srgb(255, 12, 43, 1.0)
+        c.tri_solid(ui.canvas.Pt.new(4.0, 20.5), ui.canvas.Pt.new(6.0, 15.5), ui.canvas.Pt.new(19.0, 8.0), ink, 0)
+        c.tri_solid(ui.canvas.Pt.new(16.0, 10.0), ui.canvas.Pt.new(19.5, 8.0), ui.canvas.Pt.new(15.0, 16.0), ink, 0)
+        c.tri_solid(ui.canvas.Pt.new(15.0, 16.0), ui.canvas.Pt.new(18.0, 11.5), ui.canvas.Pt.new(29.5, 4.0), ink, 0)
+    }
+}

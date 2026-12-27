@@ -4,11 +4,12 @@ priv enum Msg {
     Run { index: u64 }, All, Cancel, Tick, Save, New, Confirm, Dismiss, Export, Raw { id: u64 },
     Inspect { index: u64 }, HideInspection, Jump { origin: execution.Origin },
     Find, HideFind, FindText { query: str }, StepMatch { back: bool }, GoToMatch,
+    Quit, Discard, StayOpen,
     Tab { index: u64 }, CloseTab { index: u64 },
     Organize { action: LibraryAction }, Draft { name: str }, ApplyName, ClosePanel,
     MoveTo { space: str }, ToggleSpace { space: str }, DragFile { file: str, event: ui.DragEvent },
     Open { index: u64 }, Title { text: str }, Insert { at: u64, kind: notebook.Kind },
-    Delete { index: u64 }, Up { index: u64 }, Down { index: u64 },
+    Delete { index: u64 }, Restore, Up { index: u64 }, Down { index: u64 },
     RenderMarkdown { id: u64 }, Copy { index: u64, output: bool },
     Input { id: u64, ev: ui.InputEvent, advance: f32, width: u64 },
     Focus { target: ui.Id }, Select { index: u64 },
@@ -33,6 +34,7 @@ priv struct State {
     lessons: Vec<str> = []
     lessons_open: bool = true
     raw: Set<u64> = Set.new()
+    deleted: Vec<Deleted> = []
     show_hint: bool = false
     show_reference: bool = false
     query: str = ""
@@ -44,6 +46,10 @@ priv struct State {
     dirty: bool = false
     trusted: bool = false
     backup_needed: bool = false
+    // The filename is only a suggestion until the first save creates it.
+    create_needed: bool = false
+    // Closing the window stopped because the notebook could not be saved.
+    leaving: bool = false
     confirm: Option<u64> = .None
     // Notebook selection survives editor blur, including clicks on the insert buttons.
     selected: u64 = 0
@@ -51,10 +57,55 @@ priv struct State {
     focused: u64 = 0
     host: u64 = 0
     generation: u64 = 0
+    window: Option<Window> = .None
+    observed_frame: u64 = 0
+    reveal: Option<Reveal> = .None
 }
 
+/// Keep trying after a failure. The cause may be a full disk or a missing folder.
+priv const RETRY_NS: u64 = 5000000000
+
 priv fn save(mut s: State) -> bool needs { std.sys.Fs } {
+    if !persist(mut s) {
+        s.deadline = std.perf.now_ns() + RETRY_NS
+        return false
+    }
+    s.deadline = 0
+    s.dirty = false
+    s.leaving = false
+    // Autosave runs often. Only a file the sidebar has not seen needs another scan.
+    if !s.org.library.files.contains(s.file) { refresh_library(mut s) }
+    true
+}
+
+/// Another window may have used the suggested name since it was chosen.
+priv fn create(mut s: State) -> bool needs { std.sys.Fs } {
+    let id: u64 = 1
+    let suggested = s.file.clone()
+    loop {
+        let made = storage.create(std.path.join(s.folder, s.file), s.book) ?? {
+            s.status = "Save failed. Check folder permissions."
+            return false
+        }
+        if made { break }
+        // Only count upwards, so an unreadable folder cannot repeat a name forever.
+        while s.org.library.files.contains("Notes $id.bnotes") || tab_for(s, "Notes $id.bnotes").is_some() { id += 1 }
+        s.file = "Notes $id.bnotes"
+        id += 1
+    }
+    s.create_needed = false
+    s.status = if s.file == suggested { "Saved" } else { "$suggested was taken. Saved as ${s.file}" }
+    true
+}
+
+priv fn persist(mut s: State) -> bool needs { std.sys.Fs } {
     let path = std.path.join(s.folder, s.file)
+    // The folder may have been moved or deleted while the notebook was open.
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? s.folder.clone()) ?? {
+        s.status = "Save failed. Check folder permissions."
+        return false
+    }
+    if s.create_needed { return create(mut s) }
     if s.backup_needed {
         storage.backup(path) ?? {
             s.status = "Could not back up the original. Changes remain unsaved."
@@ -67,9 +118,14 @@ priv fn save(mut s: State) -> bool needs { std.sys.Fs } {
         return false
     }
     s.status = "Saved"
-    s.dirty = false
-    s.org.library = storage.scan(s.folder)
     true
+}
+
+/// Whether the window can close without losing work.
+priv fn can_leave(mut s: State) -> bool needs { std.sys.Fs } {
+    if !s.dirty || save(mut s) { return true }
+    s.leaving = true
+    false
 }
 
 priv fn fresh(folder: str, scratch: str) -> State needs { std.sys.Fs } {
@@ -81,6 +137,7 @@ priv fn fresh(folder: str, scratch: str) -> State needs { std.sys.Fs } {
     State {
         book: notebook.starter(), folder: folder.clone(), scratch: scratch.clone(),
         file: "Notes $id.bnotes", org: Organizer { library: move library }, lessons: move lessons, trusted: true,
+        create_needed: true,
     }
 }
 
@@ -122,6 +179,10 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         s.lessons_open = !s.lessons_open
         return
     }
+    if msg is .StayOpen {
+        s.leaving = false
+        return
+    }
     if msg is .Copy { index, output } {
         if index >= s.book.cells.len() { return }
         s.selected = index
@@ -145,7 +206,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
     }
     if s.confirm.is_some() && !(msg is .Confirm | .Dismiss | .Cancel) { return }
     match move msg {
-        .Tick | .Copy { .. } | .ToggleLessons => return
+        .Tick | .Copy { .. } | .ToggleLessons | .Quit | .Discard | .StayOpen => return
         .Organize(_) | .DragFile { .. } => return
         .Draft(name) => { s.org.draft = move name; return }
         .ApplyName => { apply_name(mut s); return }
@@ -171,7 +232,10 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             if !s.raw.insert(id) { let _ = s.raw.remove(id) }
             return
         }
-        .Save => { let _ = save(mut s); return }
+        .Save => {
+            if save(mut s) { refresh_library(mut s) }
+            return
+        }
         .Select(i) => { if i < s.book.cells.len() { s.selected = i }; return }
         .Run(i) => {
             if i >= s.book.cells.len() { return }
@@ -236,14 +300,9 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         .Insert { .. } | .Reset(_) => return
         .Delete(i) => {
             if i >= s.book.cells.len() { return }
-            if s.focused == s.book.cells[i].id { s.focused = 0 }
-            if buffer_index(s.buffers, s.book.cells[i].id) is .Some(k) {
-                let _ = s.buffers.swap_remove(k) ?? { return }
-            }
-            s.book.delete(i)
-            if i < s.selected { s.selected -= 1 }
-            else if s.selected == s.book.cells.len() && s.selected > 0 { s.selected -= 1 }
+            delete_cell(mut s, i)
         }
+        .Restore => { if !restore_cell(mut s) { return } }
         .Up(i) => { if i > 0 { s.book.swap(i, i - 1); s.selected = i - 1 } }
         .Down(i) => { if i + 1 < s.book.cells.len() { s.book.swap(i, i + 1); s.selected = i + 1 } }
         .Focus(_) => return
@@ -280,8 +339,11 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, ui.WindowH
         let changed = !messages.is_empty() || s.active.is_some()
         // The rest of the batch refers to the old notebook after New, Open or Learn.
         let generation = s.generation
+        let quit = false
         for msg in move messages {
-            if s.generation != generation { break }
+            if msg is .Quit { quit = true; continue }
+            if msg is .Discard { s.dirty = false; quit = true; continue }
+            if s.generation != generation { continue }
             if msg is .DragFile { file, event } {
                 drag_file(mut s, mut runner, file, event)
                 continue
@@ -290,12 +352,12 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, ui.WindowH
         }
         if s.active.is_some() { update(mut s, .Tick, mut jobs) }
         if s.dirty && s.deadline != 0 && std.perf.now_ns() >= s.deadline {
-            s.deadline = 0
             let _ = save(mut s)
             changed = true
         }
+        if quit && can_leave(mut s) { break }
         if !live || runner.open_error_count() > 0 { break }
-        if changed { runner.invalidate_all() }
+        if look(mut s, mut runner, changed) || changed { runner.invalidate_all() }
     }
     if s.dirty { let _ = save(mut s) }
     if runner.open_error_count() > 0 { 2 } else { 0 }
@@ -303,6 +365,8 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, ui.WindowH
 
 priv fn shell(_s: State, mut sh: ui.app.Shell<u64, Msg>) {
     sh.window(1, "Bloodnote", 1080.0, 780.0)
+    // Save before the window goes away, while a failure can still be shown.
+    sh.on_close(.Quit)
 }
 
 priv fn receive(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -310,7 +374,13 @@ priv fn receive(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         if s.active.is_none() && s.confirm.is_none() { open_organizer(mut s, action, mut cmds) }
         return
     }
-    if msg is .Focus(target) { cmds.focus(target); return }
+    if msg is .Focus(target) {
+        for i in 0..s.book.cells.len() {
+            if source_key(s, i) == target { aim(mut s, i, target, false) }
+        }
+        cmds.focus(target)
+        return
+    }
     if msg is .Jump(origin) {
         if s.active.is_none() && s.confirm.is_none() { jump_line(mut s, origin, mut cmds) }
         return
@@ -328,8 +398,9 @@ priv fn receive(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let end = hit.offset + s.find_text.len()
             if hit.output {
                 s.selected = hit.index
-                let cells = ui.key("window").child("work").child("scroll").child("cells")
-                cmds.focus(cells.child("cell-${s.generation}-${s.book.cells[hit.index].id}").child("result-bar").child("copy-output"))
+                let target = cell_key(s, hit.index).child("result-bar").child("copy-output")
+                aim(mut s, hit.index, target, false)
+                cmds.focus(target)
             } else {
                 jump_source(mut s, hit.index, hit.offset, end, mut cmds)
             }
@@ -348,8 +419,9 @@ priv fn receive(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         } else if msg is .Reset(i) {
             if !reset_exercise(mut s, i) { return }
         }
-        let cells = ui.key("window").child("work").child("scroll").child("cells")
-        cmds.focus(cells.child("cell-${s.generation}-${s.focused}").child("source"))
+        let target = source_key(s, s.selected)
+        aim(mut s, s.selected, target, true)
+        cmds.focus(target)
         return
     }
     s.messages.push(move msg)

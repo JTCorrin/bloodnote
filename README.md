@@ -1,3 +1,5 @@
+<img src="brand/bloodnote.svg" width="104" alt="Bloodnote book logo">
+
 # Bloodnote
 
 A native desktop notebook for learning [Blood](https://github.com/anomalyco/blood).
@@ -111,6 +113,9 @@ Other output uses the text viewer.
 ## Editing
 
 Click anywhere in a code cell to edit it. Each cell has its own selection and undo history.
+Consecutive keystrokes undo in groups. **Undo delete** in the footer restores the last
+deleted cell with its editing history. Each open tab remembers up to 20 deletions until
+you close it. Restored results are marked stale until you run the cell again.
 Long lines wrap visually without changing the saved source. Double-click rendered Markdown to
 edit its source. Click **Render**, press Shift Enter or leave the editor to
 return to the borderless preview.
@@ -146,7 +151,9 @@ Run all stops at the first failure. Editing is paused during execution. Runs hav
 
 New installations store versioned JSON notebooks in `~/Bloodnote/` with the extension `.bnotes`.
 If `~/Blood Notes/` exists from an earlier preview, Bloodnote continues to use that library in place.
-The title is separate from the filename. Changes autosave after a short pause. Copy a shared file into your library before launching. Reopened files ask for trust before execution.
+The title is separate from the filename. Changes autosave after a short pause. Failed autosaves retry every five seconds.
+If a save fails during close, you can retry, keep editing or explicitly discard your changes.
+Two new notebooks in different windows can safely claim distinct filenames. Avoid editing the same saved file in multiple windows. Copy a shared file into your library before launching. Reopened files ask for trust before execution.
 Before overwriting a reopened notebook, the app keeps its previous contents in a sibling `.bnotes.bak` file.
 
 ## Development
@@ -167,3 +174,9 @@ The desktop executable accepts `--smoke` to exercise the starter notebook in a t
 See [how the code works](docs/architecture.md) and [the release workflow](.github/workflows/release.yml).
 
 See the [milestones and preview limitations](docs/roadmap.md).
+
+
+## Project artwork
+
+Download the [scalable book mark](brand/bloodnote.svg), [square PNG](brand/bloodnote.png)
+or [social preview](brand/social.png). The release also includes a separate brand archive.

@@ -1,12 +1,15 @@
 namespace desktop
 
-priv fn source_view(s: State, i: u64, parent: ui.Id, mut v: ui.View<Msg>) {
+/// Without `near`, keep the focus target and its keys but draw none of the text.
+priv fn source_view(s: State, i: u64, parent: ui.Id, near: bool, mut v: ui.View<Msg>) {
     let item = s.book.cells[i]
     let id = item.id
     let advance = std.num.max(6.0, v.measure_text("0000000000", ui.Font.sized(15.0, ui.FACE_MONO)) / 10.0)
     let width = (std.num.max(96.0, v.width() - 336.0) / advance).to_u64()
     let dragging = buffer_index(s.buffers, id) is .Some(k) && s.buffers[k].dragging
     v.col("source", ui.Box {}) { mut v =>
+        v.spacer(mark_key(cell_mark(s, i, v.width())), .Fixed(0.0), .Fixed(0.0))
+        if !near { return }
         if item.kind == .Markdown && s.focused != id {
             preview(item.source, width, mut v)
         } else {
@@ -87,7 +90,10 @@ priv fn draw_source(s: State, item: notebook.Cell, advance: f32, width: u64, mut
     let spans: Vec<syntax.Span> = []
     let base: u64 = 0
     let token: u64 = 0
-    for j in 0..rows.len() {
+    let shown = shown_rows(s, item.id, rows.len())
+    if shown.from > 0 { v.spacer("above", .Fill, .Fixed(shown.from.to_f32() * ROW)) }
+    // The lexer still has to read the rows above, which can open a string.
+    for j in 0..shown.to {
         let row = rows[j]
         let first = j == 0 || rows[j - 1].number != row.number
         if first {
@@ -100,7 +106,9 @@ priv fn draw_source(s: State, item: notebook.Cell, advance: f32, width: u64, mut
         let begin = token
         while token < spans.len() && base + spans[token].end <= row.end { token += 1 }
         let limit = if token < spans.len() && base + spans[token].start < row.end { token + 1 } else { token }
-        v.stack("row-$j", ui.Box { h: .Fixed(24.0) }) { mut v =>
+        if j < shown.from { continue }
+        if cursor is .Some(c) && c.row == j { v.spacer(caret_key(c.caret), .Fixed(0.0), .Fixed(0.0)) }
+        v.stack("row-$j", ui.Box { h: .Fixed(ROW) }) { mut v =>
             v.row("tokens", ui.Box { h: .Fill, align: .Center }) { mut v =>
                 v.text_box("number", if first { "${row.number}" } else { "" }, .Fixed(36.0), .Hug, numbers)
                 for t in begin..limit {
@@ -114,4 +122,5 @@ priv fn draw_source(s: State, item: notebook.Cell, advance: f32, width: u64, mut
             if cursor is .Some(c) { overlay(item.source, row, j, c, advance, mut v) }
         }
     }
+    if shown.to < rows.len() { v.spacer("below", .Fill, .Fixed((rows.len() - shown.to).to_f32() * ROW)) }
 }

@@ -1,0 +1,107 @@
+namespace desktop
+
+/// Send a message and run the loop's steps until nothing is pending.
+priv fn jump(mut scene: ui.Scene<Msg>, mut shell: ui.Window, mut s: State, move msg: Msg)
+    needs { ui.WindowHost } {
+    ui.dispatch_with(mut scene, mut s, move msg, draw, enqueue)
+    for _ in 0..REVEAL_TURNS + 2 {
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let messages = std.mem.replace(mut s.messages, [])
+        for m in move messages {
+            if m is .Input { id, ev, advance, width } { let _ = handle_input(mut s, id, ev, advance, width) }
+        }
+        let step = advance(mut s, mut scene, true)
+        if step.focus is .Some(target) {
+            ui.dispatch_with(mut scene, mut s, .Focus(target), draw) { mut s, move m, move cmds =>
+                refocus(mut s, move m, mut cmds)
+                cmds
+            }
+        }
+        if !step.again { return }
+    }
+    assert false
+}
+
+priv fn shows(scene: ui.Scene<Msg>, id: ui.Id) -> bool {
+    let port = scene.rect_of(scroll_key()) ?? ui.Rect.zero()
+    scene.rect_of(id) is .Some(at) && at.y >= port.y && at.y + ROW <= port.bottom()
+}
+
+test "jumps scroll their target into view and focus it" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = State { book: notebook.lesson(2), folder: ".", file: "demo.bnotes", scratch: "." }
+        for i in 0..20 {
+            s.book.append(.Code, "let a$i = 1
+a$i")
+            s.book.append(.Markdown, "## Part $i
+Some text")
+        }
+        let tall = s.book.cells.len()
+        let lines = ""
+        for i in 0..400 { lines.push("let line$i = 2
+") }
+        s.book.append(.Code, lines)
+        s.book.append(.Code, "after")
+        s.book.append(.Markdown, "far away note")
+        s.book.append(.Code, "last")
+        s.book.cells[20].output = .Some(notebook.Output { ok: true, elapsed_ms: 1, text: "far result" })
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let shell = ui.Window.headless(.Dark)
+        jump(mut scene, mut shell, mut s, .Find)
+        assert s.reveal.is_none() && scene.scroll_of(scroll_key()) == 0.0
+
+        // Find: down, further inside the same cell, back up, then in Markdown.
+        for needle in ["line10 ", "line300 ", "line399 ", "line200 ", "a3
+", "away", "a1
+"] {
+            s.find_text = needle.trim().clone()
+            s.match_index = 0
+            let hits = matches(s.book, s.find_text)
+            assert !hits.is_empty()
+            jump(mut scene, mut shell, mut s, .GoToMatch)
+            let i = hits[0].index
+            let source = source_key(s, i)
+            assert s.reveal.is_none() && s.selected == i && s.focused == s.book.cells[i].id
+            let caret = source.child(caret_key(hits[0].offset + s.find_text.len()))
+            assert shows(scene, caret) && scene.focused() == source
+        }
+
+        // Typing goes to the cell that was found.
+        s.find_text = "line300"
+        jump(mut scene, mut shell, mut s, .GoToMatch)
+        route(mut scene, mut s, .Commit { text: "found" })
+        assert s.book.cells[tall].source.contains("let found = 2")
+
+        s.find_text = "far result"
+        jump(mut scene, mut shell, mut s, .GoToMatch)
+        let copy = cell_key(s, 20).child("result-bar").child("copy-output")
+        assert shows(scene, copy) && scene.focused() == copy
+
+        // An error in a far cell.
+        jump(mut scene, mut shell, mut s, .Jump(execution.Origin { cell: s.book.cells[tall].id, line: 250 }))
+        assert scene.focused() == source_key(s, tall)
+        assert shows(scene, scene.focused().child(caret_key(s.buffers[buffer_index(s.buffers, s.focused) ?? 0].caret)))
+
+        // Cmd+Down and Cmd+Up leave the tall cell, whose neighbours are off screen.
+        for i in [tall + 1, tall, tall - 1] {
+            jump(mut scene, mut shell, mut s, .Focus(source_key(s, i)))
+            assert shows(scene, source_key(s, i)) && scene.focused() == source_key(s, i)
+        }
+
+        // A target that already shows must not move the page.
+        jump(mut scene, mut shell, mut s, .Focus(source_key(s, tall - 2)))
+        let at = scene.scroll_of(scroll_key())
+        jump(mut scene, mut shell, mut s, .Focus(source_key(s, tall - 1)))
+        assert scene.scroll_of(scroll_key()) == at && scene.focused() == source_key(s, tall - 1)
+
+        // A new cell below the screen, and a cell that disappears before the page gets there.
+        jump(mut scene, mut shell, mut s, .Insert { at: s.book.cells.len(), kind: .Code })
+        assert shows(scene, source_key(s, s.book.cells.len() - 1).child(caret_key(0)))
+        aim(mut s, 3, source_key(s, 3), false)
+        s.book.delete(3)
+        let _ = reveal(mut s, mut scene)
+        assert s.reveal.is_none()
+    }
+}

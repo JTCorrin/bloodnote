@@ -35,7 +35,8 @@ priv fn spawn(dir: str, move plan: execution.Plan, request: str) -> Job
     if plan.verb == "test" { cmd.args.push("--show-output") }
     if !request.is_empty() { cmd.args = ["lsp"] }
     let opts = std.sys.SpawnOptions.piped()
-    opts.stderr = .MergeStdout
+    // Language server logs on stderr would corrupt its framed replies.
+    if request.is_empty() { opts.stderr = .MergeStdout }
     let child = std.sys.spawn_io(cmd, opts)?
     if !request.is_empty() {
         child.write_all(std.bytes.of_str(request).view_of()) ?? {
@@ -55,6 +56,17 @@ pub fn stop(mut pending: Vec<Job>) needs { std.sys.Process } {
     }
 }
 
+priv const TIME_LIMIT_MS: u64 = 60000
+priv const OUTPUT_LIMIT: u64 = 262144
+
+/// Say why the run stopped, then keep what it printed. That is often the only clue.
+priv fn stopped(late: bool, bytes: [u8]) -> str {
+    let reason = if late { "Stopped after 60 seconds." } else { "Stopped at 256 KiB of output." }
+    if bytes.len() == 0 { return reason.clone() }
+    let kept = std.text.from_utf8_lossy(bytes[0..std.num.min(bytes.len(), OUTPUT_LIMIT)])
+    "$reason\n$kept"
+}
+
 pub fn poll(mut pending: Vec<Job>) -> Option<notebook.Output> needs { std.sys.Process } {
     let job = pending.pop_linear() ?? { return .None }
     let elapsed = (std.perf.now_ns() - job.started) / 1000000
@@ -64,16 +76,19 @@ pub fn poll(mut pending: Vec<Job>) -> Option<notebook.Output> needs { std.sys.Pr
         }
     } else { false }
 
-    if elapsed > 60000 || job.bytes.len() > 262144 {
+    let late = elapsed > TIME_LIMIT_MS
+    if late || job.bytes.len() > OUTPUT_LIMIT {
         std.sys.IoChild.abort(move job.child)
-        return .Some(notebook.Output { text: "Stopped at 60 seconds or 256 KiB output.", ok: false, elapsed_ms: elapsed })
+        return .Some(notebook.Output { text: stopped(late, job.bytes.view_of()), ok: false, elapsed_ms: elapsed })
     }
     if eof && (job.child.try_wait() ?? .None).is_some() {
         let status = std.sys.IoChild.wait(move job.child) ?? .Unknown
-        let text = job.bytes.to_str() ?? "Output is not UTF-8"
-        let hint = if job.plan.verb == "lsp" { "" } else { execution.location(job.plan, text) }
+        let ok = status is .Code(0)
+        let text = std.text.from_utf8_lossy(job.bytes.view_of())
+        // A successful program may print text that looks like a diagnostic.
+        let hint = if ok || job.plan.verb == "lsp" { "" } else { execution.location(job.plan, text) }
         if !hint.is_empty() { text = "$hint\n$text" }
-        return .Some(notebook.Output { text: move text, ok: status is .Code(0), elapsed_ms: elapsed })
+        return .Some(notebook.Output { text: move text, ok, elapsed_ms: elapsed })
     }
     pending.push_linear(move job)
     .None
@@ -166,6 +181,30 @@ test "every reference example runs in a new Code cell" {
                 if poll(mut jobs) is .Some(out) {
                     if !out.ok { dbg(topic.title.clone()); dbg(out.text.clone()) }
                     assert out.ok
+                    break
+                }
+            }
+        }
+    }
+}
+
+test "stopped runs keep their output and successful output is never relabelled" {
+    provide { std.sys.Host } {
+        assert stopped(true, "partial") == "Stopped after 60 seconds.\npartial"
+        assert stopped(true, "") == "Stopped after 60 seconds."
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-stopped")?
+        defer dir.close_quiet()
+        let jobs = Vec.new_linear<Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let n = notebook.Notebook { title: "Output" }
+        n.append(.Code, "\"see main.blood:7:1\"")
+        n.append(.Code, "let line = std.text.repeat(\"clue \", 1000)\nfor _ in 0..100 { std.sys.Stdio.write_out(line)? }")
+        for step in 0..2 {
+            jobs.push_linear(start(dir.path(), execution.plan(n, step))?)
+            loop {
+                if poll(mut jobs) is .Some(out) {
+                    if step == 0 { assert out.ok && out.text == "see main.blood:7:1" }
+                    else { assert !out.ok && out.text.starts_with("Stopped at 256 KiB of output.\nclue clue") }
                     break
                 }
             }

@@ -43,6 +43,22 @@ projects blocks into native labels. Nothing gets executed while rendering.
 back and undo. Compare the headless test in `apps/desktop/input_tests.blood` with the
 system clipboard test in `scripts/preview.sh`.
 
+### What happens when most of the notebook is offscreen
+
+[Window measurements](../apps/desktop/window.blood) track cell heights and the source
+rows near the viewport. The first draw measures the notebook. Later draws can reserve
+the height of a distant cell and skip its contents. A change to the width, text,
+output or other layout inputs invalidates that measurement. The test in the same file
+compares visible text and positions with a fully drawn notebook after scrolling.
+
+[Reveal](../apps/desktop/reveal.blood) handles a tricky case. Find can select a line
+the view skipped. The controller asks for that cell to be drawn, scrolls the caret
+or result into view, and gives it keyboard focus. A tab change cancels an old jump.
+
+**Try it.** Run `blood test --dev apps/desktop`. In the scrolling test, compare
+`part.node_count()` with `full.node_count()` after the two scenes display the same
+content. The count measures how many UI elements the renderer builds per frame.
+
 ## 4. The notebook owns the rules
 
 [Notebook](../pkg/notebook/notebook.blood) is the central resource. Its methods
@@ -53,6 +69,10 @@ capabilities. [Lessons](../pkg/notebook/lessons.blood) use those same methods.
 identify declaration, test and local lines. The notebook checks both the old
 and new text on edit. Adding or removing a declaration makes later results stale.
 Stable IDs keep editor history attached when a new block is inserted in the middle.
+
+[Deleted cells](../apps/desktop/deleted.blood) live in a bounded stack per tab. Moving
+the editing buffer onto that stack preserves the text undo history. Restoring calls
+`Notebook.restore`, which marks the old output stale and invalidates dependent results.
 
 **Try it.** Change a Markdown cell and observe which results stay fresh.
 Then edit a definition. Follow the difference through `Notebook.edit` and `invalidate`.

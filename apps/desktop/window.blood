@@ -1,0 +1,282 @@
+namespace desktop
+
+priv const ROW: f32 = 24.0
+
+/// Which cells and rows are close enough to the screen to draw. Without one, everything is drawn.
+/// Positions come from the last frame, so a frame can be behind by one scroll event. The margin
+/// hides that, and `look` asks for another frame when it does not.
+priv struct Window {
+    generation: u64
+    places: Map<u64, Place>
+}
+
+@derive(Copy)
+priv struct Place {
+    mark: u64
+    height: f32
+    far: bool
+    rows: Rows
+}
+
+@derive(Copy, Eq)
+priv struct Rows {
+    from: u64
+    to: u64
+}
+
+priv fn mix<T: ui.Stamp>(mut mark: u64, value: T) {
+    mark = ui.stamp_mix(mark, ui.Stamp.stamp(value))
+}
+
+/// Identify everything that affects a cell's height. A frame carries the mark it was drawn
+/// with, so a height is only reused for the same content at the same width.
+priv fn cell_mark(s: State, i: u64, width: f32) -> u64 {
+    let item = s.book.cells[i]
+    let mark: u64 = 0
+    mix(mut mark, (s.generation, item.id, width))
+    mix(mut mark, (item.kind == .Markdown, s.focused == item.id, s.raw.contains(item.id)))
+    mix(mut mark, item.source)
+    if item.output is .Some(out) {
+        mix(mut mark, out.text)
+        mix(mut mark, (true, out.ok))
+    }
+    if s.inspection is .Some(note) && note.id == item.id {
+        mix(mut mark, note.info.signature)
+        mix(mut mark, note.info.target.cell)
+    }
+    mark
+}
+
+priv fn mark_key(mark: u64) -> str { "mark-$mark" }
+
+/// The height to reserve for a cell that is far from the screen and has not changed.
+priv fn collapsed(s: State, i: u64, width: f32) -> Option<f32> {
+    let id = s.book.cells[i].id
+    if s.focused == id || s.selected == i { return .None }
+    let .Some(window) = s.window else { return .None }
+    let .Some(place) = window.places.lookup(id) else { return .None }
+    if !place.far || place.mark != cell_mark(s, i, width) { return .None }
+    .Some(place.height)
+}
+
+priv fn shown_rows(s: State, id: u64, count: u64) -> Rows {
+    let all = Rows { from: 0, to: count }
+    // The caret's row has to be drawn to be found.
+    if s.reveal is .Some(r) && r.id == id { return all }
+    let .Some(window) = s.window else { return all }
+    if window.generation != s.generation { return all }
+    let .Some(place) = window.places.lookup(id) else { return all }
+    // A far cell is only drawn when something is about to scroll it into view.
+    if place.far { return all }
+    let to = std.num.min(place.rows.to, count)
+    Rows { from: std.num.min(place.rows.from, to), to }
+}
+
+priv fn rows_between(source: ui.Rect, top: f32, bottom: f32) -> Rows {
+    let from = (std.num.max(0.0, top - source.y) / ROW).to_u64()
+    let to = (std.num.max(0.0, bottom - source.y) / ROW).to_u64() + 1
+    Rows { from, to }
+}
+
+/// Measure the last frame as it will be after scrolling down by `shift`. The flag is set when
+/// that frame left something visible undrawn.
+priv fn observe(s: State, scene: ui.Scene<Msg>, shift: f32) -> Option<(Window, bool)> {
+    let scroll = scroll_key()
+    let .Some(port) = scene.rect_of(scroll) else { return .None }
+    let cells = scroll.child("cells")
+    let places: Map<u64, Place> = Map.new()
+    let missing = false
+    for i in 0..s.book.cells.len() {
+        let item = s.book.cells[i]
+        let id = item.id
+        let key = cells.child("cell-${s.generation}-$id")
+        let source = key.child("source")
+        let mark = cell_mark(s, i, scene.vp().w)
+        let .Some(rect) = scene.rect_of(key) else { continue }
+        let .Some(body) = scene.rect_of(source) else { continue }
+        rect.y -= shift
+        body.y -= shift
+        let visible = rect.bottom() > port.y && rect.y < port.bottom()
+        if visible {
+            if collapsed(s, i, scene.vp().w).is_some() { missing = true }
+            let drawn = shown_rows(s, id, std.u64.MAX)
+            let needed = rows_between(body, port.y, port.bottom())
+            if needed.from < drawn.from || needed.to > drawn.to { missing = true }
+        }
+        // Messages may have changed the cell since that frame.
+        if scene.rect_of(source.child(mark_key(mark))).is_none() && s.focused != id { continue }
+        let far = rect.bottom() < port.y - port.h || rect.y > port.bottom() + port.h
+        let rows = rows_between(body, port.y - port.h, port.bottom() + port.h)
+        places.insert(id, Place { mark, height: rect.h, far, rows })
+    }
+    .Some((Window { generation: s.generation, places: move places }, missing))
+}
+
+/// Follow the scroll position. Returns whether another frame is needed.
+priv fn look(mut s: State, mut runner: ui.app.Runner<u64, Msg>, changed: bool) -> bool needs { ui.WindowHost } {
+    let .Some(slot) = runner.find_slot(1) else { return false }
+    let .Some(held) = runner.take_slot(slot) else { return false }
+    let step = advance(mut s, mut held.session.scene, changed)
+    runner.restore_slot(slot, move held)
+    if step.focus is .Some(target) {
+        let _ = runner.send(mut s, 1, .Focus(target), refocus)
+    }
+    step.again
+}
+
+/// Move a pending jump along, then follow the position it scrolled to.
+priv fn advance(mut s: State, mut scene: ui.Scene<Msg>, changed: bool) -> Step {
+    // Idle runner wakeups can return the same scene. Do not rehash every
+    // notebook source and result unless the UI advanced or a jump is pending.
+    if !changed && s.reveal.is_none() && s.window is .Some(w)
+        && w.generation == s.generation && s.observed_frame == scene.frames {
+        return Step {}
+    }
+    let step = reveal(mut s, mut scene)
+    let seen = observe(s, scene, step.shift)
+    s.observed_frame = scene.frames
+    if follow(mut s, move seen, changed || step.shift != 0.0) { step.again = true }
+    step
+}
+
+priv fn follow(mut s: State, move seen: Option<(Window, bool)>, changed: bool) -> bool {
+    let .Some((window, missing)) = move seen else { return false }
+    // Messages can arrive before their layout. Replace partial measurements once
+    // more cells have been drawn, but keep the overscan during small scrolls.
+    let complete = s.window is .Some(old) && old.generation == window.generation && old.places.len() >= window.places.len()
+    if changed || missing || !complete {
+        s.window = .Some(move window)
+    }
+    missing
+}
+
+priv fn turn(mut scene: ui.Scene<Msg>, mut shell: ui.Window, mut s: State, events: [ui.Input]) needs { ui.WindowHost } {
+    for ev in events { scene.input_with(mut s, ev, draw) { mut _s, move _msg, move cmds => cmds } }
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+}
+
+/// Everything on screen must look the same as when every cell is drawn.
+priv fn assert_same_screen(part: ui.Scene<Msg>, full: ui.Scene<Msg>) {
+    let cells = ui.key("window").child("work").child("scroll").child("cells")
+    assert part.rect_of(cells) == full.rect_of(cells)
+    let port = full.rect_of(ui.key("window").child("work").child("scroll")) ?? ui.Rect.zero()
+    let a = part.slab.v.decl
+    let b = full.slab.v.decl
+    let seen: u64 = 0
+    for n in 0..b.id.len() {
+        let rect = full.rect_of(b.id[n]) ?? { continue }
+        if rect.bottom() <= port.y || rect.y >= port.bottom() || b.text_len[n] == 0 { continue }
+        let found = a.find(b.id[n])
+        assert found.is_some()
+        let m = (found ?? 0).to_u64()
+        assert part.rect_of(b.id[n]) == .Some(rect)
+        let x = a.text_at[m].to_u64()
+        let y = b.text_at[n].to_u64()
+        assert a.bytes[x..x + a.text_len[m].to_u64()] == b.bytes[y..y + b.text_len[n].to_u64()]
+        seen += 1
+    }
+    assert seen > 0
+}
+
+test "scrolling draws every visible cell and row while most of a long notebook is skipped" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = State { book: notebook.lesson(2), folder: ".", file: "demo.bnotes", scratch: "." }
+        for i in 0..40 {
+            s.book.append(.Code, "let a$i = 1\na$i")
+            s.book.append(.Markdown, "## Part $i\nSome text")
+        }
+        s.book.append(.Code, std.text.repeat("let y = 2\n", 400))
+        s.book.append(.Code, "last")
+        s.book.cells[6].output = .Some(notebook.Output { ok: true, elapsed_ms: 1, text: "[{\"x\":1}]" })
+        let part = ui.Scene.new<Msg>(1080.0, 780.0)
+        let full = ui.Scene.new<Msg>(1080.0, 780.0)
+        part.prefer(.Instant)
+        full.prefer(.Instant)
+        let shell = ui.Window.headless(.Dark)
+        let full_shell = ui.Window.headless(.Dark)
+        for dy in [0.0f32, 0.0, 90.0, 700.0, 3000.0, -1200.0, 5000.0, 2500.0, 900.0, 4000.0, 9000.0, -20000.0] {
+            let wheel = [ui.Input.Wheel { x: 600.0, y: 500.0, dy }]
+            let window = std.mem.replace(mut s.window, .None)
+            turn(mut full, mut full_shell, mut s, wheel)
+            s.window = move window
+            turn(mut part, mut shell, mut s, wheel)
+            let tries: u64 = 0
+            while follow(mut s, observe(s, part, 0.0), false) {
+                turn(mut part, mut shell, mut s, [])
+                tries += 1
+                assert tries < 4
+            }
+            assert_same_screen(part, full)
+        }
+        // Edits, selection and results change heights above and inside the window.
+        s.selected = 5
+        s.book.edit(4, "one\ntwo\nthree")
+        s.book.cells[8].output = .Some(notebook.Output { ok: false, elapsed_ms: 1, text: "oops\nagain" })
+        // Run all also finishes cells that are far below the screen.
+        s.book.edit(50, "one\ntwo\nthree\nfour")
+        s.book.cells[60].output = .Some(notebook.Output { ok: true, elapsed_ms: 1, text: "a\nb\nc" })
+        for _ in 0..3 {
+            let window = std.mem.replace(mut s.window, .None)
+            turn(mut full, mut full_shell, mut s, [])
+            s.window = move window
+            turn(mut part, mut shell, mut s, [])
+            let _ = follow(mut s, observe(s, part, 0.0), true)
+        }
+        assert_same_screen(part, full)
+        // A second run can replace a result with a longer one.
+        s.book.cells[60].output = .Some(notebook.Output { ok: true, elapsed_ms: 1, text: "a\nb\nc\nd\ne" })
+        for _ in 0..3 {
+            let window = std.mem.replace(mut s.window, .None)
+            turn(mut full, mut full_shell, mut s, [])
+            s.window = move window
+            turn(mut part, mut shell, mut s, [])
+            let _ = follow(mut s, observe(s, part, 0.0), true)
+        }
+        assert_same_screen(part, full)
+        assert part.node_count() * 4 < full.node_count()
+
+        // Find can jump to a result whose cell is not drawn yet.
+        s.finding = true
+        s.find_text = "far result"
+        s.book.cells[70].output = .Some(notebook.Output { ok: true, elapsed_ms: 1, text: "far result" })
+        for _ in 0..2 { turn(mut part, mut shell, mut s, []); let _ = follow(mut s, observe(s, part, 0.0), true) }
+        let port = ui.key("window").child("work").child("scroll")
+        let copy = port.child("cells").child("cell-0-${s.book.cells[70].id}").child("result-bar").child("copy-output")
+        assert part.rect_of(copy).is_none()
+        ui.dispatch_with(mut part, mut s, .GoToMatch, draw) { mut s, move msg, move cmds =>
+            receive(mut s, move msg, mut cmds)
+            cmds
+        }
+        for _ in 0..3 { turn(mut part, mut shell, mut s, []); let _ = follow(mut s, observe(s, part, 0.0), true) }
+        assert s.selected == 70 && part.rect_of(copy).is_some()
+
+        // So can editing.
+        let source = port.child("cells").child("cell-0-${s.book.cells[40].id}").child("source")
+        assert part.rect_of(source).is_some() && part.rect_of(source.child("row-0")).is_none()
+        let _ = select_cell(mut s, 40)
+        s.focused = s.book.cells[40].id
+        turn(mut part, mut shell, mut s, [])
+        assert part.rect_of(source.child("row-0")).is_some()
+    }
+}
+
+test "the first frame after a tab change replaces viewport measurements even without further input" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let shell = ui.Window.headless(.Dark)
+        turn(mut scene, mut shell, mut s, [])
+        let _ = advance(mut s, mut scene, false)
+        assert s.window is .Some(before) && before.places.len() == 4
+        s.generation += 1
+        s.book = notebook.lesson(0)
+        // A tab switch can be delivered before the new notebook is drawn.
+        let _ = advance(mut s, mut scene, true)
+        turn(mut scene, mut shell, mut s, [])
+        let _ = advance(mut s, mut scene, false)
+        assert s.window is .Some(after) && after.generation == 1 && after.places.len() == s.book.cells.len()
+        assert s.observed_frame == scene.frames && !advance(mut s, mut scene, false).again
+    }
+}

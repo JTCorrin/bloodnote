@@ -37,7 +37,7 @@ priv fn add_space(mut s: State) needs { std.sys.Fs } {
         s.status = "Cannot create workspace. Check the name and folder permissions."
         return
     }
-    s.org.library = storage.scan(s.folder)
+    refresh_library(mut s)
     s.org.panel = .None
     s.status = "Created $name. Drag a notebook onto the workspace."
 }
@@ -54,13 +54,15 @@ priv fn change_path(mut s: State, file: str, space: str, name: str) needs { std.
     if current && (s.dirty || !s.org.library.files.contains(file)) {
         if !save(mut s) { return }
     }
+    // The first save picks another name when the suggested one was taken.
+    let source = if current { s.file.clone() } else { file.clone() }
     if space == storage.LEARN {
         let path = std.path.join(s.folder, space)
         if !(std.sys.Fs.exists(path) ?? true) {
             storage.create_space(s.folder, space) ?? { s.status = "Cannot create Learn Blood folder."; return }
         }
     }
-    storage.move_notebook(s.folder, file, dest) ?? {
+    storage.move_notebook(s.folder, source, dest) ?? {
         s.status = "File unchanged. Check the name, existing backups and permissions."
         return
     }
@@ -70,7 +72,7 @@ priv fn change_path(mut s: State, file: str, space: str, name: str) needs { std.
     }
     if space == storage.LEARN { s.lessons_open = true }
     let _ = s.org.collapsed.remove(space)
-    s.org.library = storage.scan(s.folder)
+    refresh_library(mut s)
     s.org.panel = .None
     s.status = if !current { "Moved to $dest" }
         else if storage.workspace(file) != space { "Moved" } else { "Renamed" }

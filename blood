@@ -3,7 +3,7 @@ set -eu
 tools="$(cd "$(dirname "$0")" && pwd)/.tools"
 if [ ! -x "$tools/blood/blood" ]; then exec blood "$@"; fi
 export PATH="$tools/blood:$tools/llvm/bin:$PATH"
-# Blood keeps the compiler cache outside the checkout.
-export BLOOD_CACHE_DIR="${BLOOD_CACHE_DIR:-${TMPDIR:-/tmp}/blood-notes-$(id -u)}"
+# Blood keeps the compiler cache outside the checkout. A name in /tmp could be claimed by another user.
+export BLOOD_CACHE_DIR="${BLOOD_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/blood-notes}"
 if [ -d "$tools/src" ]; then export BLOOD_PKG_OFFICIAL_REPO="$tools/src"; fi
 exec "$tools/blood/blood" "$@"

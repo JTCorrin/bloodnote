@@ -219,3 +219,19 @@ sleep 1
 import -window root "$RUNNER_TEMP/workspace-return.png"
 test -f "$HOME/Bloodnote/Tables.bnotes"
 test ! -e "$HOME/Bloodnote/Practice/Tables.bnotes"
+# The restored cell should keep its saved table even after autosaving deletion.
+table="$HOME/Bloodnote/Tables.bnotes"
+xdotool mousemove 1018 140 click 1
+sleep 1
+python3 - "$table" <<'PY'
+import json, sys
+assert json.load(open(sys.argv[1]))['cells'] == []
+PY
+xdotool mousemove 1004 744 click 1
+sleep 1
+import -window root "$RUNNER_TEMP/workspace-restore.png"
+python3 - "$table" <<'PY'
+import json, sys
+cell, = json.load(open(sys.argv[1]))['cells']
+assert 'Notebook' in cell['source'] and cell['output']['stale']
+PY

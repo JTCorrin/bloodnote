@@ -1,0 +1,97 @@
+namespace desktop
+
+/// A jump that is still on its way. The toolkit only focuses controls that are on screen and
+/// never scrolls to them, so the run loop scrolls first and focuses once the target shows.
+@derive(Copy)
+priv struct Reveal {
+    id: u64
+    generation: u64
+    target: ui.Id
+    // Show the caret's row instead of the whole target.
+    caret: bool
+    turns: u64 = 0
+}
+
+priv const REVEAL_TURNS: u64 = 10
+// Rows of context to keep around the target.
+priv const REVEAL_MARGIN: f32 = 72.0
+
+@derive(Copy)
+priv struct Step {
+    shift: f32 = 0.0
+    focus: Option<ui.Id> = .None
+    again: bool = false
+}
+
+priv fn scroll_key() -> ui.Id { ui.key("window").child("work").child("scroll") }
+
+priv fn cell_key(s: State, i: u64) -> ui.Id {
+    scroll_key().child("cells").child("cell-${s.generation}-${s.book.cells[i].id}")
+}
+
+priv fn source_key(s: State, i: u64) -> ui.Id { cell_key(s, i).child("source") }
+
+priv fn caret_key(caret: u64) -> str { "caret-$caret" }
+
+priv fn aim(mut s: State, i: u64, target: ui.Id, caret: bool) {
+    s.reveal = .Some(Reveal { id: s.book.cells[i].id, generation: s.generation, target, caret })
+}
+
+/// Where the target was drawn, or nothing while the last frame predates the jump.
+priv fn reveal_area(s: State, scene: ui.Scene<Msg>, i: u64, r: Reveal) -> Option<ui.Rect> {
+    let source = source_key(s, i)
+    let _ = scene.rect_of(source.child(mark_key(cell_mark(s, i, scene.vp().w))))?
+    if r.caret {
+        let k = buffer_index(s.buffers, r.id)?
+        let at = scene.rect_of(source.child(caret_key(s.buffers[k].caret)))?
+        return .Some(ui.Rect { h: ROW, ..at })
+    }
+    let at = scene.rect_of(r.target)?
+    let whole = scene.rect_of(cell_key(s, i))?
+    .Some(ui.Rect { h: whole.bottom() - at.y, ..at })
+}
+
+/// How far to scroll down so that `area` shows. Areas taller than the view align at the top.
+priv fn scroll_shift(area: ui.Rect, port: ui.Rect) -> f32 {
+    if area.y >= port.y && area.bottom() <= port.bottom() { return 0.0 }
+    let margin = std.num.min(REVEAL_MARGIN, std.num.max(0.0, port.h - area.h) / 2.0)
+    let above = area.y - margin - port.y
+    let below = area.bottom() + margin - port.bottom()
+    let shift = if above < 0.0 || area.h >= port.h { above } else { std.num.max(0.0, below) }
+    // Ignore rounding left over from the last scroll.
+    if shift.abs() < 0.5 { 0.0 } else { shift }
+}
+
+/// Move a pending jump along by one frame.
+priv fn reveal(mut s: State, mut scene: ui.Scene<Msg>) -> Step {
+    let .Some(r) = s.reveal else { return Step {} }
+    let i = for k in 0..s.book.cells.len() {
+        if s.book.cells[k].id == r.id { break k }
+    } else { s.book.cells.len() }
+    if i == s.book.cells.len() || r.generation != s.generation || r.turns == REVEAL_TURNS {
+        s.reveal = .None
+        return Step {}
+    }
+    r.turns += 1
+    s.reveal = .Some(r)
+    let scroll = scroll_key()
+    let .Some(area) = reveal_area(s, scene, i, r) else { return Step { again: true } }
+    let .Some(port) = scene.rect_of(scroll) else { return Step { again: true } }
+    let .Some(cells) = scene.rect_of(scroll.child("cells")) else { return Step { again: true } }
+    let shift = scroll_shift(area, port)
+    let now = scene.now_ns
+    let before = scene.eph.scroll_at(scroll, now).x
+    if shift != 0.0 && scene.eph.scroll_by(scroll, shift, std.num.max(0.0, cells.h - port.h), now) {
+        return Step { shift: scene.eph.scroll_at(scroll, now).x - before, again: true }
+    }
+    if scene.focused() == r.target {
+        s.reveal = .None
+        return Step {}
+    }
+    Step { focus: .Some(r.target), again: true }
+}
+
+/// `receive` would start another jump.
+priv fn refocus(mut _s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    if msg is .Focus(target) { cmds.focus(target) }
+}

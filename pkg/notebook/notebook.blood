@@ -72,6 +72,14 @@ pub fn Notebook.delete(mut n: Notebook, i: u64) {
     if old.shares() { invalidate(mut n, i, true) }
 }
 
+/// Put back a deleted cell. Its result may predate edits made since, so it returns stale.
+pub fn Notebook.restore(mut n: Notebook, i: u64, move cell: Cell) {
+    let at = std.num.min(i, n.cells.len())
+    let shared = cell.shares()
+    n.cells.insert(at, move cell) ?? { return }
+    invalidate(mut n, at, shared)
+}
+
 pub fn Notebook.swap(mut n: Notebook, a: u64, b: u64) {
     if a >= n.cells.len() || b >= n.cells.len() { return }
     n.cells.swap(a, b)
@@ -125,4 +133,14 @@ test "insert keeps IDs and invalidates later output when a function appears or d
     n.cells[3].output = .Some(result.clone())
     n.edit(2, "")
     assert n.cells[3].output is .Some(c) && c.stale
+}
+
+test "restoring a deleted definition keeps its identity and marks later results stale" {
+    let n = starter()
+    let cell = n.cells[1].clone()
+    n.delete(1)
+    n.cells[1].output = .Some(Output { text: "42", ok: true, elapsed_ms: 10 })
+    n.restore(1, move cell)
+    assert n.valid() && n.cells[1].id == 2 && n.cells[2].id == 3
+    assert n.cells[2].output is .Some(out) && out.stale
 }
