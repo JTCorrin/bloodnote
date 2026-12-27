@@ -67,7 +67,7 @@ pub fn lesson(index: u64) -> Notebook {
         }
         12 => {
             n.title = "13  UI playground"
-            n.append(.Markdown, "# A live counter\nRun the cell and choose Expand. Type your name, click Add one, then edit the label or padding and rerun.")
+            n.append(.Markdown, "# A live counter\nRun the cell, then type your name and click Add one in the result. Choose Expand to see it beside the code. Edit the label or padding and rerun.")
             n.append(.Code, "struct Counter { count: u64 = 0, name: str = \"Blood\" }\nenum Msg { Add, Reset, Name { value: str } }\n\nfn draw(s: Counter, mut v: ui.View<Msg>) {\n    v.col(\"body\", ui.Box { pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>\n        v.label(\"Hello, $${s.name}!\")\n        v.field(\"name\", \"Name\", s.name, ui.FieldSpec {}) { move name => .Name(move name) }\n        v.label(\"Count $${s.count}\")\n        v.row(\"buttons\", ui.Box { gap: 10.0 }) { mut v =>\n            v.button(\"plus\", \"Add one\", .Add)\n            v.button(\"reset\", \"Reset\", .Reset)\n        }\n    }\n}\nfn update(mut s: Counter, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {\n    match move msg {\n        .Add => s.count += 1\n        .Reset => s.count = 0\n        .Name(value) => s.name = move value\n    }\n    move cmds\n}\n\npreview(Counter {}, draw, update)")
         }
         _ => {

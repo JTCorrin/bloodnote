@@ -1,0 +1,224 @@
+namespace desktop
+
+/// Pictures come from a cell's own output. Decoding is pure Blood and bounded, because a
+/// notebook from someone else can hold any bytes here. A small SVG can still take minutes to
+/// draw, so that only happens right after a trusted run. The result is kept as a PNG.
+priv const PICTURE_W: u64 = 1200
+priv const PICTURE_H: u64 = 900
+priv const PICTURE_PIXELS: u64 = 16000000
+
+priv const SVG: str = "image/svg+xml\n"
+priv const WAV: str = "audio/wav;base64\n"
+
+@derive(Copy, Eq)
+priv struct Extent {
+    w: f32
+    h: f32
+}
+
+priv fn is_picture(value: str) -> bool {
+    if value.starts_with(SVG) { return true }
+    for kind in ["png", "jpeg", "gif", "webp"] {
+        if value.starts_with("image/$kind;base64\n") { return true }
+    }
+    false
+}
+
+priv fn body_of(value: str) -> str {
+    let at = std.text.find(value, "\n") ?? { return "" }
+    value[at + 1..value.len()].trim().clone()
+}
+
+priv fn fit(w: u64, h: u64) -> Extent {
+    let scale = std.num.min(1.0, std.num.min(PICTURE_W.to_f32() / std.num.max(1, w).to_f32(), PICTURE_H.to_f32() / std.num.max(1, h).to_f32()))
+    Extent { w: std.num.max(1.0, w.to_f32() * scale), h: std.num.max(1.0, h.to_f32() * scale) }
+}
+
+/// The size on the page, read from the header alone.
+priv fn picture_extent(value: str) -> Option<Extent> {
+    let body = body_of(value)
+    if value.starts_with(SVG) {
+        // The renderer draws an empty page when there is no drawing at all.
+        if !body.contains("<svg") { return .None }
+        let area = svg.probe_svg_viewport(std.bytes.of_str(body).view_of(), 0, 0) ?? { return .None }
+        return .Some(fit(area.width, area.height))
+    }
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(body).view_of(), .Standard) ?? { return .None }
+    let header = image.inspect(bytes, image.Caps { max_pixels: PICTURE_PIXELS }) ?? { return .None }
+    .Some(fit(header.w.to_u64(), header.h.to_u64()))
+}
+
+/// Draw an SVG result once. An empty string means there is nothing to show.
+priv fn draw_svg(value: str) -> str {
+    let size = picture_extent(value) ?? { return "" }
+    let body = body_of(value)
+    // Twice the page size stays sharp on a high-density screen. Busy drawings settle for less.
+    for scale in [2u64, 1] {
+        if scale == 2 && body.split("<").len() > 5000 { continue }
+        let w = std.num.max(1, size.w.to_u64()) * scale
+        let h = std.num.max(1, size.h.to_u64()) * scale
+        let drawn = svg.render(std.bytes.of_str(body).view_of(), w, h) ?? { return "" }
+        let frame = image.Image { w: drawn.width.to_u32(), h: drawn.height.to_u32(), pixels: move drawn.pixels }
+        let png = image.png_encode(frame) ?? { return "" }
+        if png.len() <= compiler.FRAME_BYTES { return std.enc.base64_str(png.view_of(), .Standard) }
+    }
+    ""
+}
+
+priv fn decode_picture(out: notebook.Output) -> Option<image.Image> {
+    let data = if out.text.starts_with(SVG) { out.drawing.clone() } else { body_of(out.text) }
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(data).view_of(), .Standard) ?? { return .None }
+    let source = image.decode(bytes, image.Caps { max_pixels: PICTURE_PIXELS }) ?? { return .None }
+    if source.w.to_u64() <= PICTURE_W * 2 && source.h.to_u64() <= PICTURE_H * 2 { return .Some(move source) }
+    let size = fit(source.w.to_u64(), source.h.to_u64())
+    .Some(image.resample(source, size.w.to_u32(), size.h.to_u32(), .Bilinear) ?? { return .None })
+}
+
+/// Playing time of a WAV result, or none when the header is not one. Reads a few bytes only.
+priv fn sound_seconds(value: str) -> Option<f32> {
+    if !value.starts_with(WAV) { return .None }
+    let data = value[WAV.len()..value.len()].trim()
+    if data.len() < 60 { return .None }
+    let head = std.enc.base64_decode_vec(std.bytes.of_str(data[0..60]).view_of(), .Standard) ?? { return .None }
+    if !head[0..4].eq(b"RIFF") || !head[8..12].eq(b"WAVE") { return .None }
+    let rate = std.bytes.load_u32_le(head.view_of(), 28)
+    if rate == 0 { return .None }
+    .Some(std.num.max(0.0, (data.len() / 4 * 3).to_f32() - 44.0) / rate.to_f32())
+}
+
+/// The system's own player reads the file. Sound only ever starts from a click.
+priv fn start_player(path: str) -> Option<std.sys.IoChild> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    for name in ["afplay", "pw-play", "paplay", "aplay", "ffplay"] {
+        let program = std.sys.which(name, .BinaryOnly) ?? { continue }
+        let cmd = std.sys.command(program)
+        cmd.args = if name == "ffplay" { ["-nodisp", "-autoexit", "-loglevel", "error", path.clone()] } else { [path.clone()] }
+        let opts = std.sys.SpawnOptions.piped()
+        opts.stderr = .MergeStdout
+        let child = std.sys.spawn_io(cmd, opts) ?? { continue }
+        child.close_stdin()
+        return .Some(move child)
+    }
+    .None
+}
+
+priv fn hush(mut s: State, mut player: Vec<std.sys.IoChild>) needs { std.sys.Process } {
+    s.playing = 0
+    loop {
+        let child = player.pop_linear() ?? { return }
+        std.sys.IoChild.abort(move child)
+    }
+}
+
+priv fn play(mut s: State, mut player: Vec<std.sys.IoChild>, id: u64)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    hush(mut s, mut player)
+    let i = index_of_cell(s, id) ?? { return }
+    let .Some(out) = s.book.cells[i].output else { return }
+    if !out.ok || sound_seconds(out.text).is_none() { return }
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(body_of(out.text)).view_of(), .Standard) ?? {
+        s.status = "This sound is damaged."
+        return
+    }
+    let path = std.path.join(s.scratch, "sound.wav")
+    std.sys.Fs.write_atomic(path, bytes) ?? { s.status = "Could not prepare the sound."; return }
+    let child = start_player(path) ?? {
+        s.status = "No audio player found. Install PipeWire, PulseAudio or ALSA tools."
+        return
+    }
+    player.push_linear(move child)
+    s.playing = id
+    s.playing_generation = s.generation
+    s.status = "Playing sound"
+}
+
+/// Returns whether the page changed. A new result, a deleted cell or another tab ends the sound.
+priv fn poll_player(mut s: State, mut player: Vec<std.sys.IoChild>) -> bool needs { std.sys.Process } {
+    if s.playing == 0 { return false }
+    let audible = s.playing_generation == s.generation && index_of_cell(s, s.playing) is .Some(i)
+        && s.book.cells[i].output is .Some(out) && out.ok && sound_seconds(out.text).is_some()
+    let child = player.pop_linear() ?? { s.playing = 0; return true }
+    if audible {
+        let status = child.try_wait() ?? .None
+        if status.is_none() { player.push_linear(move child); return false }
+        s.status = if status is .Some(.Code(0)) { "Ready" } else { "The audio player could not play this sound." }
+    }
+    std.sys.IoChild.abort(move child)
+    s.playing = 0
+    true
+}
+
+priv fn sound_view(s: State, id: u64, seconds: f32, small: ui.StyleId, mut v: ui.View<Msg>) {
+    v.row("sound", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+        if s.playing == id { action(mut v, "stop-sound", "Stop", .StopSound) }
+        else { action(mut v, "play", "Play", .Play(id)) }
+        let tenths = (seconds * 10.0 + 0.5).to_u64()
+        v.text("length", "WAV   ${tenths / 10}.${tenths % 10} s", small)
+    }
+}
+
+test "pictures are sized from their header and damaged ones are refused" {
+    let drawing = "${SVG}<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='#f00'/></svg>"
+    assert is_picture(drawing) && picture_extent(drawing) == .Some(Extent { w: 40.0, h: 20.0 })
+    let out = notebook.Output { ok: true, elapsed_ms: 1, text: drawing.clone() }
+    // A file can hold an SVG that takes minutes to draw. Only a run draws it.
+    assert decode_picture(out).is_none()
+    out.drawing = draw_svg(drawing)
+    assert decode_picture(out) is .Some(drawn) && drawn.w == 80 && drawn.h == 40 && drawn.pixels[0] == 255 && drawn.pixels[1] == 0
+    // A busy drawing is drawn at page size.
+    let busy = "${SVG}<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'>${std.text.repeat("<circle cx='9' cy='9' r='2'/>", 6000)}</svg>"
+    out.drawing = draw_svg(busy)
+    out.text = move busy
+    assert decode_picture(out) is .Some(plain) && plain.w == 40
+    let large = image.Image { w: 4800, h: 40, pixels: Vec.filled<u8>(4800 * 40 * 4, 200) }
+    let png = image.png_encode(large)?
+    let value = "image/png;base64\n${std.enc.base64_str(png.view_of(), .Standard)}"
+    assert picture_extent(value) == .Some(Extent { w: 1200.0, h: 10.0 })
+    assert decode_picture(notebook.Output { ok: true, elapsed_ms: 1, text: move value }) is .Some(small) && small.w == 1200 && small.h == 10
+    for bad in ["image/png;base64\nnot base64", "image/png;base64\niVBORw==", "image/svg+xml\n", "image/svg+xml\n<svg width='9999999' height='9999999'/>"] {
+        assert is_picture(bad) && draw_svg(bad).is_empty()
+        assert decode_picture(notebook.Output { ok: true, elapsed_ms: 1, text: bad.clone() }).is_none()
+    }
+    assert !is_picture("image/tiff;base64\nAAAA") && !is_picture("an image/png;base64\n")
+}
+
+/// A second of silence, for tests.
+priv fn silence() -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("RIFF")
+    b.push_u32_le(8036)
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(16)
+    b.push_u16_le(1)
+    b.push_u16_le(1)
+    b.push_u32_le(4000)
+    b.push_u32_le(8000)
+    b.push_u16_le(2)
+    b.push_u16_le(16)
+    b.push_str("data")
+    b.push_u32_le(8000)
+    for _ in 0..4000u64 { b.push_u16_le(0) }
+    "${WAV}${std.enc.base64_str(b.view_of(), .Standard)}"
+}
+
+test "a sound shows its length and stops when its result goes away" {
+    provide { std.sys.Host, ui.WindowHost } {
+        assert sound_seconds(silence()) is .Some(length) && length > 0.99 && length < 1.01
+        assert sound_seconds("${WAV}UklGRg==").is_none() && sound_seconds("text").is_none()
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-sound")?
+        defer dir.close_quiet()
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: dir.path().clone() }
+        s.book.cells[2].output = .Some(notebook.Output { ok: true, elapsed_ms: 1, text: silence() })
+        let player = Vec.new_linear<std.sys.IoChild>()
+        defer player.drain_with { move child => std.sys.IoChild.abort(move child) }
+        // Stand in for the system player, which a build machine may not have.
+        let cmd = std.sys.command("/bin/sleep")
+        cmd.args = ["30"]
+        player.push_linear(std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?)
+        s.playing = 3
+        assert !poll_player(mut s, mut player) && s.playing == 3
+        s.book.cells[2].output = .Some(notebook.Output { ok: true, elapsed_ms: 1, text: "42" })
+        assert poll_player(mut s, mut player) && s.playing == 0 && player.is_empty()
+        play(mut s, mut player, 3)
+        assert s.playing == 0 && player.is_empty()
+    }
+}

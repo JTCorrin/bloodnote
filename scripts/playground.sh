@@ -20,6 +20,15 @@ done
 capture built
 file=$(grep -l iVBOR "$HOME"/Bloodnote/*.bnotes | head -1)
 cp "$file" "$RUNNER_TEMP/before.bnotes"
+# The preview works on the page too. Scroll to the end of the notebook and click Add one there.
+xdotool mousemove 640 500 click --repeat 40 --delay 20 5
+sleep 1
+capture page
+xdotool mousemove 294 622 click 1
+sleep 2
+capture page-count
+! cmp -s "$file" "$RUNNER_TEMP/before.bnotes"
+cp "$file" "$RUNNER_TEMP/before.bnotes"
 xdotool mousemove 450 744 click 1
 sleep 1
 capture drawer

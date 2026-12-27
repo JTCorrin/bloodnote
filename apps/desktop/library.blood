@@ -9,13 +9,16 @@ priv struct Organizer {
     panel: Option<LibraryAction> = .None
     draft: str = ""
     drop: Option<str> = .None
+    menu: Option<FileMenu> = .None
+    /// The notebook named in the open delete warning.
+    doomed: Option<str> = .None
 }
 
 priv fn open_organizer(mut s: State, action: LibraryAction, mut cmds: ui.Cmds<Msg>) {
     s.org.panel = .Some(action)
     s.org.draft = if action == .Rename { storage.stem(s.file) } else { "" }
     if action != .Move {
-        cmds.focus(ui.key("window").child("work").child("organize").child("entry"))
+        cmds.focus(ui.key("app").child("window").child("work").child("organize").child("entry"))
     }
 }
 
@@ -97,7 +100,7 @@ priv fn move_file(mut s: State, file: str, space: str) needs { std.sys.Fs } {
 
 /// Use the actual layout, including scroll offsets. Ignore clipped groups.
 priv fn destination(scene: ui.Scene<Msg>, s: State, x: f32, y: f32) -> Option<str> {
-    let rail = ui.key("window").child("sidebar")
+    let rail = ui.key("app").child("window").child("sidebar")
     for key in ["course", "lessons"] {
         if scene.rect_of(rail.child(key)) is .Some(rect) && rect.contains(x, y) {
             return .Some(storage.LEARN)

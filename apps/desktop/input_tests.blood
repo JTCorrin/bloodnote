@@ -22,7 +22,7 @@ test "cell editor commits multiline source, navigates and preserves undo by cell
         let scene = ui.Scene.new<Msg>(1080.0, 780.0)
         let host = ui.FakeShell {}
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-        let cells = ui.key("window").child("work").child("scroll").child("cells")
+        let cells = ui.key("app").child("window").child("work").child("scroll").child("cells")
         route(mut scene, mut s, .Focus(cells.child("cell-0-3").child("source")))
         assert s.focused == 3
         let cmd = ui.Mods { cmd: true }
@@ -102,7 +102,7 @@ test "one insert bar follows keyboard focus, rendered Markdown and a new cell" {
         let scene = ui.Scene.new<Msg>(1080.0, 780.0)
         scene.prefer(.Instant)
         let host = ui.FakeShell {}
-        let cells = ui.key("window").child("work").child("scroll").child("cells")
+        let cells = ui.key("app").child("window").child("work").child("scroll").child("cells")
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
         assert_insert_at(scene, cells, 1, 4)
         let second = cells.child("cell-0-2").child("source")
@@ -133,7 +133,7 @@ test "collapsing Learn Blood frees space for files and survives notebook changes
         let scene = ui.Scene.new<Msg>(1080.0, 780.0)
         scene.prefer(.Instant)
         let host = ui.FakeShell {}
-        let rail = ui.key("window").child("sidebar")
+        let rail = ui.key("app").child("window").child("sidebar")
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
         assert scene.rect_of(rail.child("lessons")).is_some()
         let files = scene.rect_of(rail.child("files")) ?? ui.Rect.zero()
@@ -165,7 +165,7 @@ test "deleting a selected last cell moves selection back and an empty notebook c
         let scene = ui.Scene.new<Msg>(1080.0, 780.0)
         let host = ui.FakeShell {}
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-        let cells = ui.key("window").child("work").child("scroll").child("cells")
+        let cells = ui.key("app").child("window").child("work").child("scroll").child("cells")
         assert_insert_at(scene, cells, 0, 0)
     }
 }
@@ -178,7 +178,7 @@ test "workspace hit testing follows the sidebar including collapsed targets" {
     let scene = ui.Scene.new<Msg>(1080.0, 780.0)
     scene.prefer(.Instant)
     let host = ui.FakeShell {}
-    let rail = ui.key("window").child("sidebar")
+    let rail = ui.key("app").child("window").child("sidebar")
     let list = rail.child("files").child("list")
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     assert scene.rect_of(list.child("space-0").child("file-0")).is_none()

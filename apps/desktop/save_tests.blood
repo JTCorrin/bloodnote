@@ -80,7 +80,7 @@ test "a failed close offers retry or discard" {
     let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
     let scene = ui.Scene.new<Msg>(1080.0, 780.0)
     let host = ui.FakeShell {}
-    let row = ui.key("window").child("work").child("unsaved")
+    let row = ui.key("app").child("window").child("work").child("unsaved")
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     assert scene.rect_of(row).is_none()
     s.leaving = true

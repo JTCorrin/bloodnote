@@ -12,18 +12,19 @@ The UI and compiler run on the same machine. The notebook and execution packages
 | 4 · Learning | Thirteen working notebooks, hints, undoable exercise reset, offline reference and architecture walkthrough | Try the exercises on macOS and Wayland |
 | 5 · Developer tools | On-demand Blood LSP inspection and definition jumps, notebook search, tabs, table and Markdown previews, Markdown export | Try large notebooks and multi-tab workflows on target desktops |
 | 6 · Distribution | Workspace folders, drag and drop, file renaming, action icons, Bloodnote packages, archive checks and optional signing | Verify Developer ID signing with credentials and test on target hardware |
-| 7 · UI playground | Counter lesson, saved inline frames and a resizable interactive drawer | Check keyboard focus and scaling on physical Apple Silicon and Wayland desktops |
+| 7 · UI playground | Counter lesson, previews that respond on the page and in a resizable drawer | Check keyboard focus and scaling on physical Apple Silicon and Wayland desktops |
+| 8 · Media output | SVG drawings, PNG, JPEG, GIF and WebP pictures, and WAV playback | Listen to a sound on macOS and on PipeWire |
 
 ## Phase 7 · Experiment with Blood UI
 
-The [Counter walkthrough](../README.md#try-the-ui-playground) uses the same Code cell and
+The [Counter walkthrough](../README.md#build-a-small-interface) uses the same Code cell and
 Model–View–Update pattern as Bloodnote. The [implementation notes](architecture.md#interactive-ui-cells)
 cover compilation, input, saved output and process lifetime.
 
 ### Desktop acceptance checks
 
-1. Run the Counter lesson. Check the inline snapshot and expand the drawer.
-2. Click **Add one** once. Check for 1, type in the field and verify the source stays unchanged.
+1. Run the Counter lesson. Click **Add one** on the page, then expand the drawer.
+2. Click **Add one** again. Check for 2, type in the field and verify the source stays unchanged.
 3. Drag the divider. Check that the pointer still hits both buttons and text remains legible.
 4. Edit the increment, rerun and verify that the drawer stays open with a fresh counter.
 5. Introduce a syntax error. Copy the diagnostic and check the last good frame is still available.

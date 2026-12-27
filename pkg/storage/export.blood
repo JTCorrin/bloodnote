@@ -28,7 +28,13 @@ pub fn markdown(n: notebook.Notebook) -> str {
             let label = if out.ok { "Output" } else { "Error" }
             let stale = if out.stale { " (stale)" } else { "" }
             doc.push("**$label$stale**\n\n")
-            fenced(mut doc, "text", out.text)
+            if out.encoded() {
+                let end = std.text.find(out.text, ";") ?? 0
+                doc.push("_Not included: ${out.text[0..end]}, ${out.text.len() / 1024} KiB encoded._\n\n")
+                continue
+            }
+            if !out.preview.is_empty() { doc.push("_The UI snapshot is not included._\n\n") }
+            if !out.text.is_empty() || out.preview.is_empty() { fenced(mut doc, "text", out.text) }
         }
     }
     move doc
@@ -63,4 +69,15 @@ test "export retains source, prose and complete stale errors without replacing a
         assert doc.contains("## Hello\n\n${ticks}blood\nmissing()")
         assert doc.contains("**Error (stale)**\n\n$ticks`text\n$ticks\nfailure")
     }
+}
+
+test "export names pictures, sounds and snapshots instead of dumping their data" {
+    let n = notebook.Notebook { title: "Test" }
+    n.append(.Code, "tone")
+    n.append(.Code, "preview(a, b, c)")
+    n.cells[0].output = .Some(notebook.Output { ok: true, elapsed_ms: 0, text: "audio/wav;base64\nUklGRg==" })
+    n.cells[1].output = .Some(notebook.Output { ok: true, elapsed_ms: 0, text: "", preview: "iVBORw==" })
+    let doc = markdown(n)
+    assert doc.contains("_Not included: audio/wav, 0 KiB encoded._") && !doc.contains("UklGRg")
+    assert doc.contains("_The UI snapshot is not included._") && !doc.contains("iVBOR")
 }

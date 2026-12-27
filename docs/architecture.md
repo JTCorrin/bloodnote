@@ -122,7 +122,17 @@ inspection separately from run results, so a lookup cannot overwrite output.
 [Rich output](../apps/desktop/output.blood) and [Markdown export](../pkg/storage/export.blood)
 read the same result. A table preview may reorder fields to match the first row.
 The exporter keeps the original text and chooses a fence long enough to contain
-embedded backticks.
+embedded backticks. It names pictures and sounds instead of writing out their data.
+
+[Media](../apps/desktop/media.blood) reads the first line of a result to recognise an SVG,
+an encoded picture or a WAV file. Decoding is bounded pure Blood, since a notebook from
+someone else can hold any bytes. A small SVG can take minutes to draw, so that happens once,
+after a run, and the result is saved as a PNG. A picture's size comes from its header, so an off-screen
+cell keeps its height while its pixels are released. Sound goes to the system's player and
+starts only from a click.
+
+[Deleting a notebook](../apps/desktop/delete_file.blood) removes the file first and its tab second, and drops
+unsaved edits so autosave can't bring it back. The menu and warning cover the window and block what is under them.
 
 ## Organizing a notebook
 
@@ -168,8 +178,9 @@ require no compiler process.
 
 The playground uses Model–View–Update twice. In the [lesson](../pkg/notebook/lessons.blood),
 `Counter` owns the data, `draw` describes widgets, and `update` handles messages such as
-`.Add`. In Bloodnote, [the drawer](../apps/desktop/preview_view.blood) displays a texture
-and converts local input coordinates to the child's 400 × 220 canvas.
+`.Add`. In Bloodnote, [the drawer](../apps/desktop/preview_view.blood)
+and [the page](../apps/desktop/output.blood) display the same texture
+and convert local input coordinates to the child's 400 × 220 canvas.
 
 1. [The planner](../pkg/execution/planner.blood) recognises a standalone `preview(...)`
    call and supplies the host capabilities. Functions and types keep their original
@@ -180,11 +191,13 @@ and converts local input coordinates to the child's 400 × 220 canvas.
 3. [The worker](../playground/scratch/preview.blood) presents a frame, writes a PNG
    and signals readiness. It waits on stdin until the host sends an input batch.
    A single outstanding batch keeps the host from reading a half-written frame.
-   The 60-second timeout applies during builds and frame requests. Idle time is free.
+   Builds that include the toolkit may take 180 seconds and frame requests 60. Idle time is free.
 4. [The desktop model](../apps/desktop/playground.blood) decodes at most 1.5 MiB
    of PNG data at 1× or 2× and releases offscreen textures. The notebook keeps
    the last frame as base64 alongside ordinary console output. Loading recreates
-   a texture without launching a process. Only the live drawer accepts input.
+   a texture without launching a process. The live cell accepts input on the page and in the
+   drawer. Shortcuts such as Save pass through to the notebook. Pointer movement is merged
+   while a frame is pending.
 
 **Try it.** Add a `.Double` message, render a third button, and implement its
 branch in `update`. Run the cell and compare the inline output with the drawer.

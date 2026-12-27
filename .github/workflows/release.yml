@@ -88,6 +88,9 @@ jobs:
           name: preview
           path: |
             ${{ runner.temp }}/preview.png
+            ${{ runner.temp }}/delete-menu.png
+            ${{ runner.temp }}/delete-warning.png
+            ${{ runner.temp }}/deleted.png
             ${{ runner.temp }}/editing.png
             ${{ runner.temp }}/error.png
             ${{ runner.temp }}/rendered.png
@@ -117,5 +120,5 @@ jobs:
           sha256sum Bloodnote-* > SHA256SUMS.txt
           signing="The app is ad hoc signed and has no Apple notarization."
           if [[ -f notarized ]]; then signing="The app is Developer ID signed and notarized."; fi
-          printf "%s\n" "Bloodnote $GITHUB_REF_NAME adds an interactive Blood UI playground. Open UI playground, run the counter, then choose Expand UI to edit the name and click Add one. Saving preserves a snapshot. Reopen and run again to interact. Includes Blood 0.0.25. Existing notebooks stay in their original library. See the [installation guide](https://github.com/JTCorrin/bloodnote#try-the-preview)." "" "Apple Silicon requires macOS 15+ and Xcode Command Line Tools 16.3+. $signing Linux needs Clang, LLD and a Vulkan driver. Only run trusted notebooks." > notes.md
+          printf "%s\n" "Bloodnote $GITHUB_REF_NAME is the first beta. UI cells respond to clicks and typing right on the page. Right-click a notebook in the sidebar to delete it, after a warning. Results can show SVG drawings, pictures and WAV sound. Checking UI definitions is much faster, and save, find and new-notebook shortcuts work while a preview has focus. Includes Blood 0.0.25. Existing notebooks stay in their original library. See the [installation guide](https://github.com/JTCorrin/bloodnote#install)." "" "Apple Silicon requires macOS 15+ and Xcode Command Line Tools 16.3+. $signing Linux needs Clang, LLD and a Vulkan driver. Only run trusted notebooks." > notes.md
           gh release create "$GITHUB_REF_NAME" Bloodnote-* SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file notes.md --generate-notes --prerelease

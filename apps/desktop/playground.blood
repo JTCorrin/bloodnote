@@ -28,6 +28,9 @@ priv struct PreviewTexture {
     generation: u64
     stamp: u64
     image: ui.ImageId
+    /// Known before the pixels are, so a picture that is off screen keeps its place.
+    size: Extent
+    loaded: bool
 }
 
 priv fn index_of_cell(s: State, id: u64) -> Option<u64> {
@@ -49,6 +52,21 @@ priv fn stop_if_changed(mut s: State, mut jobs: Vec<compiler.Job>) needs { std.s
         && s.book.cells[i].output is .Some(out) && !out.stale { return }
     if s.play.generation == s.generation { s.status = "UI stopped" }
     end_preview(mut s, mut jobs)
+}
+
+/// Input goes to the live cell from the page or the drawer. Only the newest pointer position
+/// matters, and dropping it must never crowd out a button release.
+priv fn queue_event(mut s: State, move event: PreviewInput) {
+    let i = index_of_cell(s, s.play.live) ?? { return }
+    if s.play.live == 0 { return }
+    if event.kind == "down" { s.selected = i }
+    let count = s.play.events.len()
+    if event.kind == "move" && count > 0 && s.play.events[count - 1].kind == "move" {
+        s.play.events[count - 1] = move event
+        return
+    }
+    if count >= 128 && event.kind != "up" && event.kind != "cancel" { return }
+    s.play.events.push(move event)
 }
 
 /// Advance only on input or a completed frame. An idle preview has no execution timeout.
@@ -74,6 +92,9 @@ priv fn poll_preview(mut s: State, mut jobs: Vec<compiler.Job>) -> bool
         end_preview(mut s, mut jobs)
         s.status = "Preview stopped. See the cell for details."
     }
+    // Moving the pointer usually draws the same frame. That is not a change worth saving.
+    if s.book.cells[i].output is .Some(previous) && out.ok && previous.ok
+        && previous.preview == out.preview && previous.text == out.text { return false }
     s.book.cells[i].output = .Some(move out)
     s.dirty = true
     s.deadline = std.perf.now_ns() + 400000000
@@ -88,40 +109,69 @@ priv fn decode_frame(png: str) -> Option<image.Image> {
     .Some(move frame)
 }
 
-priv fn preview_texture(s: State, id: u64) -> Option<ui.ImageId> {
+priv fn preview_texture(s: State, id: u64) -> Option<PreviewTexture> {
     for t in s.play.textures {
-        if t.id == id && t.generation == s.generation { return .Some(t.image) }
+        if t.id == id && t.generation == s.generation { return .Some(t) }
     }
     .None
 }
 
-/// Decode once per visible frame. A reopened notebook only gets an inert texture.
+priv const FRAME: Extent = Extent { w: 400.0, h: 220.0 }
+/// Decoded pictures are large. Cells beyond this many keep their place until others scroll away.
+priv const TEXTURE_LIMIT: u64 = 24
+
+/// A cell shows its UI snapshot, or a picture it printed.
+priv fn has_visual(out: notebook.Output) -> bool {
+    !out.preview.is_empty() || (out.ok && is_picture(out.text))
+}
+
+/// Decode once per visible frame. A reopened notebook only gets inert textures.
 priv fn sync_textures(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
     let next: Vec<PreviewTexture> = []
     let changed = false
+    let loaded: u64 = 0
+    let decodes: u64 = 0
     for i in 0..s.book.cells.len() {
         let c = s.book.cells[i]
-        if s.play.drawer != c.id && s.window is .Some(w) && w.generation == s.generation
-            && w.places.lookup(c.id) is .Some(p) && p.far { continue }
         let .Some(out) = c.output else { continue }
-        if out.preview.is_empty() { continue }
-        // Layout can be unavailable during the first frame of a long notebook.
-        if next.len() >= 12 && s.play.drawer != c.id { continue }
-        let stamp = ui.Stamp.stamp(out.preview)
+        if !has_visual(out) { continue }
+        let far = s.window is .Some(w) && w.generation == s.generation
+            && w.places.lookup(c.id) is .Some(p) && p.far
+        let wanted = s.play.drawer == c.id || (!far && loaded < TEXTURE_LIMIT)
+        if wanted { loaded += 1 }
+        let snapshot = !out.preview.is_empty()
+        let stamp = if snapshot { ui.Stamp.stamp(out.preview) } else { ui.Stamp.stamp(out.text) ^ ui.Stamp.stamp(out.drawing) }
         let old: Option<PreviewTexture> = for k in 0..s.play.textures.len() {
             let t = s.play.textures[k]
             if t.generation == s.generation && t.id == c.id { break .Some(s.play.textures.swap_remove(k) ?? { return false }) }
         } else { .None }
-        if old is .Some(t) && t.stamp == stamp {
-            next.push(PreviewTexture { id: c.id, generation: s.generation, stamp, image: t.image })
+        let prior = if old is .Some(t) { t.image } else { ui.ImageId.none() }
+        let known = old is .Some(t) && t.stamp == stamp
+        let size = if old is .Some(t) && known { t.size }
+            else if snapshot { FRAME } else { picture_extent(out.text) ?? Extent { w: 0.0, h: 0.0 } }
+        if !wanted {
+            sh.release_image(prior)
+            if !known { changed = true }
+            next.push(PreviewTexture { id: c.id, generation: s.generation, stamp, image: ui.ImageId.none(), size, loaded: false })
             continue
         }
-        let prior = if old is .Some(t) { t.image } else { ui.ImageId.none() }
-        let texture = if decode_frame(out.preview) is .Some(frame) {
+        if old is .Some(t) && known && t.loaded { next.push(t); continue }
+        // Spread large pictures over several frames, so opening a notebook never stalls.
+        if !snapshot {
+            decodes += 1
+            if decodes > 2 {
+                sh.release_image(prior)
+                next.push(PreviewTexture { id: c.id, generation: s.generation, stamp, image: ui.ImageId.none(), size, loaded: false })
+                changed = true
+                continue
+            }
+        }
+        let decoded = if snapshot { decode_frame(out.preview) } else { decode_picture(out) }
+        let texture = if decoded is .Some(frame) {
             sh.replace_image(prior, frame.pixels, frame.w.to_u64(), frame.h.to_u64())
         } else { ui.ImageId.none() }
         if texture.is_none() { sh.release_image(prior) }
-        next.push(PreviewTexture { id: c.id, generation: s.generation, stamp, image: texture })
+        next.push(PreviewTexture { id: c.id, generation: s.generation, stamp, image: texture, size, loaded: true })
         changed = true
     }
     for t in s.play.textures { sh.release_image(t.image); changed = true }
@@ -149,5 +199,63 @@ test "a saved preview starts paused and a source edit stops live interaction" {
         s.book.delete(1)
         stop_if_changed(mut s, mut jobs)
         assert s.play.drawer == 0
+    }
+}
+
+test "pointer positions are merged and a full queue still accepts the button release" {
+    let s = State { book: notebook.lesson(12), folder: ".", file: "demo.bnotes", scratch: "." }
+    queue_event(mut s, PreviewInput { kind: "down" })
+    assert s.play.events.is_empty()
+    s.play.live = 2
+    queue_event(mut s, PreviewInput { kind: "down" })
+    assert s.selected == 1
+    for i in 0..300u64 { queue_event(mut s, PreviewInput { kind: "move", x: i.to_f32() }) }
+    assert s.play.events.len() == 2 && s.play.events[1].x == 299.0
+    for _ in 0..200u64 { queue_event(mut s, PreviewInput { kind: "text", text: "a" }) }
+    assert s.play.events.len() == 128
+    queue_event(mut s, PreviewInput { kind: "up" })
+    assert s.play.events.len() == 129 && s.play.events[128].kind == "up"
+}
+
+test "a live preview on the page takes clicks and text while notebook shortcuts still work" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = State { book: notebook.Notebook { title: "UI" }, folder: ".", file: "demo.bnotes", scratch: "." }
+        s.book.append(.Code, "preview(Counter {}, draw, update)")
+        s.book.cells[0].output = .Some(notebook.Output { ok: true, elapsed_ms: 5, text: "", preview: "frame" })
+        s.play.textures.push(PreviewTexture { id: 1, generation: 0, stamp: 0, image: ui.ImageId { raw: 1 }, size: FRAME, loaded: true })
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let shell = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let surface = ui.key("app").child("window").child("work").child("scroll").child("cells").child("cell-0-1").child("surface")
+        let area = scene.rect_of(surface) ?? ui.Rect.zero()
+        assert area.w == 400.0 && area.h == 220.0
+        let x = area.x + 40.0
+        let y = area.y + 110.0
+        let inputs = [ui.Input.Down { x, y }, ui.Input.Up { x, y }, ui.Input.Commit { text: "hi" },
+            ui.Input.Key { key: .Char('s'), mods: ui.Mods { cmd: true } }, ui.Input.Key { key: .Enter, mods: ui.Mods {} }]
+        // A saved snapshot is only a picture.
+        for ev in inputs { scene.input_with(mut s, ev, draw) { mut s, move msg, move cmds => receive(mut s, move msg, mut cmds); cmds } }
+        for msg in s.messages { assert !(msg is .PreviewEvent(_)) }
+        s.messages.clear()
+        s.play.live = 1
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        for ev in inputs { scene.input_with(mut s, ev, draw) { mut s, move msg, move cmds => receive(mut s, move msg, mut cmds); cmds } }
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let kinds: Vec<str> = []
+        let saves: u64 = 0
+        for msg in s.messages {
+            if msg is .PreviewEvent(event) {
+                kinds.push(event.kind.clone())
+                if event.kind == "down" { assert event.x == 40.0 && event.y == 110.0 }
+            }
+            if msg is .Save { saves += 1 }
+        }
+        assert kinds == ["down", "up", "text", "enter"] && saves == 1
+        assert s.play.drawer == 0
+        update(mut s, .PreviewEvent(PreviewInput { kind: "down" }), mut jobs)
+        assert s.play.events.len() == 1
     }
 }

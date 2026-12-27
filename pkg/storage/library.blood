@@ -108,6 +108,40 @@ pub fn move_notebook(folder: str, file: str, target: str) needs { std.sys.Fs } f
     }
 }
 
+/// Delete a notebook and the backup beside it. False means the backup is still there.
+pub fn delete_notebook(folder: str, file: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = checked(folder, file)?
+    if std.sys.Fs.stat(path)?.kind != .File { fail std.sys.io(.Invalid, path) }
+    std.sys.Fs.remove(path)?
+    if !(std.sys.Fs.exists("$path.bak") ?? true) { return true }
+    std.sys.Fs.remove("$path.bak") ?? { return false }
+    true
+}
+
+test "deleting removes one notebook and its backup, and nothing outside the library" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-delete")?
+        defer dir.close_quiet()
+        let root = std.path.join(dir.path(), "library")
+        std.sys.Fs.make_dir_all(root)?
+        create_space(root, "Practice")?
+        for name in ["Practice/One.bnotes", "Practice/Two.bnotes", "../Outside.bnotes"] {
+            save(std.path.join(root, name), notebook.starter())?
+            backup(std.path.join(root, name))?
+        }
+        std.sys.write_text(std.path.join(root, "notes.md"), "keep")?
+        assert delete_notebook(root, "Practice/One.bnotes")?
+        assert scan(root).files == ["Practice/Two.bnotes"]
+        assert !std.sys.Fs.exists(std.path.join(root, "Practice/One.bnotes.bak"))?
+        assert std.sys.Fs.exists(std.path.join(root, "Practice/Two.bnotes.bak"))?
+        for bad in ["../Outside.bnotes", "Practice/One.bnotes", "Practice", "notes.md", "", "Practice/Two.bnotes.bak"] {
+            assert (try delete_notebook(root, bad)).is_err()
+        }
+        assert std.sys.Fs.exists(std.path.join(dir.path(), "Outside.bnotes"))?
+        assert std.sys.Fs.exists(std.path.join(root, "notes.md"))? && scan(root).files.len() == 1
+    }
+}
+
 test "move and rename keep contents, allow empty workspaces and never replace files or backups" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("bloodnote-library")?

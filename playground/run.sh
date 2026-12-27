@@ -2,8 +2,12 @@
 # $PWD is a private temporary directory, shared only by this notebook session.
 set -eu
 sdk=$(cd "$(dirname "$0")" && pwd)
-if [ ! -f pkg/ui/package.blood ]; then
-  cp -R "$sdk/pkg" "$sdk/workspace.blood" .
+# Rename last, so a run cancelled during the copy starts again instead of building half a toolkit.
+if [ ! -d pkg ]; then
+  rm -rf pkg.part
+  cp -R "$sdk/pkg" pkg.part
+  cp "$sdk/workspace.blood" .
+  mv pkg.part pkg
 fi
 if [ -d "$sdk/include" ]; then export BLOOD_CC="$sdk/cc"; fi
 case "$2" in
@@ -14,7 +18,8 @@ case "$2" in
       exit 1
     fi
     exec ./playground ;;
-  check) exec "$1" check --no-color ;;
+  # Checking the whole workspace would also check every line of the UI toolkit.
+  check) exec "$1" check --no-color scratch ;;
   run) exec "$1" run --no-color scratch.main ;;
   test) exec "$1" test --no-color --show-output scratch ;;
   *) exit 2 ;;
