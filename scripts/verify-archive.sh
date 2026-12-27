@@ -5,7 +5,13 @@ temp=$(mktemp -d "$RUNNER_TEMP/verify.XXXXXXXX")
 trap 'rm -rf "$temp"' EXIT
 cd "$temp"
 if [[ $1 == macos-arm64 ]]; then
-  ditto -x -k "$out"/Bloodnote-*-macos-arm64.zip .
+  # Install it the way a person would: open the image, then copy the app out.
+  mkdir volume
+  hdiutil attach -nobrowse -readonly -mountpoint "$temp/volume" "$out"/Bloodnote-*-macos-arm64.dmg
+  trap 'hdiutil detach -force "$temp/volume" >/dev/null 2>&1 || true; rm -rf "$temp"' EXIT
+  [[ $(readlink volume/Applications) == /Applications ]]
+  ditto volume/Bloodnote.app Bloodnote.app
+  hdiutil detach "$temp/volume" || hdiutil detach -force "$temp/volume"
   test -s Bloodnote.app/Contents/Resources/Bloodnote.icns
   codesign --verify --strict Bloodnote.app
   Bloodnote.app/Contents/MacOS/bloodnote --smoke

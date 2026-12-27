@@ -28,13 +28,13 @@
 
 ## Install
 
-Download the archive for your machine from [Releases](https://github.com/JTCorrin/bloodnote/releases).
+Download the file for your machine from [Releases](https://github.com/JTCorrin/bloodnote/releases).
 Both builds include Blood 0.0.25 and its standard library, and need a system C toolchain.
 
 **Apple Silicon, macOS 15 or later**
 
 1. Install Xcode Command Line Tools 16.3 or later with `xcode-select --install`.
-2. Unzip the archive and move Bloodnote to Applications.
+2. Open the `.dmg` and drag Bloodnote onto Applications. Then eject the disk image.
 3. Check the release notes for the signing status. macOS may block a build that Apple has not
    notarized. See [Apple's guidance](https://support.apple.com/en-us/102445).
 
