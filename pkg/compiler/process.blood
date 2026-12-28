@@ -29,7 +29,7 @@ priv fn spawn(dir: str, move plan: execution.Plan, request: str) -> Job
     needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     // Keep parent Git checkout discovery out of the scratch package.
     std.sys.Fs.make_dir_all(std.path.join(dir, ".git"))?
-    std.sys.write_text(std.path.join(dir, "package.blood"), "Package { name: \"scratch\" }\n")?
+    configure(dir, plan.packages, false)?
     std.sys.write_text(std.path.join(dir, "main.blood"), plan.source)?
     let cmd = std.sys.command(binary())
     cmd.cwd = dir.clone()
@@ -37,6 +37,7 @@ priv fn spawn(dir: str, move plan: execution.Plan, request: str) -> Job
     if plan.verb == "types" { cmd.args = ["check", "--no-color", "--all-errors"] }
     if plan.verb == "run" { cmd.args.push("scratch.main") }
     if plan.verb == "test" { cmd.args.push("--show-output") }
+    if !plan.packages.manifest.is_empty() { cmd.args.push("--frozen") }
     if !request.is_empty() { cmd.args = ["lsp"] }
     let folder = std.path.join(dir, "playground")
     if plan.ui && request.is_empty() {
@@ -85,6 +86,7 @@ priv const MEDIA_LIMIT: u64 = 2097152
 /// A slow machine can need minutes for the first build that includes the UI toolkit.
 priv fn seconds_allowed(job: Job) -> u64 {
     if job.plan.verb == "draw" { return 20 }
+    if job.plan.verb == "resolve" { return 180 }
     if job.plan.ui && !job.live && job.plan.verb != "lsp" { 180 } else { 60 }
 }
 
