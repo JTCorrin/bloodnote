@@ -84,7 +84,7 @@ pub fn uses_ui(source: str) -> bool {
         syntax.lex_line(mut lexer, line, mut spans)
         for span in spans {
             if span.tone is .Comment | .StringLit | .Space { continue }
-            if line[span.start..].starts_with("ui.") { return true }
+            if (span.start == 0 || line.byte(span.start - 1) != '.') && line[span.start..].starts_with("ui.") { return true }
         }
     }
     false
@@ -138,4 +138,9 @@ test "preview calls are found in code only" {
 test "UI dependency detection skips literals and comments" {
     assert uses_ui("fn draw(mut v: ui.View<Msg>) {}")
     assert !uses_ui("// ui.Box\n\"ui.View\"")
+}
+
+test "a Git package with a ui suffix does not activate the bundled playground" {
+    assert !uses_ui("flow.ui.answer()")
+    assert uses_ui("let value = ui.Size {}")
 }

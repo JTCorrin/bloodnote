@@ -66,6 +66,7 @@ priv struct State {
     host: u64 = 0
     generation: u64 = 0
     packages_ready: bool = false
+    package_count: u64 = 0
     deps: PackagePanel = PackagePanel {}
     play: Playground = Playground {}
     settings: Settings = Settings {}

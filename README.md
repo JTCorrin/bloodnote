@@ -63,6 +63,44 @@ fn greet() -> str {
 
 Select a cell to reveal **+ Code** and **+ Markdown** below it.
 
+## Use a package in a notebook
+
+1. Open **Packages** in the toolbar. Click in the manifest editor and paste the line below.
+   You can also choose **Paste manifest** to replace the draft or **Import file** to read a
+   local `package.blood` by absolute path.
+
+   ```blood
+   Dep { name: "csv", source: .Blood }
+   ```
+
+2. Choose **Review changes**. Check the source, paths, requested capabilities, native code
+   and callbacks. **Trust & install** runs Blood's package manager. First-time downloads
+   require Git and network access. A failed or cancelled installation keeps your last working set.
+3. Run `csv.OwnedRecord.new().len()` in a Code cell. A new record has zero fields.
+4. Save and reopen the notebook. The next run opens a review of the saved pins.
+   Choose **Trust & restore**, then run the cell again. Approval to run code is separate.
+
+The editor also accepts a full `Package { ... }` or a `deps` list with optional `grants`.
+Only those two fields are imported. For a multi-package repository, use one `Dep` per
+package with the same Git URL and tag and a different subdirectory for each. For example,
+replace the sample host, names and paths below with your own.
+
+```blood
+deps: [
+    Dep { name: "demo.core", source: .Git { url: "https://forge.example.org/team/demo.git", tag: "v1.0.0", path: "pkg/core" } }
+    Dep { name: "demo.store", source: .Git { url: "https://forge.example.org/team/demo.git", tag: "v1.0.0", path: "pkg/store" }, caps: [.Clock, .Fs] }
+]
+```
+
+This first version accepts `.Blood` packages and HTTPS `.Git` sources. Use your Git credential
+manager. Keep credentials out of manifests, which travel inside the `.bnotes` file along
+with the resolved `package.lock`. Approval lasts for the current tab. Blood's package
+cache is shared across notebooks. Blood can ask for more grants through its diagnostics.
+Review them before editing the manifest. See the [Blood package guide](https://github.com/anomalyco/blood/blob/v0.0.25/docs/guide/packages.md).
+
+Edit the list to change dependencies. Clear the editor and review to remove them all.
+Changing dependencies can change results, so Bloodnote marks existing output stale.
+
 ## Build a small interface
 
 Open **UI playground** in the sidebar and click **Run all**. The first build takes a little while.
@@ -166,7 +204,7 @@ library from an early preview keeps working in place.
 - Reopened files ask for trust before running anything.
 
 **Workspaces** are folders one level below the library. Click **+** beside Workspaces to add one, then
-drag a notebook onto it or choose **Move**. **Rename** changes the filename, which then
+drag a notebook onto it or choose **Move**. The grid shows all other folders and scrolls after three rows. **Rename** changes the filename, which then
 stays when the title changes. Neither ever replaces an existing file.
 
 To delete a notebook, right-click it in the sidebar and choose **Delete…**. Bloodnote asks first, because

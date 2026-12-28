@@ -33,6 +33,7 @@ priv fn show_packages(mut s: State) {
 priv fn install(mut s: State, move next: dependencies.Packages) needs { std.sys.Fs } {
     let changed = s.book.packages.manifest != next.manifest || s.book.packages.lock != next.lock
     s.packages_ready = true
+    s.package_count = dependencies.review(next.manifest).names.len()
     s.deps = PackagePanel {}
     if changed {
         s.book.set_packages(move next)

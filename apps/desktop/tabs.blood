@@ -45,6 +45,7 @@ priv fn activate(mut s: State, index: u64, move incoming: Tab, close: bool) {
     s.current = index
     s.trusted = incoming.trusted
     s.packages_ready = incoming.packages_ready
+    s.package_count = dependencies.review(s.book.packages.manifest).names.len()
     s.deps = PackagePanel {}
     s.backup_needed = incoming.backup_needed
     s.create_needed = incoming.create_needed

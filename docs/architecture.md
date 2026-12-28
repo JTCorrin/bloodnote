@@ -230,3 +230,23 @@ and convert local input coordinates to the child's 400 × 220 canvas.
 
 **Try it.** Add a `.Double` message, render a third button, and implement its
 branch in `update`. Run the cell and compare the inline output with the drawer.
+
+## Following a package install
+
+[The manifest parser](../pkg/dependencies/manifest.blood) is a pure module. It reads a single
+declaration, a dependency list or a complete manifest. It keeps the original declaration
+text for review, including Git subpaths and callback names. Blood remains responsible for
+validating package names, sources, capabilities, grants and dependency graphs.
+
+[The controller](../apps/desktop/packages.blood) keeps the editable draft separate from
+the active notebook. After approval, [the compiler service](../pkg/compiler/packages.blood)
+runs Blood's package manager in a fresh directory without any notebook code. A new list
+uses the lock command. Restoring uses fetch and checks that the saved lockfile stayed
+identical. Only success replaces the model. Changing the dependency set invalidates
+outputs and type hints. The live preview stops before installation.
+
+The persisted model contains the manifest and lock. Tabs retain separate runtime flags
+for package approval and code execution. The planner passes the same pins to every cell
+and type probe. UI cells also need the bundled toolkit, with grants at workspace scope.
+The package smoke test installs CSV, runs a cell, closes the tab, restores the exact
+pins and runs the same code again.

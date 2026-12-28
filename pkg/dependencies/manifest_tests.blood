@@ -31,3 +31,8 @@ test "accept a single Dep or Package, retaining grants and excluding program set
     assert !review("deps: [Dep {").error.is_empty()
     assert !review("Dep {name:\"bad\", source:.Git { url:\"https://token@host/a.git\", tag:\"a\" }}").error.is_empty()
 }
+
+test "the review makes native permissions and callbacks explicit" {
+    let labels = permissions("Dep {name:\"driver\", caps: [.Clock, .Fs], allow_ffi: true, allow_callbacks: [\"callback\"]}")
+    assert labels.contains("Native code") && labels.contains(".Fs") && labels.contains("callback")
+}

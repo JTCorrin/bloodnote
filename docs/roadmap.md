@@ -15,6 +15,15 @@ The UI and compiler run on the same machine. The notebook and execution packages
 | 7 · UI playground | Counter lesson, previews that respond on the page and in a resizable drawer | Check keyboard focus and scaling on physical Apple Silicon and Wayland desktops |
 | 8 · Media output | SVG drawings, PNG, JPEG, GIF and WebP pictures, and WAV playback | Listen to a sound on macOS and on PipeWire |
 
+## Notebook dependencies
+
+- **8.1 · Manifest editor** supports a single declaration, a list, a full manifest or a file path.
+  Review permissions before installing. The notebook keeps the resolved versions.
+- **8.2 · Package browser** will add search and install for first-party packages.
+- **8.3 · Git discovery** will list packages in a workspace for multi-select installation.
+- **8.4 · Local development** will add local packages and per-machine checkout overrides.
+- **8.5 · Editor support** will add dependency symbols to suggestions and improve inspection.
+
 ## Phase 7 · Experiment with Blood UI
 
 The [Counter walkthrough](../README.md#build-a-small-interface) uses the same Code cell and
