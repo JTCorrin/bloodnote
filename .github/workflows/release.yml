@@ -80,6 +80,7 @@ jobs:
       - name: Capture Linux desktop preview
         if: runner.os == 'Linux'
         run: |
+          xvfb-run -a bash scripts/packages.sh
           xvfb-run -a bash scripts/preview.sh
           xvfb-run -a bash scripts/playground.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -103,6 +104,7 @@ jobs:
             ${{ runner.temp }}/inspect.png
             ${{ runner.temp }}/table.png
             ${{ runner.temp }}/workspace*.png
+            ${{ runner.temp }}/packages-*.png
             ${{ runner.temp }}/ui-*.png
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -121,5 +123,5 @@ jobs:
           sha256sum Bloodnote-* > SHA256SUMS.txt
           signing="The app is ad hoc signed and has no Apple notarization."
           if [[ -f notarized ]]; then signing="The app is Developer ID signed and notarized."; fi
-          printf "%s\n" "Bloodnote $GITHUB_REF_NAME names notebook files after their titles, and tabs show the same name as the sidebar. Notebooks called Notes 1 and so on keep that name until you edit their title. A lesson that is already open goes to its tab, and the tab strip stays full when you open more. Fast typing in the title, find, search and rename fields no longer loses letters. The Mac download is now a .dmg. Open it and drag Bloodnote onto Applications. Includes Blood 0.0.25. Existing notebooks stay in their original library. See the [installation guide](https://github.com/JTCorrin/bloodnote#install)." "" "Apple Silicon requires macOS 15+ and Xcode Command Line Tools 16.3+. $signing Linux needs Clang, LLD and a Vulkan driver. Only run trusted notebooks." > notes.md
+          printf "%s\n" "Bloodnote $GITHUB_REF_NAME adds notebook dependencies. Open Packages, paste a Dep, a deps list or a Package, and review the sources and permissions before installing. The notebook keeps its package.lock. Move now lays out folders in a grid. The Mac download is now a .dmg. Open it and drag Bloodnote onto Applications. Includes Blood 0.0.25. Existing notebooks stay in their original library. See the [installation guide](https://github.com/JTCorrin/bloodnote#install)." "" "Apple Silicon requires macOS 15+ and Xcode Command Line Tools 16.3+. $signing Linux needs Clang, LLD and a Vulkan driver. Only run trusted notebooks." > notes.md
           gh release create "$GITHUB_REF_NAME" Bloodnote-* SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file notes.md --generate-notes --prerelease
