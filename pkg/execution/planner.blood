@@ -12,6 +12,7 @@ pub struct Plan {
     pub verb: str
     pub origins: Vec<Origin>
     pub ui: bool = false
+    pub packages: dependencies.Packages = dependencies.Packages {}
 }
 
 priv fn emit(mut p: Plan, line: str, origin: Origin) {
@@ -30,7 +31,7 @@ priv fn include_lines(mut p: Plan, c: notebook.Cell, roles: Vec<notebook.Role>, 
 }
 
 pub fn plan(n: notebook.Notebook, at: u64) -> Plan {
-    let p = Plan { source: "", verb: "check", origins: [] }
+    let p = Plan { source: "", verb: "check", origins: [], packages: n.packages.clone() }
     emit(mut p, "namespace scratch", Origin {})
     for i in 0..at {
         let earlier = n.cells[i]

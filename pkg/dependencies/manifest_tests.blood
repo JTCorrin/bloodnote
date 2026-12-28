@@ -1,0 +1,38 @@
+namespace dependencies
+
+test "three subpackages of one self hosted Git tag keep paths and privileges" {
+    let source = "deps: [
+        Dep { name: \"flow.core\", source: .Git { url: \"https://forge.example.org/team/bloodflow.git\", tag: \"v0.1.0\", path: \"pkg/core\" } }
+        Dep { name: \"flow.sqlite\", source: .Git { url: \"https://forge.example.org/team/bloodflow.git\", tag: \"v0.1.0\", path: \"pkg/store_sqlite\" }, caps: [.Clock,
+        .Fs, .Stdio] }
+        Dep { name: \"flow.ui\", source: .Git { url: \"https://forge.example.org/team/bloodflow.git\", tag: \"v0.1.0\", path: \"pkg/ui\" }, allow_ffi: true,
+        allow_callbacks: [\"blood_ui_live_relayout_cb\"] }
+    ]"
+    let r = review(source)
+    assert r.error.is_empty() && r.names.len() == 3 && r.names[1] == "flow.sqlite"
+    let again = review(r.manifest())
+    assert again.manifest() == r.manifest()
+    assert again.entries[1].contains("pkg/store_sqlite") && again.entries[1].contains(".Stdio")
+    assert again.entries[2].contains("allow_ffi: true") && again.entries[2].contains("blood_ui_live_relayout_cb")
+    assert again.scratch(false).contains("pkg/core") && again.scratch(true).contains("name: \"ui\"")
+}
+
+test "accept a single Dep or Package, retaining grants and excluding program settings" {
+    let csv = "Dep { name: \"csv\", source: .Blood }"
+    let r = review(csv)
+    assert r.names.len() == 1 && r.names[0] == "csv"
+    let full = review("Package { name: \"demo\" // }\n entry: \"demo.main\" deps: [$csv] grants: [Grant { via: [\"csv\", \"x\"], caps: [.Clock] }] }")
+    assert full.names.len() == 1 && full.scratch(false).contains("Grant")
+    assert !full.manifest().contains("demo")
+    assert !full.scratch(true).contains("Grant")
+    assert review("deps: []").manifest().is_empty()
+    assert !review("deps: [$csv $csv]").error.is_empty()
+    assert !review("deps: [$csv] ffi: .Some {}").error.is_empty()
+    assert !review("deps: [Dep {").error.is_empty()
+    assert !review("Dep {name:\"bad\", source:.Git { url:\"https://token@host/a.git\", tag:\"a\" }}").error.is_empty()
+}
+
+test "the review makes native permissions and callbacks explicit" {
+    let labels = permissions("Dep {name:\"driver\", caps: [.Clock, .Fs], allow_ffi: true, allow_callbacks: [\"callback\"]}")
+    assert labels.contains("Native code") && labels.contains(".Fs") && labels.contains("callback")
+}

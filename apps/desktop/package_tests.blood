@@ -1,0 +1,54 @@
+namespace desktop
+
+test "review and cancellation do not fetch, edit, run or grant trust" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        update(mut s, .Packages(.Open), mut jobs)
+        s.deps.draft.replace("deps: [")
+        update(mut s, .Packages(.Review), mut jobs)
+        assert !s.deps.error.is_empty() && s.deps.review.is_none()
+        update(mut s, .Packages(.Revert), mut jobs)
+        s.deps.draft.replace("Dep { name: \"csv\", source: .Blood }")
+        update(mut s, .Packages(.Review), mut jobs)
+        assert s.deps.review is .Some(r) && r.names[0] == "csv"
+        update(mut s, .All, mut jobs)
+        assert jobs.is_empty() && s.confirm.is_none()
+        update(mut s, .Packages(.Close), mut jobs)
+        assert s.book.packages.manifest.is_empty() && !s.trusted && !s.dirty
+        s.book.packages = dependencies.Packages { manifest: "deps: [Dep { name: \"csv\", source: .Blood }]", lock: "pin" }
+        update(mut s, .Run(2), mut jobs)
+        assert s.deps.open && s.deps.review.is_some() && jobs.is_empty() && !s.packages_ready
+        update(mut s, .Packages(.Close), mut jobs)
+        update(mut s, .Inspect(2), mut jobs)
+        assert s.deps.open && jobs.is_empty() && !s.trusted
+    }
+}
+
+test "the package drawer does not leak approval across tabs and a rejected edit preserves existing pins" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-package-tabs")?
+        defer dir.close_quiet()
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let s = fresh(dir.path(), dir.path())
+        let manifest = "deps: [Dep { name: \"csv\", source: .Blood }]"
+        install(mut s, dependencies.Packages { manifest, lock: "pin" })
+        assert s.package_count == 1 && s.packages_ready && !s.dirty
+        update(mut s, .Packages(.Open), mut jobs)
+        s.deps.draft.replace("]")
+        update(mut s, .Packages(.Review), mut jobs)
+        assert !s.deps.error.is_empty() && s.book.packages.lock == "pin"
+        update(mut s, .Packages(.Close), mut jobs)
+        update(mut s, .New, mut jobs)
+        assert !s.packages_ready && s.package_count == 0 && s.book.packages.lock.is_empty()
+        update(mut s, .Tab(0), mut jobs)
+        assert s.packages_ready && s.package_count == 1 && s.book.packages.lock == "pin"
+        update(mut s, .Packages(.Open), mut jobs)
+        s.deps.draft = editor.Buffer.new(0, "deps: []")
+        update(mut s, .Packages(.Review), mut jobs)
+        update(mut s, .Packages(.Apply), mut jobs)
+        assert s.package_count == 0 && s.book.packages.lock.is_empty() && jobs.is_empty()
+    }
+}

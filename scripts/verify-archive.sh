@@ -16,10 +16,12 @@ if [[ $1 == macos-arm64 ]]; then
   codesign --verify --strict Bloodnote.app
   Bloodnote.app/Contents/MacOS/bloodnote --smoke
   Bloodnote.app/Contents/MacOS/bloodnote --smoke-ui
+  Bloodnote.app/Contents/MacOS/bloodnote --smoke-packages
 else
   tar --no-same-owner -xzf "$out"/Bloodnote-*-linux-x86_64.tar.gz
   test -s ./Bloodnote-*-linux-x86_64/bloodnote.svg
   unzip -tq "$out"/Bloodnote-*-brand.zip
   ./Bloodnote-*-linux-x86_64/bloodnote --smoke
   ./Bloodnote-*-linux-x86_64/bloodnote --smoke-ui
+  ./Bloodnote-*-linux-x86_64/bloodnote --smoke-packages
 fi

@@ -95,3 +95,48 @@ priv fn smoke_ui() -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs, std
     }
     s.book.cells[3].output is .Some(tested) && tested.ok
 }
+
+/// Resolve a real first-party package. Reopen with a cold tab and require
+/// approval for both the pinned dependency and the notebook program.
+priv fn smoke_packages() -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, ui.WindowHost } {
+    let dir = std.r#test.TempDir.with_prefix("bloodnote-packages") ?? { return false }
+    defer dir.close_quiet()
+    let jobs = Vec.new_linear<compiler.Job>()
+    defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+    let s = fresh(dir.path(), dir.path())
+    s.book.edit(2, "csv.OwnedRecord.new().len()")
+    update(mut s, .Packages(.Open), mut jobs)
+    s.deps.draft.replace("Dep { name: \"csv\", source: .Blood }")
+    update(mut s, .Packages(.Review), mut jobs)
+    let pin = ""
+    for i in 0..2 {
+        update(mut s, .Packages(.Apply), mut jobs)
+        while !s.deps.resolving.is_empty() {
+            std.time.sleep(std.time.millis(15))
+            let _ = poll_packages(mut s, mut jobs)
+        }
+        if !s.packages_ready || s.deps.open { std.sys.Stdio.eprintln(s.deps.error); return false }
+        if i == 0 { pin = s.book.packages.lock.clone() }
+        if !pin.contains("csv") || pin != s.book.packages.lock { return false }
+        update(mut s, .Run(2), mut jobs)
+        if i == 1 {
+            if s.confirm.is_none() { return false }
+            update(mut s, .Confirm, mut jobs)
+        }
+        while s.active.is_some() {
+            std.time.sleep(std.time.millis(15))
+            update(mut s, .Tick, mut jobs)
+        }
+        let .Some(out) = s.book.cells[2].output else { std.sys.Stdio.eprintln(s.status); return false }
+        if !out.ok || out.text.trim() != "0" { std.sys.Stdio.eprintln(out.text); return false }
+        if i == 0 {
+            let saved = s.file.clone()
+            update(mut s, .New, mut jobs)
+            update(mut s, .CloseTab(0), mut jobs)
+            update(mut s, .Open(move saved), mut jobs)
+            update(mut s, .Run(2), mut jobs)
+            if !s.deps.open || !jobs.is_empty() || s.trusted { return false }
+        }
+    }
+    true
+}

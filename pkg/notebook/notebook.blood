@@ -47,6 +47,7 @@ pub struct Notebook {
     pub title: str
     pub blood_version: str = "0.0.25"
     pub lesson_number: u64 = 0
+    pub packages: dependencies.Packages = dependencies.Packages {}
     pub cells: Vec<Cell> = []
     pub next_id: u64 = 1
 }
@@ -164,4 +165,10 @@ test "restoring a deleted definition keeps its identity and marks later results 
     n.restore(1, move cell)
     assert n.valid() && n.cells[1].id == 2 && n.cells[2].id == 3
     assert n.cells[2].output is .Some(out) && out.stale
+}
+
+pub fn Notebook.set_packages(mut n: Notebook, move packages: dependencies.Packages) {
+    if n.packages.manifest == packages.manifest && n.packages.lock == packages.lock { return }
+    n.packages = move packages
+    invalidate(mut n, 0, true)
 }

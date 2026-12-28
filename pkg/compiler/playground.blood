@@ -18,7 +18,8 @@ priv fn ui_command(dir: str, plan: execution.Plan) -> std.sys.Command
     let sdk = playground()
     let cell = std.path.join(dir, "scratch")
     std.sys.Fs.make_dir_all(cell)?
-    for name in ["package.blood", "preview.blood"] {
+    configure(dir, plan.packages, true)?
+    for name in ["preview.blood"] {
         let contents = std.sys.Fs.read_text(std.path.join(sdk, "scratch/$name")) ?? { fail std.sys.io(.Invalid, name) }
         std.sys.write_text(std.path.join(cell, name), contents)?
     }

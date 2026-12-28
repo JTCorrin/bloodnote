@@ -1,1 +1,1 @@
-Package { name: "storage", deps: [Dep { name: "notebook" }] }
+Package { name: "storage", deps: [Dep { name: "dependencies" }, Dep { name: "notebook" }] }

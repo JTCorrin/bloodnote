@@ -81,6 +81,10 @@ priv fn overlay(source: str, line: editor.Row, list: Vec<Ghost>, index: u64, cur
 priv fn draw_source(s: State, item: notebook.Cell, advance: f32, width: u64, mut v: ui.View<Msg>) {
     let rows = editor.rows(item.source, width)
     let cursor: Option<Cursor> = .None
+    if item.id == 0 && s.deps.focused {
+        let b = s.deps.draft
+        cursor = .Some(Cursor { anchor: b.anchor, caret: b.caret, row: editor.row_index(rows, b.caret) })
+    }
     if s.focused == item.id && buffer_index(s.buffers, item.id) is .Some(k) {
         let at = s.buffers[k].caret
         cursor = .Some(Cursor { anchor: s.buffers[k].anchor, caret: at, row: editor.row_index(rows, at) })

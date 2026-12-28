@@ -115,7 +115,7 @@ priv fn forget_types(mut s: State, mut probes: Vec<compiler.Job>) needs { std.sy
 /// Returns whether the page changed.
 priv fn poll_types(mut s: State, mut probes: Vec<compiler.Job>) -> bool
     needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
-    if !s.settings.hints || !s.trusted || s.types.generation != s.generation {
+    if !s.settings.hints || !s.trusted || needs_restore(s) || s.deps.open || s.types.generation != s.generation {
         let shown = !s.types.known.is_empty()
         if shown || !probes.is_empty() || s.types.generation != s.generation { forget_types(mut s, mut probes) }
         return shown
@@ -165,7 +165,7 @@ priv fn poll_types(mut s: State, mut probes: Vec<compiler.Job>) -> bool
         if typed_index(s, id) is .Some(k) && s.types.known[k].stamp == stamp && s.types.known[k].source == source { continue }
         if probe.source.is_empty() { learn(mut s, id, stamp, source, []); continue }
         let dir = std.path.join(s.scratch, "types")
-        let plan = execution.Plan { source: probe.source.clone(), verb: "types", origins: [] }
+        let plan = execution.Plan { source: probe.source.clone(), verb: "types", origins: [], packages: s.book.packages.clone() }
         let job = compiler.start(dir, move plan) ?? {
             note(mut s.journal, "Working out types failed to start")
             s.types.queue.clear()

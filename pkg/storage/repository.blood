@@ -108,3 +108,15 @@ test "snapshots survive a save and old outputs load without a preview" {
         assert restored.cells[1].output is .Some(out) && out.stale && out.preview == "iVBORw=="
     }
 }
+
+test "packages and pins travel with the notebook, changing them invalidates all results" {
+    provide { std.sys.MemFs } {
+        let n = notebook.starter()
+        n.cells[2].output = .Some(notebook.Output { ok: true, elapsed_ms: 10, text: "42" })
+        n.set_packages(dependencies.Packages { manifest: "deps: [Dep {name:\"csv\",source:.Blood}]", lock: "example lock" })
+        save("p.bnotes", n)?
+        let restored = load("p.bnotes")?
+        assert restored.packages.manifest.contains("csv") && restored.packages.lock == "example lock"
+        assert restored.cells[2].output is .Some(out) && out.stale && out.text == "42"
+    }
+}

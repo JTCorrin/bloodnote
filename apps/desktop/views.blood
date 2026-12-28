@@ -114,6 +114,8 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                 v.row("toolbar", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                     v.field("name-${s.generation}", "Notebook title", s.book.title, ui.FieldSpec { style: title }) { move name => .Title(move name) }
                     let caption = s.play.drawer == 0 || work_width(s, v.width()) >= 960.0
+                    let packages = if s.book.packages.manifest.is_empty() { "Packages" } else { "Packages ${s.package_count}" }
+                    draw_action(mut v, "packages", .Package, packages, caption, .Packages(.Open))
                     draw_action(mut v, "find", .Find, "Find", caption, .Find)
                     draw_action(mut v, "export", .Export, "Export .md", caption, .Export)
                     if s.book.lesson_number > 0 {
@@ -187,5 +189,6 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
         if s.org.doomed is .Some(file) { delete_warning(file, mut v) }
         if s.panel == .Some(.Settings) { settings_panel(s, mut v) }
         if s.panel == .Some(.Logs) { logs_panel(s, mut v) }
+        if s.deps.open { package_drawer(s, mut v) }
     }
 }

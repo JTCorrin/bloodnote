@@ -1,1 +1,1 @@
-Package { name: "compiler", deps: [Dep { name: "notebook" }, Dep { name: "execution" }] }
+Package { name: "compiler", deps: [Dep { name: "dependencies" }, Dep { name: "notebook" }, Dep { name: "execution" }] }

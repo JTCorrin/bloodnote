@@ -6,10 +6,11 @@ sdk=$(cd "$(dirname "$0")" && pwd)
 if [ ! -d pkg ]; then
   rm -rf pkg.part
   cp -R "$sdk/pkg" pkg.part
-  cp "$sdk/workspace.blood" .
+  if [ ! -f workspace.blood ]; then cp "$sdk/workspace.blood" .; fi
   mv pkg.part pkg
 fi
 if [ -d "$sdk/include" ]; then export BLOOD_CC="$sdk/cc"; fi
+if [ -f package.lock ]; then export BLOOD_OFFLINE=1; fi
 case "$2" in
   preview)
     rm -f ready frame.png events.json
