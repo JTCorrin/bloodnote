@@ -1,0 +1,164 @@
+namespace dependencies
+
+/// Portable notebook data. Approval belongs only to an open tab.
+@derive(std.Json)
+pub struct Packages {
+    pub manifest: str = ""
+    pub lock: str = ""
+}
+
+pub struct Review {
+    pub entries: Vec<str> = []
+    pub names: Vec<str> = []
+    pub grants: str = ""
+    pub error: str = ""
+}
+
+pub const MAX_MANIFEST: u64 = 65536
+pub const MAX_LOCK: u64 = 1048576
+
+/// Split the outer level only. Quoted URLs and comments can contain delimiters.
+/// Keep the original declarations for both review and compilation.
+priv fn parts(s: str) -> Option<Vec<str>> {
+    let result: Vec<str> = []
+    let stack: Vec<u8> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if stack.is_empty() { start = i }
+        i += 1
+        if c == '/' && i < s.len() && s.byte(i) == '/' {
+            while i < s.len() && s.byte(i) != '\n' { i += 1 }
+            continue
+        }
+        if c == '"' {
+            while i < s.len() && s.byte(i) != '"' {
+                if s.byte(i) == '\\' { i += 1 }
+                i += 1
+            }
+            if i >= s.len() { return .None }
+            i += 1
+        } else if c == '{' || c == '[' || c == '(' {
+            stack.push(if c == '{' { '}' } else if c == '[' { ']' } else { ')' })
+        } else if c == '}' || c == ']' || c == ')' {
+            if (stack.pop() ?? { return .None }) != c { return .None }
+        } else if stack.is_empty() {
+            if c <= 32 || c == ',' { continue }
+            if c != ':' {
+                while i < s.len() {
+                    let b = s.byte(i)
+                    if b <= 32 || b == ':' || b == ',' || b == '{' || b == '[' || b == '(' || b == '/' || b == '"' || b == '}' || b == ']' || b == ')' { break }
+                    i += 1
+                }
+            }
+        }
+        if stack.is_empty() { result.push(s[start..i].clone()) }
+    }
+    if !stack.is_empty() { return .None }
+    .Some(move result)
+}
+
+priv fn inside(group: str) -> str { group[1..group.len() - 1].clone() }
+
+priv fn fields(body: str, only_deps: bool) -> Option<Map<str, str>> {
+    let items = parts(body) ?? { return .None }
+    let result: Map<str, str> = Map.new()
+    let i: u64 = 0
+    while i < items.len() {
+        if i + 2 >= items.len() || items[i + 1] != ":" || result.lookup(items[i]).is_some() { return .None }
+        let name = items[i].clone()
+        let value = items[i + 2].clone()
+        if only_deps && name != "deps" && name != "grants" { return .None }
+        i += 3
+        if i < items.len() && items[i].starts_with("{") {
+            value.push(" ")
+            value.push(items[i])
+            i += 1
+        }
+        result.insert(move name, move value)
+    }
+    .Some(move result)
+}
+
+priv fn bad(message: str) -> Review { Review { error: message.clone() } }
+
+/// Extract only dependency fields. A pasted Package cannot change the notebook
+/// entry point, toolchain, source directory, build batches or native link settings.
+pub fn review(source: str) -> Review {
+    if source.len() > MAX_MANIFEST { return bad("The manifest exceeds 64 KiB.") }
+    if source.trim().is_empty() { return Review {} }
+    let tokens = parts(source) ?? { return bad("Check closing brackets and quotation marks.") }
+    let result = Review {}
+    let block = if tokens.len() == 2 && tokens[0] == "Dep" && tokens[1].starts_with("{") {
+        "deps: [\n$source\n]"
+    } else { source.clone() }
+    let full = tokens.len() == 2 && tokens[0] == "Package" && tokens[1].starts_with("{")
+    let body = if full { inside(tokens[1]) } else { block.clone() }
+    let f = fields(body, !full) ?? { return bad("Paste a Dep, a deps list or a Package manifest.") }
+    let .Some(list) = f.lookup("deps") else { return bad("Missing deps list. Use deps: [] to remove all packages.") }
+    if !list.starts_with("[") { return bad("Expected deps: [ ... ]") }
+    if f.lookup("grants") is .Some(grants) {
+        if !grants.starts_with("[") { return bad("Expected grants: [ ... ]") }
+        result.grants = grants.clone()
+    }
+    let entries = parts(inside(list)) ?? { return bad("Check the deps list.") }
+    let i: u64 = 0
+    while i < entries.len() {
+        if i + 1 >= entries.len() || entries[i] != "Dep" || !entries[i + 1].starts_with("{") {
+            return bad("Each dependency must be a Dep { ... } declaration.")
+        }
+        let entry = entries[i + 1]
+        let dep = fields(inside(entry), false) ?? { return bad("Check the fields in dependency ${i / 2 + 1}.") }
+        let .Some(label) = dep.lookup("name") else { return bad("Every dependency needs a name.") }
+        if !label.starts_with("\"") || label.len() <= 2 { return bad("Use a quoted package name.") }
+        let name = inside(label)
+        if result.names.contains(name) { return bad("Duplicate package $name.") }
+        let .Some(origin) = dep.lookup("source") else { return bad("Specify a .Blood or .Git source for $name.") }
+        if origin.starts_with(".Git {") {
+            let git = fields(inside(origin[5..]), false) ?? { return bad("Check the Git source for $name.") }
+            let .Some(url) = git.lookup("url") else { return bad("Missing Git URL for $name.") }
+            if !url.starts_with("\"https://") || url.contains("@") || url.contains("?") || url.contains("\\") {
+                return bad("Use an HTTPS Git URL without credentials or a query string.")
+            }
+        } else if origin != ".Blood" {
+            return bad("Use .Blood or .Git for $name. Local paths are not portable.")
+        }
+        result.names.push(move name)
+        result.entries.push("Dep $entry")
+        i += 2
+    }
+    if result.names.is_empty() && !result.grants.is_empty() { return bad("Remove grants when removing all packages.") }
+    move result
+}
+
+pub fn Review.manifest(r: Review) -> str {
+    if r.entries.is_empty() { return "" }
+    let text = "deps: [\n"
+    for entry in r.entries { text.push("    $entry\n") }
+    text.push("]")
+    if !r.grants.is_empty() { text.push("\ngrants: ${r.grants}") }
+    move text
+}
+
+pub fn Review.scratch(r: Review, ui_cell: bool) -> str {
+    let text = "Package { name: \"scratch\"\n deps: [\n"
+    if ui_cell && !r.names.contains("ui") { text.push("Dep { name: \"ui\", allow_ffi: true }\n") }
+    for entry in r.entries { text.push("$entry\n") }
+    text.push("]\n")
+    if !ui_cell && !r.grants.is_empty() { text.push("grants: ${r.grants}\n") }
+    text.push("}\n")
+    move text
+}
+
+/// Only summarize explicitly requested privileges. Blood checks transitive grants.
+pub fn permissions(entry: str) -> str {
+    let markers = parts(entry) ?? { return "" }
+    if markers.len() != 2 || !markers[1].starts_with("{") { return "" }
+    let items = fields(inside(markers[1]), false) ?? { return "" }
+    let summary = ""
+    if items.lookup("caps") is .Some(caps) { summary.push("Capabilities $caps  ") }
+    if items.lookup("allow_ffi") is .Some(allow) && allow == "true" { summary.push("Native code (FFI)  ") }
+    if items.lookup("allow_callbacks") is .Some(names) { summary.push("Callbacks $names") }
+    move summary
+}

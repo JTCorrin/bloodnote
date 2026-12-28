@@ -1,1 +1,1 @@
-Package { name: "execution", caps: [], deps: [Dep { name: "notebook" }, Dep { name: "syntax", source: .Blood }] }
+Package { name: "execution", caps: [], deps: [Dep { name: "dependencies" }, Dep { name: "notebook" }, Dep { name: "syntax", source: .Blood }] }
