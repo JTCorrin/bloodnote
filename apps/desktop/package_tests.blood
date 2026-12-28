@@ -34,7 +34,7 @@ test "the package drawer does not leak approval across tabs and a rejected edit 
         defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
         let s = fresh(dir.path(), dir.path())
         let manifest = "deps: [Dep { name: \"csv\", source: .Blood }]"
-        install(mut s, dependencies.Packages { manifest: manifest.clone(), lock: "pin" })
+        install(mut s, dependencies.Packages { manifest, lock: "pin" })
         assert s.package_count == 1 && s.packages_ready && !s.dirty
         update(mut s, .Packages(.Open), mut jobs)
         s.deps.draft.replace("]")
