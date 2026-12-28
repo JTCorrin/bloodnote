@@ -3,6 +3,7 @@ Package {
     entry: "desktop.main"
     test_deps: [Dep { name: "verify", source: .Blood }]
     deps: [
+        Dep { name: "updates" }
         Dep { name: "dependencies" }
         Dep { name: "notebook" }
         Dep { name: "storage" }
