@@ -52,6 +52,8 @@ jobs:
       - name: Test and build
         run: |
           blood --version
+          bash scripts/stamp-version.sh
+          if [[ $RUNNER_OS == Linux ]]; then bash scripts/test-update.sh; fi
           export BLOOD_PKG_CACHE="$RUNNER_TEMP/packages"
           blood pkg fetch
           bash scripts/prepare-playground.sh "$RUNNER_TEMP/playground"
