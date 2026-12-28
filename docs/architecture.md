@@ -250,3 +250,22 @@ for package approval and code execution. The planner passes the same pins to eve
 and type probe. UI cells also need the bundled toolkit, with grants at workspace scope.
 The package smoke test installs CSV, runs a cell, closes the tab, restores the exact
 pins and runs the same code again.
+
+## Following an app update
+
+[Settings](../apps/desktop/settings.blood) renders session state from the
+[update controller](../apps/desktop/updates.blood). The controller owns a single
+background transfer, independent of notebook jobs. Closing the sheet keeps the transfer
+alive. Starting a new check clears the previous offer.
+
+[Release selection](../pkg/updates/releases.blood) is a pure function. It compares
+semantic versions against the [version stamped by CI](../scripts/stamp-version.sh)
+and only returns a tag, size and digest for the expected platform. The repository and
+asset naming convention are fixed. Neither a notebook nor the feed chooses a command.
+The digest relies on GitHub and the release publisher as the trust boundary.
+
+The [packaged helper](../scripts/update.sh) downloads over HTTPS and verifies the
+archive. Linux stages the complete app before switching a relative symlink. macOS
+opens a quarantined disk image for the user to install. The helper has no notebook
+paths or elevated privileges. The Linux restart action goes through the normal
+save check before launching the new app.

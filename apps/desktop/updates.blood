@@ -1,0 +1,156 @@
+namespace desktop
+
+@derive(Copy, Eq)
+priv enum UpdateAction { Check, Install, Notes, Restart }
+
+@derive(Copy, Eq)
+priv enum UpdatePhase { Idle, Checking, Found, Installing, Installed, Failed, Current }
+
+/// Session state only. The settings file and notebooks cannot supply an installer or a URL.
+priv struct Updater {
+    phase: UpdatePhase = .Idle
+    offer: Option<updates.Offer> = .None
+    message: str = "Check GitHub for new releases."
+    restart: str = ""
+    started: u64 = 0
+    bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+priv fn update_error(mut u: Updater, message: str) {
+    u.phase = .Failed
+    u.message = message.clone()
+}
+
+priv fn checked(mut u: Updater, data: str, installed: str) {
+    match updates.select(data, installed, std.os.macos()) {
+        .Current => { u.phase = .Current; u.message = "Bloodnote is up to date." }
+        .Available(offer) => {
+            u.phase = .Found
+            let mb = (offer.bytes + 999999) / 1000000
+            u.message = "Bloodnote ${offer.tag} is available ($mb MB)."
+            u.offer = .Some(offer.clone())
+        }
+        .Missing => update_error(mut u, "No verified package for this platform yet. Try again later.")
+        .Invalid => update_error(mut u, "Could not read the GitHub release list. Try again later.")
+    }
+}
+
+priv fn installed_update(mut u: Updater, status: std.sys.Exit, output: str) {
+    match status {
+        .Code(0) => {
+            u.phase = .Installed
+            let path = output.trim()
+            if std.os.macos() {
+                u.message = "Quit Bloodnote, then drag the app from the disk image to Applications and choose Replace."
+            } else {
+                u.message = "Update installed. Restart Bloodnote to finish."
+                if path.starts_with("/") && path.ends_with("/bloodnote") { u.restart = path.clone() }
+            }
+        }
+        .Code(20) => update_error(mut u, "Download failed. Check your connection and free space.")
+        .Code(21) => update_error(mut u, "Checksum mismatch. The download was discarded.")
+        .Code(22) => update_error(mut u, "The package failed validation. Try a newer release.")
+        .Code(23) => update_error(mut u, "The app folder changed or is read-only. Download from Release notes.")
+        .Code(24) => update_error(mut u, "macOS could not open the disk image. Try Release notes.")
+        _ => update_error(mut u, "Could not install this update. Try the download in Release notes.")
+    }
+}
+
+priv fn begin_transfer(mut u: Updater, mut pending: Vec<std.sys.IoChild>, cmd: std.sys.Command) needs { std.sys.Process } {
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(cmd, opts) ?? {
+        update_error(mut u, "Could not start the updater. Check that curl and bash are installed.")
+        return
+    }
+    u.started = std.perf.now_ns()
+    pending.push_linear(move child)
+}
+
+/// Bound the work on any one frame, just like compiler.poll. A transfer can
+/// finish while Settings is closed, independently of any running cell.
+priv fn poll_upgrade(mut u: Updater, mut pending: Vec<std.sys.IoChild>) -> bool needs { std.sys.Process } {
+    let child = pending.pop_linear() ?? { return false }
+    let eof = for _ in 0..8 {
+        if (child.read_stdout_within(mut u.bytes, 0) ?? 1) == 0 { break true }
+    } else { false }
+    let seconds: u64 = if u.phase == .Checking { 30 } else { 1250 }
+    if u.bytes.len() > 2097152 || (std.perf.now_ns() - u.started) / 1000000000 > seconds {
+        std.sys.IoChild.abort(move child)
+        u.bytes = std.bytes.Bytes.new()
+        update_error(mut u, "The update request took too long or returned too much data.")
+        return true
+    }
+    if eof && (child.try_wait() ?? .None).is_some() {
+        let status = std.sys.IoChild.wait(move child) ?? .Unknown
+        let data = std.text.from_utf8_lossy(u.bytes.view_of())
+        u.bytes = std.bytes.Bytes.new()
+        if u.phase == .Checking {
+            if status is .Code(0) { checked(mut u, data, updates.CURRENT) }
+            else { update_error(mut u, "Could not reach GitHub. Check your connection or try again later.") }
+        } else { installed_update(mut u, status, data) }
+        return true
+    }
+    pending.push_linear(move child)
+    false
+}
+
+priv fn launch_detached(cmd: std.sys.Command) -> bool needs { std.sys.Process } {
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true, detached: true }
+    let c = std.sys.spawn_io(cmd, opts) ?? { return false }
+    match std.sys.IoChild.detach(move c) {
+        std.Result.Ok { value } => value > 0
+        std.Result.Err { error: std.sys.IoDetachError { child, error } } => {
+            child.abort()
+            false
+        }
+    }
+}
+
+/// Return true only if a replacement process was started after saving.
+priv fn upgrade(mut s: State, mut pending: Vec<std.sys.IoChild>, choice: UpdateAction) -> bool needs { std.sys.Process, std.sys.Fs } {
+    if s.panel != .Some(Panel.Settings) || !pending.is_empty() { return false }
+    match choice {
+        .Check => {
+            if s.updater.phase == .Installed { return false }
+            s.updater = Updater { phase: .Checking, message: "Checking GitHub for updates…" }
+            let cmd = std.sys.command("/usr/bin/curl")
+            cmd.args = ["--disable", "--silent", "--fail", "--proto", "=https", "--connect-timeout", "8",
+                "--max-time", "20", "--max-filesize", "2097152", "--header", "Accept: application/vnd.github+json",
+                "--user-agent", "Bloodnote/${updates.CURRENT}", updates.FEED.clone()]
+            begin_transfer(mut s.updater, mut pending, cmd)
+        }
+        .Install => {
+            if s.updater.phase != .Found || updates.CURRENT == "development" { return false }
+            let .Some(offer) = s.updater.offer else { return false }
+            let dir = std.path.parent(s.painter) ?? ""
+            let helper = std.path.join(dir, if std.os.macos() { "../Resources/update.sh" } else { "update.sh" })
+            if !helper.starts_with("/") || !(std.sys.Fs.exists(helper) ?? false) {
+                update_error(mut s.updater, "Installer missing. Download the app from Release notes.")
+                return false
+            }
+            let cmd = std.sys.command("/bin/bash")
+            cmd.args = [helper, offer.tag.clone(), offer.checksum.clone(), updates.CURRENT.clone()]
+            s.updater.phase = .Installing
+            s.updater.message = "Downloading and verifying ${offer.tag}… Keep Bloodnote open."
+            begin_transfer(mut s.updater, mut pending, cmd)
+        }
+        .Notes => {
+            let cmd = std.sys.command(if std.os.macos() { "/usr/bin/open" } else { "/usr/bin/xdg-open" })
+            let url = updates.RELEASES.clone()
+            if s.updater.offer is .Some(offer) { url.push("/tag/${offer.tag}") }
+            cmd.args = [url.clone()]
+            if !launch_detached(cmd) { s.updater.message = url.clone() }
+        }
+        .Restart => {
+            if s.updater.phase != .Installed || s.updater.restart.is_empty() { return false }
+            if s.active.is_some() || !s.deps.resolving.is_empty() {
+                s.updater.message = "Finish or stop the running task before restarting."
+                return false
+            }
+            if !can_leave(mut s) { s.panel = .None; return false }
+            if launch_detached(std.sys.command(s.updater.restart)) { return true }
+            s.updater.message = "Could not restart. Close and reopen Bloodnote to finish."
+        }
+    }
+    false
+}
