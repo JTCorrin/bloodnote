@@ -37,3 +37,28 @@ test "check runs asynchronously, ignores duplicate clicks and finishes outside S
         assert s.updater.bytes.len() == 0
     }
 }
+
+test "Settings exposes check, hides it while busy and offers installation only in packaged builds" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: ".", panel: .Some(.Settings) }
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let shell = ui.Window.headless(.Dark)
+        let section = ui.key("app").child("settings").child("place").child("line").child("panel").child("updates")
+        let check = section.child("version").child("check")
+        let install = section.child("actions").child("install")
+        turn(mut scene, mut shell, mut s, [])
+        click(mut scene, mut s, check)
+        assert s.messages.len() > 0 && s.messages[s.messages.len() - 1] is .Upgrade(.Check)
+        s.updater.phase = .Checking
+        turn(mut scene, mut shell, mut s, [])
+        assert scene.rect_of(check).is_none() && scene.rect_of(install).is_none()
+        s.updater.phase = .Found
+        turn(mut scene, mut shell, mut s, [])
+        if updates.CURRENT == "development" { assert scene.rect_of(install).is_none() }
+        else {
+            click(mut scene, mut s, install)
+            assert s.messages[s.messages.len() - 1] is .Upgrade(.Install)
+        }
+    }
+}

@@ -81,7 +81,7 @@ priv fn update_section(u: Updater, mut v: ui.View<Msg>) {
     v.col("updates", ui.Box { h: .Fixed(128.0), gap: 10.0 }) { mut v =>
         v.row("line", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(grey(58)) }) }) { mut v => v.space() }
         v.row("version", ui.Box { align: .Center }) { mut v =>
-            v.col("about", ui.Box { gap: 4.0 }) { mut v =>
+            v.col("about", ui.Box { w: .Fixed(245.0), gap: 4.0 }) { mut v =>
                 v.text("label", "Updates", title)
                 v.text("version", if dev { "Bloodnote · Development build" } else { "Bloodnote ${updates.CURRENT}" }, body)
             }
