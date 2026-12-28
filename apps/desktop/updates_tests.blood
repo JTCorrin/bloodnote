@@ -1,0 +1,64 @@
+namespace desktop
+
+test "a failed check can be retried, and the installer reports verification failures" {
+    let u = Updater {}
+    checked(mut u, "{}", "v1.0.0")
+    assert u.phase == .Failed
+    let asset = if std.os.macos() { "macos-arm64.dmg" } else { "linux-x86_64.tar.gz" }
+    let digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let json = "[{\"tag_name\":\"v1.0.1\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"Bloodnote-1.0.1-$asset\",\"size\":222,\"state\":\"uploaded\",\"digest\":\"sha256:$digest\"}]}]"
+    checked(mut u, json, "v1.0.1")
+    assert u.phase == .Current
+    checked(mut u, json, "v1.0.0")
+    assert u.phase == .Found && u.message.contains("v1.0.1")
+    installed_update(mut u, .Code(21), "/not/used/bloodnote")
+    assert u.phase == .Failed && u.message.contains("Checksum") && u.restart.is_empty()
+    installed_update(mut u, .Code(0), "/my app/bloodnote\n")
+    assert u.phase == .Installed
+    if std.os.macos() { assert u.restart.is_empty() } else { assert u.restart == "/my app/bloodnote" }
+}
+
+test "check runs asynchronously, ignores duplicate clicks and finishes outside Settings" {
+    provide { std.sys.Host } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        let pending = Vec.new_linear<std.sys.IoChild>()
+        defer pending.drain_with { move child => std.sys.IoChild.abort(move child) }
+        assert !upgrade(mut s, mut pending, .Check) && pending.is_empty()
+        s.panel = .Some(.Settings)
+        assert !upgrade(mut s, mut pending, .Install) && pending.is_empty()
+        s.updater.phase = .Checking
+        let cmd = std.sys.command("/bin/echo")
+        cmd.args = ["[{\"tag_name\":\"v0.0.0\",\"draft\":false,\"prerelease\":false,\"assets\":[]}]"]
+        begin_transfer(mut s.updater, mut pending, cmd)
+        assert !upgrade(mut s, mut pending, .Check) && pending.len() == 1
+        s.panel = .None
+        while !pending.is_empty() { let _ = poll_upgrade(mut s.updater, mut pending) }
+        assert s.updater.phase == .Current
+        assert s.updater.bytes.len() == 0
+    }
+}
+
+test "Settings exposes check, hides it while busy and offers installation only in packaged builds" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: ".", panel: .Some(.Settings) }
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let shell = ui.Window.headless(.Dark)
+        let section = ui.key("app").child("settings").child("place").child("line").child("panel").child("updates")
+        let check = section.child("version").child("check")
+        let install = section.child("actions").child("install")
+        turn(mut scene, mut shell, mut s, [])
+        click(mut scene, mut s, check)
+        assert s.messages.len() > 0 && s.messages[s.messages.len() - 1] is .Upgrade(.Check)
+        s.updater.phase = .Checking
+        turn(mut scene, mut shell, mut s, [])
+        assert scene.rect_of(check).is_none() && scene.rect_of(install).is_none()
+        s.updater.phase = .Found
+        turn(mut scene, mut shell, mut s, [])
+        if updates.CURRENT == "development" { assert scene.rect_of(install).is_none() }
+        else {
+            click(mut scene, mut s, install)
+            assert s.messages[s.messages.len() - 1] is .Upgrade(.Install)
+        }
+    }
+}

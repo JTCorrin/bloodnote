@@ -4,6 +4,8 @@ out="$PWD/dist"
 temp=$(mktemp -d "$RUNNER_TEMP/verify.XXXXXXXX")
 trap 'rm -rf "$temp"' EXIT
 cd "$temp"
+expected=development
+if [[ ${GITHUB_REF_TYPE:-} == tag ]]; then expected=$GITHUB_REF_NAME; fi
 if [[ $1 == macos-arm64 ]]; then
   # Install it the way a person would: open the image, then copy the app out.
   mkdir volume
@@ -14,12 +16,16 @@ if [[ $1 == macos-arm64 ]]; then
   hdiutil detach "$temp/volume" || hdiutil detach -force "$temp/volume"
   test -s Bloodnote.app/Contents/Resources/Bloodnote.icns
   codesign --verify --strict Bloodnote.app
+  test -s Bloodnote.app/Contents/Resources/update.sh
+  [[ $(Bloodnote.app/Contents/MacOS/bloodnote --version) == "$expected" ]]
   Bloodnote.app/Contents/MacOS/bloodnote --smoke
   Bloodnote.app/Contents/MacOS/bloodnote --smoke-ui
   Bloodnote.app/Contents/MacOS/bloodnote --smoke-packages
 else
   tar --no-same-owner -xzf "$out"/Bloodnote-*-linux-x86_64.tar.gz
   test -s ./Bloodnote-*-linux-x86_64/bloodnote.svg
+  test -s ./Bloodnote-*-linux-x86_64/update.sh
+  [[ $(./Bloodnote-*-linux-x86_64/bloodnote --version) == "$expected" ]]
   unzip -tq "$out"/Bloodnote-*-brand.zip
   ./Bloodnote-*-linux-x86_64/bloodnote --smoke
   ./Bloodnote-*-linux-x86_64/bloodnote --smoke-ui

@@ -44,6 +44,26 @@ Both builds include Blood 0.0.25 and its standard library, and need a system C t
    and your GPU's Vulkan driver.
 2. Extract the archive and run `./bloodnote` inside the folder. Keep the files next to it in place.
 
+## Update Bloodnote
+
+Open **Settings → Updates** to see your version. Choose **Check for updates** to contact
+GitHub. Beta builds include previews. Stable builds check for stable releases. You can
+read the release notes before deciding whether to download. Bloodnote checks the file
+against the SHA-256 digest published by GitHub before installing or opening it.
+
+- **Linux** — Choose **Install update**, then **Restart now**. Keep the app in a writable
+  folder with its bundled files. The original launch path stays the same. The first update
+  keeps the original executable as `bloodnote-v…` and later versions live in
+  `.bloodnote-versions/` beside it. Updates use Bash, curl, GNU tar and coreutils.
+  Install `xdg-utils` to open release notes in your browser.
+- **macOS** — Choose **Download and open installer**. The disk image is saved under
+  Downloads. Quit Bloodnote, drag the new app into Applications and choose **Replace**.
+  Check the signing information in the release notes.
+
+Older builds without this section need one manual download. Development builds can
+check for releases and open the release notes. Use `bloodnote --version` to check a
+packaged executable from the terminal.
+
 ## Your first experiment
 
 1. Click **Run all** in First steps. The expression produces 42 and the test passes.

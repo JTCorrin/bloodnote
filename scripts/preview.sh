@@ -23,12 +23,21 @@ settings="$HOME/.config/bloodnote/settings.json"
 xdotool mousemove 1020 744 click 1
 sleep 0.6
 import -window root "$RUNNER_TEMP/settings.png"
-xdotool mousemove 738 410 click 1
+xdotool mousemove 738 339 click 1
 sleep 0.6
 grep -q 'false' "$settings"
-xdotool mousemove 738 410 click 1
+xdotool mousemove 738 339 click 1
 sleep 0.6
 grep -q 'true' "$settings"
+# Exercise the on-demand check. GitHub may rate-limit a shared runner.
+xdotool mousemove 700 410 click 1
+xdotool mousemove 1020 744
+sleep 3
+import -window root "$RUNNER_TEMP/settings-check.png"
+# The status must change, even if the request failed. Compare just the message.
+before=$(convert "$RUNNER_TEMP/settings.png" -crop 434x19+322+439 +repage -format '%#' info:)
+after=$(convert "$RUNNER_TEMP/settings-check.png" -crop 434x19+322+439 +repage -format '%#' info:)
+[[ $before != "$after" ]]
 xdotool key Escape
 sleep 0.4
 xdotool mousemove 956 744 click 1

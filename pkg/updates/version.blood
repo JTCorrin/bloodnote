@@ -1,0 +1,4 @@
+namespace updates
+
+/// The release build replaces this value with its exact Git tag.
+pub const CURRENT: str = "development"

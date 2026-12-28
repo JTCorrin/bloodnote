@@ -1,0 +1,81 @@
+namespace updates
+
+pub const FEED: str = "https://api.github.com/repos/JTCorrin/bloodnote/releases?per_page=50"
+pub const RELEASES: str = "https://github.com/JTCorrin/bloodnote/releases"
+
+@derive(std.Json)
+priv struct Asset {
+    name: str
+    digest: Option<str> = .None
+    size: u64
+    state: str
+}
+
+@derive(std.Json)
+priv struct Release {
+    tag_name: str
+    draft: bool
+    prerelease: bool
+    assets: Vec<Asset>
+}
+
+/// Accept only the expected platform package. Neither a URL nor a command
+/// supplied by the feed is ever passed to the operating system.
+pub struct Offer {
+    pub tag: str
+    pub checksum: str
+    pub bytes: u64
+}
+
+pub enum Result { Current, Available { offer: Offer }, Invalid, Missing }
+
+priv fn version(tag: str) -> Option<semver.Version> {
+    if !tag.starts_with("v") || tag.len() > 80 { return .None }
+    let v = semver.Version.parse(tag[1..].clone()) ?? { return .None }
+    if v.has_build() { return .None }
+    .Some(move v)
+}
+
+priv fn checksum(asset: Asset) -> Option<str> {
+    if asset.state != "uploaded" || asset.size == 0 || asset.size > 536870912 { return .None }
+    let .Some(s) = asset.digest else { return .None }
+    if !s.starts_with("sha256:") || s.len() != 71 { return .None }
+    for i in 7..s.len() {
+        let c = s.byte(i)
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return .None }
+    }
+    .Some(s[7..].clone())
+}
+
+/// GitHub lists by date. Compare semantic versions so beta.10 beats beta.9
+/// and publishing an older maintenance release cannot cause a downgrade.
+pub fn select(json: str, installed: str, mac: bool) -> Result {
+    let releases = std.json.decode<Vec<Release>>(json) ?? { return .Invalid }
+    let dev = installed == "development"
+    let current = if dev { semver.Version.new(0, 0, 0) } else { version(installed) ?? { return .Invalid } }
+    let suffix = if mac { "macos-arm64.dmg" } else { "linux-x86_64.tar.gz" }
+    let best = current.clone()
+    let found: Option<Offer> = .None
+    let recognized = false
+    let newer = false
+    for release in releases {
+        if release.draft { continue }
+        let tag = release.tag_name
+        let v = version(tag) ?? { continue }
+        recognized = true
+        if !dev && !current.is_prerelease() && (release.prerelease || v.is_prerelease()) { continue }
+        if v.cmp_precedence(best) != .Greater { continue }
+        newer = true
+        let name = "Bloodnote-${tag[1..]}-$suffix"
+        for asset in release.assets {
+            if asset.name != name { continue }
+            let digest = checksum(asset) ?? { continue }
+            found = .Some(Offer { tag: tag.clone(), checksum: move digest, bytes: asset.size })
+            best = v.clone()
+            break
+        }
+    }
+    if found is .Some(offer) { return .Available(offer.clone()) }
+    if !recognized { return .Invalid }
+    if newer { .Missing } else { .Current }
+}
