@@ -90,23 +90,7 @@ priv fn sidebar(s: State, mut v: ui.View<Msg>) {
 }
 
 priv fn organizer_panel(s: State, panel: LibraryAction, mut v: ui.View<Msg>) {
-    if panel == .Move {
-        v.row("move", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-            v.label("Move to")
-            v.scroll("targets", ui.Box { h: .Fixed(86.0) }) { mut v =>
-                v.col("choices", ui.Box { gap: 4.0 }) { mut v =>
-                    action(mut v, "root", space_label(""), .MoveTo(""))
-                    action(mut v, "course", storage.LEARN, .MoveTo(storage.LEARN))
-                    for i in 0..s.org.library.spaces.len() {
-                        let space = s.org.library.spaces[i]
-                        action(mut v, "space-$i", space, .MoveTo(space.clone()))
-                    }
-                }
-            }
-            action(mut v, "dismiss", "Cancel", .ClosePanel)
-        }
-        return
-    }
+    if panel == .Move { move_targets(s, mut v); return }
     let rename = panel == .Rename
     v.row("organize", ui.Box { gap: 8.0, align: .Center }) { mut v =>
         v.label(if rename { "Filename" } else { "New workspace" })
@@ -117,4 +101,56 @@ priv fn organizer_panel(s: State, panel: LibraryAction, mut v: ui.View<Msg>) {
         action(mut v, "apply", if rename { "Rename" } else { "Create" }, .ApplyName)
         action(mut v, "dismiss", "Cancel", .ClosePanel)
     }
+}
+
+/// Lay out the folders in reading order. Keep the current folder out of the
+/// choices, and scroll only after three rows so the notebook stays visible.
+priv fn move_targets(s: State, mut v: ui.View<Msg>) {
+    let current = storage.workspace(s.file)
+    let spaces: Vec<str> = []
+    if !current.is_empty() { spaces.push("") }
+    if current != storage.LEARN { spaces.push(storage.LEARN.clone()) }
+    for space in s.org.library.spaces {
+        if space != current { spaces.push(space.clone()) }
+    }
+    let available = std.num.max(140.0, work_width(s, v.width()) - 420.0)
+    let cols = std.num.max(1u64, (available / 166.0).to_u64())
+    let rows = (spaces.len() + cols - 1) / cols
+    let height = std.num.min(rows, 3u64).to_f32() * 36.0 - 6.0
+    let tile = v.style(ui.Style { bg: .Some(grey(30)), hover_bg: .Some(grey(49)), border: .Some(grey(58)),
+        border_w: 1.0, radius: 4.0, ..text(12.0, ui.FACE_SEMIBOLD, grey(228)) })
+    v.row("move", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        v.text("label", "Move to", v.style(text(13.0, ui.FACE_SEMIBOLD, grey(188))))
+        v.scroll("targets", ui.Box { h: .Fixed(height) }) { mut v =>
+            v.col("choices", ui.Box { gap: 6.0 }) { mut v =>
+                for row in 0..rows {
+                    v.row("row-$row", ui.Box { gap: 8.0, h: .Fixed(30.0) }) { mut v =>
+                        for col in 0..cols {
+                            let i = row * cols + col
+                            if i < spaces.len() {
+                                let label = space_label(spaces[i])
+                                v.button_box("target-$i", label, .Fill, .Fixed(30.0), tile, .MoveTo(spaces[i].clone()))
+                            } else { v.spacer("empty-$i", .Fill, .Fixed(30.0)) }
+                        }
+                    }
+                }
+            }
+        }
+        action(mut v, "dismiss", "Cancel", .ClosePanel)
+    }
+}
+
+test "Move uses multiple columns and wraps more destinations into a bounded scroll area" {
+    let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+    for i in 0..16 { s.org.library.spaces.push("Folder $i") }
+    s.org.panel = .Some(.Move)
+    let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let targets = ui.key("app").child("window").child("work").child("move").child("targets")
+    let first = targets.child("choices").child("row-0")
+    let a = scene.rect_of(first.child("target-0")) ?? { assert false; return }
+    let b = scene.rect_of(first.child("target-1")) ?? { assert false; return }
+    assert b.y == a.y && b.x > a.x + a.w && a.w > 100.0
+    assert scene.rect_of(targets) is .Some(view) && view.h <= 102.0
 }
