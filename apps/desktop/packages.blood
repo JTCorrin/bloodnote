@@ -1,0 +1,148 @@
+namespace desktop
+
+priv enum PackageAction {
+    Open, Close, Review, Edit, Revert, Paste, Apply, Stop, CopyError,
+    Import, Path { value: str }, Load,
+    Input { ev: ui.InputEvent, advance: f32, width: u64 }
+}
+
+priv struct PackagePanel {
+    open: bool = false
+    draft: editor.Buffer = editor.Buffer.new(0, "")
+    review: Option<dependencies.Review> = .None
+    error: str = ""
+    resolving: str = ""
+    importing: bool = false
+    path: str = ""
+    focused: bool = false
+}
+
+priv fn needs_restore(s: State) -> bool {
+    !s.book.packages.manifest.is_empty() && !s.packages_ready
+}
+
+priv fn show_packages(mut s: State) {
+    s.deps = PackagePanel { open: true, draft: editor.Buffer.new(0, s.book.packages.manifest) }
+    if needs_restore(s) {
+        s.deps.review = .Some(dependencies.review(s.book.packages.manifest))
+    }
+}
+
+/// Keep notebook trust and dependency approval independent. Opening a notebook
+/// never contacts a Git host, even if inferred types are enabled.
+priv fn install(mut s: State, move next: dependencies.Packages) needs { std.sys.Fs } {
+    let changed = s.book.packages.manifest != next.manifest || s.book.packages.lock != next.lock
+    s.packages_ready = true
+    s.deps = PackagePanel {}
+    if changed {
+        s.book.set_packages(move next)
+        s.dirty = true
+        s.inspection = .None
+        s.generation += 1
+        if !save(mut s) { return }
+    }
+    s.status = if s.book.packages.manifest.is_empty() { "Dependencies cleared" } else { "Dependencies ready" }
+}
+
+priv fn existing_lock(s: State, review: dependencies.Review) -> str {
+    if review.manifest() == s.book.packages.manifest { s.book.packages.lock.clone() } else { "" }
+}
+
+priv fn poll_packages(mut s: State, mut jobs: Vec<compiler.Job>) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let .Some(out) = compiler.poll(mut jobs) else { return false }
+    let folder = std.mem.replace(mut s.deps.resolving, "")
+    if !out.ok {
+        s.deps.error = if out.text.is_empty() { "Blood could not resolve the manifest." } else { out.text.clone() }
+        return true
+    }
+    let .Some(review) = s.deps.review else { return true }
+    let .Some(lock) = compiler.resolved(folder, existing_lock(s, review)) else {
+        s.deps.error = "Missing, oversized or changed lockfile. Previous dependencies kept."
+        return true
+    }
+    let manifest = review.manifest()
+    install(mut s, dependencies.Packages { manifest: move manifest, lock: move lock })
+    true
+}
+
+priv fn package_action(mut s: State, move action: PackageAction, mut jobs: Vec<compiler.Job>)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, ui.WindowHost } {
+    if action is .Open {
+        if s.active.is_some() || s.confirm.is_some() { s.status = waiting(s); return }
+        if !s.deps.open { show_packages(mut s) }
+        return
+    }
+    if !s.deps.open { return }
+    if !s.deps.resolving.is_empty() {
+        if action is .Stop | .Close {
+            compiler.stop(mut jobs)
+            s.deps.resolving = ""
+            s.deps.error = "Cancelled. Previous dependencies kept."
+        }
+        return
+    }
+    if action is .Close { s.deps = PackagePanel {}; return }
+    if action is .CopyError { copy_value(mut s, s.deps.error); return }
+    if action is .Edit | .Revert {
+        if action is .Revert { s.deps.draft = editor.Buffer.new(0, s.book.packages.manifest) }
+        s.deps.review = .None
+        s.deps.importing = false
+        s.deps.error = ""
+        return
+    }
+    if action is .Apply {
+        let .Some(r) = s.deps.review else { return }
+        if !r.error.is_empty() { return }
+        let lock = existing_lock(s, r)
+        if r.names.is_empty() {
+            end_preview(mut s, mut jobs)
+            install(mut s, dependencies.Packages {})
+            return
+        }
+        end_preview(mut s, mut jobs)
+        let parsed = dependencies.review(s.deps.draft.doc.text())
+        let job = compiler.resolve(s.scratch, parsed, lock) ?? {
+            s.deps.error = "Could not start Blood's package manager."
+            return
+        }
+        s.deps.error = ""
+        s.deps.resolving = job.folder.clone()
+        jobs.push_linear(move job)
+        return
+    }
+    if s.deps.review.is_some() { return }
+    match move action {
+        .Review => {
+            let r = dependencies.review(s.deps.draft.doc.text())
+            if !r.error.is_empty() { s.deps.error = r.error.clone(); return }
+            s.deps.error = ""
+            s.deps.review = .Some(move r)
+        }
+        .Import => s.deps.importing = !s.deps.importing
+        .Path(value) => s.deps.path = move value
+        .Load => {
+            let path = s.deps.path.trim()
+            if !path.ends_with(".blood") { s.deps.error = "Choose a package.blood file."; return }
+            let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, dependencies.MAX_MANIFEST) ?? {
+                s.deps.error = "Cannot read this file. Use a regular file of up to 64 KiB."
+                return
+            }
+            s.deps.draft = editor.Buffer.new(0, std.text.from_utf8_lossy(bytes.view_of()))
+            s.deps.importing = false
+            s.deps.error = ""
+        }
+        .Paste => {
+            let .Some(value) = ui.engine.host_clipboard_read(s.host) else { s.deps.error = "Clipboard unavailable."; return }
+            if value.len() > dependencies.MAX_MANIFEST { s.deps.error = "The manifest exceeds 64 KiB."; return }
+            s.deps.draft = editor.Buffer.new(0, value)
+            s.deps.error = ""
+        }
+        .Input { ev, advance, width } => {
+            s.deps.focused = !(ev.kind is .Blur)
+            let rev = s.deps.draft.doc.rev()
+            edit(mut s.deps.draft, [], ev, advance, width, s.host)
+            if s.deps.draft.doc.rev() != rev { s.deps.error = "" }
+        }
+        _ => ()
+    }
+}

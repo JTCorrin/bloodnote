@@ -1,7 +1,7 @@
 namespace desktop
 
 @derive(Copy, Eq)
-priv enum Glyph { Plus, Copy, Find, Export, Save, RunAll, Pencil, Folder }
+priv enum Glyph { Package, Plus, Copy, Find, Export, Save, RunAll, Pencil, Folder }
 
 priv fn line(mut c: ui.canvas.Ctx, x: f32, y: f32, a: f32, b: f32) {
     c.line(ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(a, b), ui.canvas.StrokeStyle { width: 1.4, ink: grey(220) })
@@ -10,6 +10,17 @@ priv fn line(mut c: ui.canvas.Ctx, x: f32, y: f32, a: f32, b: f32) {
 /// Keep the same symbols on Linux and macOS, drawn in logical pixels.
 priv fn symbol(mut c: ui.canvas.Ctx, glyph: Glyph) {
     match glyph {
+        .Package => {
+            line(mut c, 1.5, 4.5, 8.0, 1.5)
+            line(mut c, 8.0, 1.5, 14.5, 4.5)
+            line(mut c, 14.5, 4.5, 8.0, 7.5)
+            line(mut c, 8.0, 7.5, 1.5, 4.5)
+            line(mut c, 1.5, 4.5, 1.5, 11.5)
+            line(mut c, 14.5, 4.5, 14.5, 11.5)
+            line(mut c, 8.0, 7.5, 8.0, 14.5)
+            line(mut c, 1.5, 11.5, 8.0, 14.5)
+            line(mut c, 14.5, 11.5, 8.0, 14.5)
+        }
         .Plus => {
             line(mut c, 2.0, 8.0, 14.0, 8.0)
             line(mut c, 8.0, 2.0, 8.0, 14.0)

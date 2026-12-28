@@ -6,6 +6,7 @@ priv struct Tab {
     book: notebook.Notebook
     file: str
     trusted: bool = false
+    packages_ready: bool = false
     backup_needed: bool = false
     create_needed: bool = false
     buffers: Vec<editor.Buffer> = []
@@ -34,7 +35,7 @@ priv fn activate(mut s: State, index: u64, move incoming: Tab, close: bool) {
         buffers: std.mem.replace(mut s.buffers, move incoming.buffers),
         raw: std.mem.replace(mut s.raw, move incoming.raw),
         deleted: std.mem.replace(mut s.deleted, move incoming.deleted),
-        selected: s.selected, trusted: s.trusted, backup_needed: s.backup_needed,
+        selected: s.selected, trusted: s.trusted, packages_ready: s.packages_ready, backup_needed: s.backup_needed,
         create_needed: s.create_needed, show_hint: s.show_hint
     }
     if !close {
@@ -43,6 +44,8 @@ priv fn activate(mut s: State, index: u64, move incoming: Tab, close: bool) {
     }
     s.current = index
     s.trusted = incoming.trusted
+    s.packages_ready = incoming.packages_ready
+    s.deps = PackagePanel {}
     s.backup_needed = incoming.backup_needed
     s.create_needed = incoming.create_needed
     s.selected = incoming.selected

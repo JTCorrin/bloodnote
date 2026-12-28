@@ -1,0 +1,130 @@
+namespace desktop
+
+priv fn package_button(mut v: ui.View<Msg>, key: str, label: str, move action: PackageAction) {
+    let style = v.style(ui.Style { bg: .Some(ui.Color.srgb(192, 34, 45, 1.0)), radius: 4.0,
+        pad: ui.Insets.xy(14.0, 7.0), ..text(13.0, ui.FACE_SEMIBOLD, grey(255)) })
+    v.button_styled(key, label, style, .Packages(move action))
+}
+
+/// The editor uses the same wrapping, selection and syntax colours as a Code cell.
+/// No cell can have ID zero, so it never inherits the notebook's caret or hints.
+priv fn manifest_editor(s: State, width: f32, mut v: ui.View<Msg>) {
+    let advance = std.num.max(6.0, v.measure_text("0000000000", ui.Font.sized(15.0, ui.FACE_MONO)) / 10.0)
+    let cols = (std.num.max(80.0, width - 116.0) / advance).to_u64()
+    let b = s.deps.draft
+    let frame = v.style(ui.Style { bg: .Some(grey(14)), border: .Some(grey(62)), border_w: 1.0, pad: ui.Insets.all(10.0) })
+    v.scroll("editor", ui.Box { style: frame, h: .Fill }) { mut v =>
+        v.col("source", ui.Box {}) { mut v =>
+            let item = notebook.Cell { kind: .Code, id: 0, source: b.doc.to_str() }
+            draw_source(s, item, advance, cols, mut v)
+            v.spacer("end", .Fill, .Fixed(100.0))
+        }
+        v.on_input { move ev =>
+            match ev.kind {
+                .Move if !b.dragging => .Pass
+                .Key { key: .Escape, .. } => .Pass
+                .Down { button: .Left, .. } | .Up { button: .Left } | .Move | .Key { .. } | .Focus | .Blur | .Text(_) | .Cancel =>
+                    .Send(.Packages(.Input { ev: move ev, advance, width: cols }))
+                _ => .Pass
+            }
+        }
+    }
+}
+
+priv fn dependency_review(s: State, r: dependencies.Review, mut v: ui.View<Msg>) {
+    let mono = v.style(text(12.0, ui.FACE_MONO, grey(206)))
+    let title = v.style(text(15.0, ui.FACE_SEMIBOLD, grey(243)))
+    let warn = v.style(text(13.0, ui.FACE_SEMIBOLD, ui.Color.srgb(255, 164, 117, 1.0)))
+    let lock = existing_lock(s, r)
+    if !r.error.is_empty() { v.text("warning", r.error, warn) }
+    else if r.names.is_empty() { v.text("remove", "Remove all dependencies and pins from this notebook?", title) }
+    else {
+        v.text("notice", "Review each source and its permissions. Only install code you trust. Native code can act with your account's permissions.", warn)
+    }
+    v.scroll("review", ui.Box { h: .Fill }) { mut v =>
+        v.col("list", ui.Box { gap: 12.0 }) { mut v =>
+            for i in 0..r.names.len() {
+                let entry = r.entries[i]
+                v.col("dep-$i", ui.Box { style: panel_style(mut v, 12.0), gap: 8.0 }) { mut v =>
+                    v.text("name", r.names[i], title)
+                    let summary = dependencies.permissions(entry)
+                    if !summary.is_empty() { v.text("caps", summary, warn) }
+                    v.text("source", entry, mono)
+                }
+            }
+            if !r.grants.is_empty() {
+                v.text("grants", "Additional grants", warn)
+                v.text("detail", r.grants, mono)
+            }
+            if !lock.is_empty() {
+                v.text("pinned", "Saved package.lock", title)
+                v.text("lock", lock, mono)
+            }
+        }
+    }
+    if !s.deps.resolving.is_empty() {
+        v.row("progress", ui.Box { align: .Center }) { mut v =>
+            v.text("status", "Resolving packages…", mono)
+            v.space()
+            action(mut v, "stop", "Cancel", .Packages(.Stop))
+        }
+    } else {
+        v.row("confirm", ui.Box { align: .Center }) { mut v =>
+            action(mut v, "back", "Edit manifest", .Packages(.Edit))
+            v.space()
+            if r.error.is_empty() {
+                let label = if r.names.is_empty() { "Remove all" } else if lock.is_empty() { "Trust & install" } else { "Trust & restore" }
+                package_button(mut v, "apply", label, .Apply)
+            }
+        }
+    }
+}
+
+priv fn package_drawer(s: State, mut v: ui.View<Msg>) {
+    let width = std.num.min(680.0, v.width() - 24.0)
+    let mono = v.style(text(12.0, ui.FACE_MONO, grey(184)))
+    cover("dependencies", 0.62, mut v) { mut v =>
+        v.row("place", ui.Box.fill()) { mut v =>
+            v.spacer("left", .Fill, .Fixed(0.0))
+            v.col("drawer", ui.Box { style: panel_style(mut v, 22.0), w: .Fixed(width), h: .Fill, gap: 14.0 }) { mut v =>
+                v.describe_dialog()
+                v.row("head", ui.Box { align: .Center }) { mut v =>
+                    v.text("title", "Dependencies", v.style(text(20.0, ui.FACE_SEMIBOLD, grey(248))))
+                    v.space()
+                    if s.deps.resolving.is_empty() { action(mut v, "close", "Close", .Packages(.Close)) }
+                }
+                v.text("file", s.file, mono)
+                if !s.deps.error.is_empty() {
+                    v.scroll("error", ui.Box { h: .Fixed(86.0) }) { mut v =>
+                        v.text("details", s.deps.error, v.style(text(13.0, ui.FACE_MONO, ui.Color.srgb(255, 145, 145, 1.0))))
+                    }
+                    action(mut v, "copy", "Copy error", .Packages(.CopyError))
+                }
+                if s.deps.review is .Some(r) { dependency_review(s, r, mut v) }
+                else {
+                    v.row("tools", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                        v.text("label", "Manifest", v.style(text(14.0, ui.FACE_SEMIBOLD, grey(238))))
+                        v.space()
+                        action(mut v, "load", "Import file", .Packages(.Import))
+                        action(mut v, "paste", "Paste manifest", .Packages(.Paste))
+                    }
+                    if s.deps.importing {
+                        v.row("import", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                            v.field("path", "/path/to/package.blood", s.deps.path, ui.FieldSpec {}) { move path => .Packages(.Path(move path)) }
+                            v.on_key(.Enter, ui.Mods {}, .Packages(.Load))
+                            action(mut v, "read", "Load", .Packages(.Load))
+                        }
+                    }
+                    v.text("note", "Paste a Dep, a deps list or a Package. Only deps and grants are imported.", mono)
+                    manifest_editor(s, width, mut v)
+                    v.text("example", "Example   Dep { name: \"csv\", source: .Blood }", mono)
+                    v.row("actions", ui.Box { align: .Center }) { mut v =>
+                        action(mut v, "revert", "Revert", .Packages(.Revert))
+                        v.space()
+                        package_button(mut v, "review", "Review changes", .Review)
+                    }
+                }
+            }
+        }
+    }
+}
