@@ -1,7 +1,7 @@
 namespace desktop
 
 @derive(Copy, Eq)
-priv enum Glyph { Package, Plus, Copy, Find, Export, Save, RunAll, Pencil, Folder }
+priv enum Glyph { Package, Plus, Copy, Find, Export, Save, Refresh, RunAll, Pencil, Folder }
 
 priv fn line(mut c: ui.canvas.Ctx, x: f32, y: f32, a: f32, b: f32) {
     c.line(ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(a, b), ui.canvas.StrokeStyle { width: 1.4, ink: grey(220) })
@@ -46,6 +46,11 @@ priv fn symbol(mut c: ui.canvas.Ctx, glyph: Glyph) {
             line(mut c, 2.0, 10.0, 2.0, 14.0)
             line(mut c, 2.0, 14.0, 14.0, 14.0)
             line(mut c, 14.0, 14.0, 14.0, 10.0)
+        }
+        .Refresh => {
+            c.arc(ui.canvas.Pt.new(8.0, 8.0), 5.8, 0.3, 5.75, ui.canvas.StrokeStyle { width: 1.5, ink: grey(220) })
+            line(mut c, 9.0, 5.0, 13.5, 5.0)
+            line(mut c, 13.5, 5.0, 13.5, 0.5)
         }
         .Save => {
             line(mut c, 2.0, 2.0, 11.0, 2.0)

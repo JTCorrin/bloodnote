@@ -6,7 +6,7 @@ priv enum Msg {
     Run { index: u64 }, All, Cancel, Tick, Save, New, Confirm, Dismiss, Export, Raw { id: u64 },
     Inspect { index: u64 }, HideInspection, Jump { origin: execution.Origin },
     Find, HideFind, FindText { query: str }, StepMatch { back: bool }, GoToMatch,
-    Quit, Discard, StayOpen,
+    Quit, Discard, StayOpen, Refresh, SaveLocalCopy, ReloadDisk,
     Expand { id: u64 }, ClosePreview, StopPreview, PreviewEvent { event: PreviewInput },
     Play { id: u64 }, StopSound,
     Show { panel: Panel }, SetHints { on: bool }, CopyLogs,
@@ -52,6 +52,8 @@ priv struct State {
     messages: Vec<Msg> = []
     dirty: bool = false
     trusted: bool = false
+    revision: Option<storage.Revision> = .None
+    conflict: bool = false
     backup_needed: bool = false
     // The filename is only a suggestion until the first save creates it.
     create_needed: bool = false
@@ -96,7 +98,7 @@ priv const RETRY_NS: u64 = 5000000000
 
 priv fn save(mut s: State) -> bool needs { std.sys.Fs } {
     if !persist(mut s) {
-        s.deadline = std.perf.now_ns() + RETRY_NS
+        s.deadline = if s.conflict { 0 } else { std.perf.now_ns() + RETRY_NS }
         return false
     }
     s.deadline = 0
@@ -113,11 +115,11 @@ priv fn create(mut s: State) -> bool needs { std.sys.Fs } {
     let base = storage.title_name(s.book.title)
     let number: u64 = 0
     loop {
-        let made = storage.create(std.path.join(s.folder, s.file), s.book) ?? {
+        let made = storage.create_version(std.path.join(s.folder, s.file), s.book) ?? {
             s.status = "Save failed. Check folder permissions."
             return false
         }
-        if made { break }
+        if made.is_some() { s.revision = made; break }
         // Only count upwards, so an unreadable folder cannot repeat a name forever.
         number += 1
         while taken(s, "${storage.numbered(base, number)}.bnotes") { number += 1 }
@@ -135,6 +137,7 @@ priv fn persist(mut s: State) -> bool needs { std.sys.Fs } {
         s.status = "Save failed. Check folder permissions."
         return false
     }
+    if !safe_to_save(mut s) { return false }
     follow_title(mut s)
     let path = std.path.join(s.folder, s.file)
     if s.create_needed { return create(mut s) }
@@ -145,10 +148,11 @@ priv fn persist(mut s: State) -> bool needs { std.sys.Fs } {
         }
         s.backup_needed = false
     }
-    storage.save(path, s.book) ?? {
+    let stamp = storage.save_version(path, s.book) ?? {
         s.status = "Save failed. Check folder permissions."
         return false
     }
+    s.revision = .Some(stamp)
     s.status = "Saved"
     true
 }
@@ -400,6 +404,12 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             if !s.raw.insert(id) { let _ = s.raw.remove(id) }
             return
         }
+        .Refresh => { refresh_book(mut s, true, false); return }
+        .SaveLocalCopy => { save_local_copy(mut s); return }
+        .ReloadDisk => {
+            if s.conflict { refresh_book(mut s, true, true) }
+            return
+        }
         .Save => {
             if save(mut s) { refresh_library(mut s) }
             return
@@ -581,7 +591,7 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Cl
             if s.active.is_none() || s.tick == 0 { changed = true }
         } else if poll_preview(mut s, mut jobs) { changed = true }
         slow(mut s.journal, "reading results", at, SLOW_MS)
-        if s.dirty && s.deadline != 0 && std.perf.now_ns() >= s.deadline {
+        if s.dirty && !s.conflict && s.deadline != 0 && std.perf.now_ns() >= s.deadline {
             at = step(s.journal, held, "saving")
             if !save(mut s) { note(mut s.journal, "Saving failed") }
             changed = true

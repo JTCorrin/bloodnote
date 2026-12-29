@@ -297,3 +297,19 @@ sleep 1.5
 import -window root "$RUNNER_TEMP/titled.png"
 test -f "$HOME/Bloodnote/Shopping list - week 1.bnotes"
 test ! -e "$HOME/Bloodnote/Untitled.bnotes"
+# An agent edits a saved file while its tab stays open. Export reads the
+# in-memory notebook, so it only sees the new cell after a successful reload.
+shopping="$HOME/Bloodnote/Shopping list - week 1"
+python3 - "$shopping.bnotes" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+doc = json.loads(path.read_text())
+doc["cells"][0]["source"] = "let updated_by_agent = 42"
+path.write_text(json.dumps(doc))
+PY
+xdotool mousemove 457 744 click 1
+sleep 0.8
+import -window root "$RUNNER_TEMP/refresh.png"
+xdotool mousemove 726 42 click 1
+sleep 0.8
+grep -q 'let updated_by_agent = 42' "$shopping.md"
