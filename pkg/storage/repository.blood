@@ -3,19 +3,58 @@ namespace storage
 @derive(Copy)
 pub struct InvalidNotebook {}
 
-pub fn load(path: str) -> notebook.Notebook needs { std.sys.Fs }
+/// Identify the exact bytes that were read or written, including saved outputs.
+/// File size and modification time alone can miss quick edits from another editor.
+@derive(Copy, Eq)
+pub struct Revision {
+    digest: [u8; 32]
+}
+
+priv fn revision(source: str) -> Revision {
+    Revision { digest: std.hash.blake3(std.bytes.of_str(source).view_of()) }
+}
+
+pub struct Snapshot {
+    pub book: notebook.Notebook
+    pub revision: Revision
+}
+
+pub fn changed(path: str, previous: Revision) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return false }
+    let bytes = std.sys.Fs.read(path)?
+    Revision { digest: std.hash.blake3(bytes.view_of()) } != previous
+}
+
+/// Decode only a changed file. A partial write or invalid notebook fails before
+/// the caller gives up its current editor buffers.
+pub fn read_newer(path: str, previous: Option<Revision>) -> Option<Snapshot> needs { std.sys.Fs }
     fails { std.sys.IoError, std.Malformed, std.json.Bad, InvalidNotebook } {
-    let n = std.json.decode<notebook.Notebook>(std.sys.Fs.read_text(path)?)?
+    let source = std.sys.Fs.read_text(path)?
+    let stamp = revision(source)
+    if previous == .Some(stamp) { return .None }
+    let n = std.json.decode<notebook.Notebook>(source)?
     if !n.valid() { fail InvalidNotebook {} }
     for i in 0..n.cells.len() {
         if n.cells[i].kind != .Markdown { n.cells[i].kind = .Code }
     }
-    n
+    .Some(Snapshot { book: move n, revision: stamp })
+}
+
+pub fn load(path: str) -> notebook.Notebook needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, InvalidNotebook } {
+    let snap = read_newer(path, .None)? ?? { fail InvalidNotebook {} }
+    move snap.book
+}
+
+pub fn save_version(path: str, n: notebook.Notebook) -> Revision needs { std.sys.Fs } fails { std.sys.IoError } {
+    // Flush before replacing the file, so a power cut leaves the old or the new notebook.
+    let source = std.json.encode(n)
+    std.sys.Fs.write_durable(path, source, .Ordered)?
+    revision(source)
 }
 
 pub fn save(path: str, n: notebook.Notebook) needs { std.sys.Fs } fails { std.sys.IoError } {
-    // Flush before replacing the file, so a power cut leaves the old or the new notebook.
-    std.sys.Fs.write_durable(path, std.json.encode(n), .Ordered)?
+    let _ = save_version(path, n)?
 }
 
 test "round trip a notebook including output" {
@@ -36,20 +75,24 @@ test "round trip a notebook including output" {
     }
 }
 
-/// Write a new notebook only when nothing has claimed its name. False means the name is taken.
-pub fn create(path: str, n: notebook.Notebook) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Write a new notebook only when nothing has claimed its name.
+pub fn create_version(path: str, n: notebook.Notebook) -> Option<Revision> needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(path, .CreateNew) catch {
         std.sys.IoError { kind, path: at } => {
-            if kind is .Exists { return false }
+            if kind is .Exists { return .None }
             fail std.sys.io(kind, at)
         }
     }
     std.sys.Fs.close(move fd)?
-    save(path, n) ?? {
+    let stamp = save_version(path, n) ?? {
         std.sys.Fs.remove(path)?
         fail std.sys.io(.Invalid, path)
     }
-    true
+    .Some(stamp)
+}
+
+pub fn create(path: str, n: notebook.Notebook) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    create_version(path, n)?.is_some()
 }
 
 /// Snapshot the file once before this editing session replaces its contents.
@@ -118,5 +161,17 @@ test "packages and pins travel with the notebook, changing them invalidates all 
         let restored = load("p.bnotes")?
         assert restored.packages.manifest.contains("csv") && restored.packages.lock == "example lock"
         assert restored.cells[2].output is .Some(out) && out.stale && out.text == "42"
+    }
+}
+test "revisions detect equal-length edits and match the exact bytes written" {
+    provide { std.sys.MemFs } {
+        let path = "Work.bnotes"
+        let n = notebook.starter()
+        let stamp = save_version(path, n)?
+        assert !changed(path, stamp)? && read_newer(path, .Some(stamp))?.is_none()
+        n.title = "Agent steps"
+        let next = save_version(path, n)?
+        assert changed(path, stamp)? && !changed(path, next)?
+        assert read_newer(path, .Some(stamp))? is .Some(snap) && snap.book.title == n.title && snap.revision == next
     }
 }
