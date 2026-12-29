@@ -22,7 +22,7 @@ priv fn manifest_editor(s: State, width: f32, mut v: ui.View<Msg>) {
         v.on_input { move ev =>
             match ev.kind {
                 .Move if !b.dragging => .Pass
-                .Key { key: .Escape, .. } => .Pass
+                .Key { key: .Escape, .. } if b.extra.is_empty() => .Pass
                 .Down { button: .Left, .. } | .Up { button: .Left } | .Move | .Key { .. } | .Focus | .Blur | .Text(_) | .Cancel =>
                     .Send(.Packages(.Input { ev: move ev, advance, width: cols }))
                 _ => .Pass

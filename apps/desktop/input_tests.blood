@@ -190,3 +190,36 @@ test "workspace hit testing follows the sidebar including collapsed targets" {
     assert destination(scene, s, course.x + 5.0, course.y + 5.0) == .Some(storage.LEARN)
     assert destination(scene, s, 450.0, root.y + 5.0).is_none()
 }
+
+test "the focused cell handles Shift Tab, occurrence shortcuts, simultaneous typing and Escape" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.Notebook { title: "Test" }, folder: ".", file: "demo.bnotes", scratch: "." }
+        s.book.append(.Code, "    count\n    count\n    count")
+        s.book.append(.Code, "count")
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let source = source_key(s, 0)
+        route(mut scene, mut s, .Focus(source))
+        let cmd = ui.Mods { cmd: true }
+        route(mut scene, mut s, .Key { key: .Char('a'), mods: cmd })
+        route(mut scene, mut s, .Key { key: .Tab, mods: ui.Mods { shift: true } })
+        assert s.book.cells[0].source == "count\ncount\ncount" && s.focused == 1
+        route(mut scene, mut s, .Key { key: .Tab, mods: ui.Mods {} })
+        assert s.book.cells[0].source == "    count\n    count\n    count"
+        route(mut scene, mut s, .Key { key: .Right, mods: ui.Mods {} })
+        route(mut scene, mut s, .Key { key: .Char('d'), mods: cmd })
+        assert s.buffers[0].selected() == "count"
+        route(mut scene, mut s, .Key { key: .Char('d'), mods: ui.Mods { ctrl: true } })
+        assert s.buffers[0].extra.len() == 1
+        route(mut scene, mut s, .Key { key: .Char('l'), mods: ui.Mods { cmd: true, shift: true } })
+        assert s.buffers[0].extra.len() == 2
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(source.child("row-1").child("selection-1")).is_some()
+        route(mut scene, mut s, .Commit { text: "value" })
+        assert s.book.cells[0].source == "    value\n    value\n    value" && s.book.cells[1].source == "count"
+        route(mut scene, mut s, .Key { key: .Escape, mods: ui.Mods {} })
+        assert s.buffers[0].extra.is_empty()
+    }
+}

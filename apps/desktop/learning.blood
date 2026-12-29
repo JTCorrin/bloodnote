@@ -7,8 +7,7 @@ priv fn reset_exercise(mut s: State, i: u64) -> bool {
     let .Some(original) = s.book.exercise(id) else { return false }
     if s.book.cells[i].source == original { return false }
     let k = select_cell(mut s, i)
-    s.buffers[k].anchor = 0
-    s.buffers[k].caret = s.buffers[k].doc.len()
+    s.buffers[k].select_all()
     s.buffers[k].replace(original)
     s.book.edit(i, s.buffers[k].doc.to_str())
     s.focused = id

@@ -1,0 +1,144 @@
+namespace editor
+
+priv fn word_char(source: str, i: u64) -> bool {
+    if i >= source.len() { return false }
+    let ch = source.byte(i)
+    if ch < 128 { return ch == '_' || std.text.is_ascii_alnum(ch) }
+    std.text.is_alphanumeric(std.text.decode_char_bounded(source, i, source.len()).c)
+}
+
+/// Prefer the word under the caret, or the one immediately before it at a boundary.
+priv fn word_at(source: str, at: u64) -> ui.doc.Selection {
+    let a = at
+    let z = at
+    while a > 0 {
+        let prev = std.text.prev_grapheme(source, a)
+        if !word_char(source, prev) { break }
+        a = prev
+    }
+    while word_char(source, z) { z = std.text.next_grapheme(source, z) }
+    ui.doc.Selection { anchor: a, caret: z }
+}
+
+pub fn Buffer.word(mut b: Buffer) {
+    let hit = word_at(b.doc.text(), b.caret)
+    b.place(hit.anchor, false)
+    b.place(hit.caret, true)
+}
+
+pub fn Buffer.select_all(mut b: Buffer) {
+    b.place(0, false)
+    let end = b.doc.len()
+    b.place(end, true)
+}
+
+/// Ranges are kept in document order. The primary selection (the most recent
+/// match) can be anywhere after wrapping back to the start.
+pub fn Buffer.ranges(b: Buffer) -> Vec<ui.doc.Selection> {
+    let primary = ui.doc.Selection { anchor: std.num.min(b.anchor, b.caret), caret: std.num.max(b.anchor, b.caret) }
+    let list: Vec<ui.doc.Selection> = []
+    let placed = false
+    for hit in b.extra {
+        if !placed && primary.anchor < hit.anchor { list.push(primary); placed = true }
+        list.push(hit)
+    }
+    if !placed { list.push(primary) }
+    move list
+}
+
+priv fn matches_in(source: str, needle: str, whole: bool, a: u64, z: u64) -> Option<ui.doc.Selection> {
+    let at = a
+    while at + needle.len() <= z {
+        let start = at + (std.text.find(source[at..z], needle) ?? { return .None })
+        let end = start + needle.len()
+        if ui.doc.boundary(source, start, .Before) == start && ui.doc.boundary(source, end, .After) == end {
+            if !whole || ((start == 0 || !word_char(source, std.text.prev_grapheme(source, start))) && !word_char(source, end)) {
+                return .Some(ui.doc.Selection { anchor: start, caret: end })
+            }
+        }
+        at = std.text.next_grapheme(source, start)
+    }
+    .None
+}
+
+pub fn Buffer.occurrence(mut b: Buffer, all: bool) {
+    b.run = .Single
+    if b.anchor == b.caret {
+        b.word()
+        if !all || b.anchor == b.caret { return }
+    }
+    let start = std.num.min(b.anchor, b.caret)
+    let end = std.num.max(b.anchor, b.caret)
+    let needle = b.doc.text()[start..end].clone()
+    let word = word_at(b.doc.text(), start)
+    let whole = word.anchor == start && word.caret == end
+    let hits = b.ranges()
+    let others: Vec<ui.doc.Selection> = []
+    let next: Option<ui.doc.Selection> = .None
+    // Search only gaps. Already selected ranges are never reselected or overlapped.
+    let at: u64 = 0
+    for i in 0..hits.len() + 1 {
+        let limit = if i < hits.len() { hits[i].anchor } else { b.doc.len() }
+        while at < limit {
+            let hit = matches_in(b.doc.text(), needle, whole, at, limit) ?? { break }
+            if all { others.push(hit) }
+            else {
+                if next.is_none() || (at >= end && next is .Some(prev) && prev.anchor < start) { next = .Some(hit) }
+                break
+            }
+            at = hit.caret
+        }
+        if i < hits.len() {
+            if all && hits[i].anchor != start { others.push(hits[i]) }
+            at = hits[i].caret
+        }
+    }
+    if all { b.extra = move others }
+    else if next is .Some(hit) {
+        b.extra = hits
+        b.anchor = hit.anchor
+        b.caret = hit.caret
+    }
+}
+
+/// One splice covers the affected region, including untouched gaps. Undo can
+/// never restore just one occurrence of the same keystroke.
+priv fn replace_many(mut b: Buffer, value: str, run: Run, joins: bool, erase: bool, forward: bool) {
+    let hits = b.ranges()
+    let primary = std.num.min(b.anchor, b.caret)
+    let index: u64 = 0
+    let pieces = if value.contains("\n") && value != "\n" { value.split("\n") } else { [] }
+    let result = ""
+    let positions: Vec<u64> = []
+    let start: u64 = 0
+    let end: u64 = 0
+    for i in 0..hits.len() {
+        let hit = hits[i]
+        let a = hit.anchor
+        let z = hit.caret
+        if erase && a == z {
+            if forward && z < b.doc.len() { z = std.text.next_grapheme(b.doc.text(), z) }
+            if !forward && a > 0 { a = std.text.prev_grapheme(b.doc.text(), a) }
+        }
+        if i == 0 { start = a; end = a }
+        if a > end { result.push(b.doc.text()[end..a]) }
+        result.push(if pieces.len() == hits.len() { pieces[i] } else { value })
+        if hit.anchor == primary { index = i }
+        positions.push(start + result.len())
+        end = std.num.max(end, z)
+    }
+    b.anchor = start
+    b.caret = end
+    commit(mut b, move result, run, joins)
+    b.extra.clear()
+    let focus = ui.doc.boundary(b.doc.text(), positions[index], .After)
+    let last: Option<u64> = .None
+    for pos in positions {
+        let at = ui.doc.boundary(b.doc.text(), pos, .After)
+        if at != focus && last != .Some(at) { b.extra.push(ui.doc.Selection { anchor: at, caret: at }) }
+        last = .Some(at)
+    }
+    b.anchor = focus
+    b.caret = focus
+    b.run_end = focus
+}
