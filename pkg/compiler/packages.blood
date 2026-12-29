@@ -48,11 +48,15 @@ priv fn install_lock(dir: str, packages: dependencies.Packages) needs { std.sys.
 priv fn configure(dir: str, packages: dependencies.Packages, visual: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
     let r = dependencies.review(packages.manifest)
     if !r.error.is_empty() { fail std.sys.io(.Invalid, "package.blood") }
+    if visual { r = r.for_preview(packages.lock) }
     let cell = if visual { std.path.join(dir, "scratch") } else { dir.clone() }
     std.sys.write_text(std.path.join(cell, "package.blood"), r.scratch(visual))?
     if visual {
         let grants = if r.grants.is_empty() { "" } else { "grants: ${r.grants}" }
-        std.sys.write_text(std.path.join(dir, "workspace.blood"), "Workspace { members: [\"scratch\", \"pkg/*\"]\n$grants\n}\n")?
+        // An external ui already pins its own dependency tree. Local SDK
+        // members with those same names would shadow entries in package.lock.
+        let members = if r.names.contains("ui") { "[\"scratch\"]" } else { "[\"scratch\", \"pkg/*\"]" }
+        std.sys.write_text(std.path.join(dir, "workspace.blood"), "Workspace { members: $members\n$grants\n}\n")?
     }
     install_lock(dir, packages)?
 }
@@ -70,5 +74,23 @@ test "a pinned manifest is installed in both workspaces and removed for unrelate
         configure("/note", dependencies.Packages {}, false)?
         assert !std.sys.Fs.exists("/note/package.lock")?
         assert !std.sys.Fs.read_text("/note/package.blood")?.contains("csv")
+    }
+}
+
+test "the playground reuses pinned UI without shadowing it or changing ordinary cell grants" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/note/scratch")?
+        let p = dependencies.Packages { manifest: "deps: [Dep { name: \"demo\", source: .Blood }]
+grants: [Grant { via: [\"demo\", \"ui\"], allow_ffi: true, allow_callbacks: [\"blood_ui_live_relayout_cb\"] } Grant { via: [\"demo\", \"store\"], caps: [.Fs] }]", lock: "pin" }
+        configure("/note", p, true)?
+        let cell = std.sys.Fs.read_text("/note/scratch/package.blood")?
+        let workspace = std.sys.Fs.read_text("/note/workspace.blood")?
+        assert cell.contains("name: \"ui\", source: .Blood") && cell.contains("blood_ui_live_relayout_cb")
+        assert workspace.contains("store") && !workspace.contains("pkg/*") && !workspace.contains("blood_ui_live_relayout_cb")
+        assert std.sys.Fs.read_text("/note/package.lock")? == "pin"
+        configure("/note", p, false)?
+        assert std.sys.Fs.read_text("/note/package.blood")?.contains("via: [\"demo\", \"ui\"]")
+        configure("/note", dependencies.Packages {}, true)?
+        assert std.sys.Fs.read_text("/note/workspace.blood")?.contains("pkg/*")
     }
 }

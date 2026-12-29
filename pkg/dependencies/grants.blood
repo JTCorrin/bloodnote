@@ -1,0 +1,156 @@
+namespace dependencies
+
+/// Compiler diagnostics can include untrusted text. Reconstruct only the
+/// supported permission fields from validated tokens, never paste an error.
+pub struct Request {
+    pub via: Vec<str>
+    pub access: str
+    pub approved: bool = false
+}
+
+pub fn Request.target(r: Request) -> str { r.via[r.via.len() - 1].clone() }
+
+pub fn Request.declaration(r: Request) -> str {
+    let path: Vec<str> = []
+    for name in r.via { path.push("\"$name\"") }
+    "Grant { via: [${std.text.join(path, ", ")}], ${r.access} }"
+}
+
+priv fn identifiers(list: str, quoted: bool) -> Option<Vec<str>> {
+    if !list.starts_with("[") { return .None }
+    let tokens = parts(inside(list)) ?? { return .None }
+    let names: Vec<str> = []
+    for token in tokens {
+        if quoted && !token.starts_with("\"") { return .None }
+        let name = if quoted { inside(token) } else { token.clone() }
+        if name.is_empty() || (!quoted && !name.starts_with(".")) { return .None }
+        for i in 0..name.len() {
+            let c = name.byte(i)
+            if !std.text.is_ascii_alnum(c) && c != '_' && c != '.' && c != '-' { return .None }
+        }
+        names.push(move name)
+    }
+    .Some(move names)
+}
+
+priv fn parse_grant(group: str) -> Option<Request> {
+    if !group.starts_with("{") { return .None }
+    let f = fields(inside(group), false) ?? { return .None }
+    let via = identifiers(f.lookup("via") ?? { return .None }, true) ?? { return .None }
+    if via.len() < 2 { return .None }
+    let access: Vec<str> = []
+    if f.lookup("caps") is .Some(list) {
+        let caps = identifiers(list, false) ?? { return .None }
+        access.push("caps: [${std.text.join(caps, ", ")}]")
+    }
+    if f.lookup("allow_ffi") is .Some(flag) {
+        if flag != "true" && flag != "false" { return .None }
+        access.push("allow_ffi: $flag")
+    }
+    if f.lookup("allow_callbacks") is .Some(list) {
+        let names = identifiers(list, true) ?? { return .None }
+        let callbacks: Vec<str> = []
+        for name in names { callbacks.push("\"$name\"") }
+        access.push("allow_callbacks: [${std.text.join(callbacks, ", ")}]")
+    }
+    if access.is_empty() || f.len() != access.len() + 1 { return .None }
+    .Some(Request { via: move via, access: std.text.join(access, ", ") })
+}
+
+/// Blood 0.0.25 reports lock failures as text even with --json. Require the
+/// full paired diagnostic and a path rooted in the reviewed dependencies.
+pub fn requests(r: Review, error: str) -> Vec<Request> {
+    let marker = "\nauthority approval required (no files modified):\n"
+    let offset = std.text.find(error, marker) ?? { return [] }
+    let lines = error[offset + marker.len()..].trim().split("\n")
+    if lines.len() % 2 != 0 || !r.error.is_empty() { return [] }
+    let result: Vec<Request> = []
+    let names = r.names.clone()
+    let prefix = "grants:   "
+    for n in 0..lines.len() / 2 {
+        let line = lines[n * 2 + 1].trim()
+        if !line.starts_with(prefix) { return [] }
+        let tokens = parts(line[prefix.len()..]) ?? { return [] }
+        if tokens.len() != 2 || tokens[0] != "Grant" { return [] }
+        let req = parse_grant(tokens[1]) ?? { return [] }
+        let target = req.target()
+        let path = std.text.join(req.via, " -> ")
+        if !lines[n * 2].trim().starts_with("transitive dependency '$target' (via $path) requires ") { return [] }
+        if !r.names.contains(req.via[0]) || names.contains(target) { return [] }
+        names.push(target)
+        result.push(move req)
+    }
+    move result
+}
+
+pub fn accepted(list: Vec<Request>) -> bool {
+    for req in list { if !req.approved { return false } }
+    !list.is_empty()
+}
+
+/// Return a new draft only. The notebook and its lock stay intact until the
+/// compiler resolves the approved manifest successfully.
+pub fn with_grants(r: Review, list: Vec<Request>) -> Option<Review> {
+    if !accepted(list) { return .None }
+    let grants = "[\n"
+    if !r.grants.is_empty() { grants.push(inside(r.grants)); grants.push("\n") }
+    for req in list { grants.push("    ${req.declaration()}\n") }
+    grants.push("]")
+    let next = Review { entries: r.entries.clone(), names: r.names.clone(), grants: move grants }
+    let checked = review(next.manifest())
+    if !checked.error.is_empty() { return .None }
+    .Some(move checked)
+}
+
+/// A sibling of another official package (e.g. ui.app) can have a commit
+/// but no independent tag. Refer to the exact pinned revision in that case.
+/// Never derive a repository URL or arbitrary source text from notebook data.
+priv fn ui_revision(lock: str) -> Option<str> {
+    let root = parts(lock) ?? { return .None }
+    if root.len() != 2 || root[0] != "Lock" || !root[1].starts_with("{") { return .None }
+    let body = fields(inside(root[1]), false) ?? { return .None }
+    let entries = body.lookup("deps") ?? { return .None }
+    if !entries.starts_with("[") { return .None }
+    let list = parts(inside(entries)) ?? { return .None }
+    for i in 0..list.len() / 2 {
+        let entry = list[i * 2 + 1]
+        if list[i * 2] != "LockedDep" || !entry.starts_with("{") { return .None }
+        let info = fields(inside(entry), false) ?? { return .None }
+        if info.lookup("name") != .Some("\"ui\"") { continue }
+        if info.lookup("ref").is_some() || info.lookup("url") != .Some("\"https://github.com/anomalyco/blood.git\"")
+            || info.lookup("path") != .Some("\"pkg/ui\"") { return .None }
+        let commit = info.lookup("commit") ?? { return .None }
+        if !commit.starts_with("\"") || commit.len() != 42 { return .None }
+        for j in 1..41 { if !std.text.is_ascii_hexdigit(commit.byte(j)) { return .None } }
+        return .Some(inside(commit))
+    }
+    .None
+}
+
+/// The preview harness needs ui directly. If it is already pinned through a
+/// user dependency, reuse that external package and put exactly its reviewed
+/// authority on the direct edge. Keep every other grant at workspace scope.
+pub fn Review.for_preview(r: Review, lock: str) -> Review {
+    if r.grants.is_empty() || r.names.contains("ui") { return r.clone() }
+    let tokens = parts(inside(r.grants)) ?? { return r.clone() }
+    if tokens.len() % 2 != 0 { return r.clone() }
+    let rest = ""
+    let direct = ""
+    for i in 0..tokens.len() / 2 {
+        let group = tokens[i * 2 + 1]
+        if tokens[i * 2] != "Grant" { return r.clone() }
+        if parse_grant(group) is .Some(req) && req.target() == "ui" && r.names.contains(req.via[0]) {
+            if !direct.is_empty() { return r.clone() }
+            let source = if ui_revision(lock) is .Some(rev) {
+                ".Git { url: \"https://github.com/anomalyco/blood.git\", rev: \"$rev\", path: \"pkg/ui\" }"
+            } else { ".Blood" }
+            direct = "Dep { name: \"ui\", source: $source, ${req.access} }"
+        } else { rest.push("Grant $group\n") }
+    }
+    if direct.is_empty() { return r.clone() }
+    let out = r.clone()
+    out.grants = if rest.is_empty() { "" } else { "[$rest]" }
+    out.names.push("ui")
+    out.entries.push(move direct)
+    move out
+}
