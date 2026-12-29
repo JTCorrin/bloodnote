@@ -283,3 +283,23 @@ hints and queued input. The selected cell follows its ID. A changed file always 
 through normal trust checks. Before saving, compare revisions before any title-based
 rename and offer a separate file for conflicting edits. This is optimistic concurrency.
 An external writer can still race the interval between the check and file replacement.
+
+## Selection and permission changes
+
+The editor keeps extra selections in [document order](../pkg/editor/selection.blood).
+The primary caret follows the newest match, even after wrapping around. One replacement
+covers all selected spans and copies untouched gaps. The existing document history can
+therefore undo an entire multi-cursor keystroke at once. Only the resulting text
+enters the notebook. [Indentation](../pkg/editor/indent.blood) uses source newlines
+independently of the visual wrap width.
+
+Blood 0.0.25 embeds permission requests in a lock error. The
+[grant parser](../pkg/dependencies/grants.blood) checks each request against the
+reviewed dependency names and reconstructs supported fields. Unknown diagnostics
+remain available to copy. Approval applies to a draft. Restoring a saved pin never
+changes the manifest through the retry flow.
+
+The playground references UI directly. For a pinned transitive UI, the temporary
+manifest reuses its approved permissions on that direct dependency. A sibling package
+with no separate tag uses its locked commit. The scratch workspace excludes the bundled
+UI members to avoid name collisions. Ordinary cells keep the original grant list.

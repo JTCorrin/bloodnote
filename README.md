@@ -132,8 +132,18 @@ deps: [
 This first version accepts `.Blood` packages and HTTPS `.Git` sources. Use your Git credential
 manager. Keep credentials out of manifests, which travel inside the `.bnotes` file along
 with the resolved `package.lock`. Approval lasts for the current tab. Blood's package
-cache is shared across notebooks. Blood can ask for more grants through its diagnostics.
-Review them before editing the manifest. See the [Blood package guide](https://github.com/anomalyco/blood/blob/v0.0.25/docs/guide/packages.md).
+cache is shared across notebooks.
+
+If a package depends on another package that needs permissions, Bloodnote opens
+**Review additional permissions**. Read each path and its requested capabilities,
+native access and callbacks. Select **Approve** for each request you trust, then
+**Apply grants & retry**. You can also edit the manifest or close the drawer. The
+notebook keeps its previous dependencies until the new set resolves successfully.
+
+A UI preview can require a package both directly and through another dependency.
+Keep the grants Blood requested for your notebook. Bloodnote puts the approved UI
+permissions on the direct dependency in the temporary preview workspace and reuses
+the same pinned UI. See the [Blood package guide](https://github.com/anomalyco/blood/blob/v0.0.25/docs/guide/packages.md).
 
 Edit the list to change dependencies. Clear the editor and review to remove them all.
 Changing dependencies can change results, so Bloodnote marks existing output stale.
@@ -193,6 +203,15 @@ needs `pw-play`, `paplay`, `aplay` or `ffplay`.
 Click a code cell to edit it. Double-click rendered Markdown to edit its source. Typing undoes in
 groups, and **Undo delete** in the footer brings back the last deleted cell.
 
+To rename several occurrences in the focused cell, put the caret in a word and press
+**Ctrl D** on Linux or **⌘ D** on macOS. Press again to add the next match. A selected
+word starts at the next match immediately. Matching is case-sensitive and wraps around.
+Type to replace the selections together. **Escape** leaves one cursor. A double-click
+selects a word in the editor and a triple-click selects the displayed line.
+
+With a block selected, **Tab** adds four spaces to each line. **Shift Tab** removes
+up to four leading spaces or one tab. A final newline leaves the following line alone.
+
 Run all stops at the first failure. You can keep editing during a run; a result is marked stale if its
 code changed meanwhile. Adding, moving and deleting cells waits until the run ends. A run stops after
 60 seconds, or 180 while a UI cell is building. Drawing an SVG stops after 20. Output stops at 256 KiB,
@@ -222,6 +241,10 @@ macOS and `~/.local/state/bloodnote/bloodnote.log` on Linux.
 | Move between cells | ⌘ ↑ / ↓ | Ctrl ↑ / ↓ |
 | Find in this notebook | ⌘ F | Ctrl F |
 | Inspect the symbol at the caret | ⌘ I | Ctrl I |
+| Indent / outdent selected lines | Tab / Shift Tab | Tab / Shift Tab |
+| Select word or add next match | ⌘ D or Ctrl D | Ctrl D |
+| Select all occurrences in this cell | ⌘ Shift L | Ctrl Shift L |
+| Return to one cursor | Escape | Escape |
 | Select the cell source | ⌘ A | Ctrl A |
 | Undo / redo | ⌘ Z / ⌘ Shift Z | Ctrl Z / Ctrl Shift Z |
 | Save | ⌘ S | Ctrl S |
