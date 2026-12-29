@@ -135,11 +135,9 @@ priv fn upgrade(mut s: State, mut pending: Vec<std.sys.IoChild>, choice: UpdateA
             begin_transfer(mut s.updater, mut pending, cmd)
         }
         .Notes => {
-            let cmd = std.sys.command(if std.os.macos() { "/usr/bin/open" } else { "/usr/bin/xdg-open" })
             let url = updates.RELEASES.clone()
             if s.updater.offer is .Some(offer) { url.push("/tag/${offer.tag}") }
-            cmd.args = [url.clone()]
-            if !launch_detached(cmd) { s.updater.message = url.clone() }
+            if !open_browser(url) { s.updater.message = url.clone() }
         }
         .Restart => {
             if s.updater.phase != .Installed || s.updater.restart.is_empty() { return false }

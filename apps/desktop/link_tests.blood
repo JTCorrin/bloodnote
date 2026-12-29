@@ -1,0 +1,83 @@
+namespace desktop
+
+test "links retain their exact labels and targets across headings lists references and Unicode" {
+    let p = paragraphs("# [Blood **docs**](https://example.com/doc?x=1&y=2)\n\n- See [café](<My notes.bnotes>) and [API][ref].\n\n[ref]: https://example.com/api")
+    assert p.len() == 2 && p[0].value == "Blood docs" && p[0].heading == 1
+    assert p[0].links.len() == 1 && p[0].links[0].target == "https://example.com/doc?x=1&y=2"
+    assert p[1].links.len() == 2 && p[1].value == "•  See café and API."
+    let link = p[1].links[0]
+    assert p[1].value[link.start..link.end] == "café" && link.target == "My notes.bnotes"
+    assert p[1].links[1].target == "https://example.com/api"
+}
+
+test "autolinks are clickable while code images and dangerous targets stay inert" {
+    let p = paragraphs("<https://example.com/a> or https://example.com/b, www.example.com.\n\n`https://example.com` [bad](javascript:alert) [file](file:///tmp/x) ![alt](https://example.com/image)")
+    assert p[0].links.len() == 3 && p[0].links[1].target == "https://example.com/b"
+    assert p[0].links[2].target == "https://www.example.com"
+    assert p[1].links.is_empty() && p[1].value.contains("alt")
+    assert !web_link("https://") && !web_link("https://user@example.com") && !web_link("https://example.com\nbad")
+    assert !web_link("file:///tmp/page") && !web_link("data:text/html,test")
+}
+
+test "the wrapped parts of a link route clicks while ordinary text stays editable" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.Notebook { title: "Links" }, folder: ".", file: "demo.bnotes", scratch: "." }
+        let label = std.text.repeat("abc ", 28)
+        s.book.append(.Markdown, "Read [$label](https://example.com/doc), then [API](https://example.com/api).")
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let cells = ui.key("app").child("window").child("work").child("scroll").child("cells")
+        let source = cells.child("cell-0-1").child("source")
+        for j in 0..2 {
+            let target = source.child("p-0-$j").child("link-0")
+            let rect = scene.rect_of(target) ?? ui.Rect.zero()
+            assert rect.w > 10.0 && rect.h > 8.0
+            click(mut scene, mut s, target)
+            assert s.messages.len() > 0 && s.messages[s.messages.len() - 1] is .FollowLink(url) && url == "https://example.com/doc"
+            s.messages.clear()
+        }
+        click(mut scene, mut s, source.child("p-0-0").child("before-0"))
+        assert !s.messages.is_empty()
+        for msg in s.messages { assert !(msg is .FollowLink(_)) }
+    }
+}
+
+test "relative notebook links open only library files and reuse tabs" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-links")?
+        defer dir.close_quiet()
+        let root = dir.path()
+        let s = fresh(root, root)
+        assert save(mut s)
+        storage.create_space(root, "Learn")?
+        storage.save(std.path.join(root, "Learn/My notes.bnotes"), notebook.lesson(0))?
+        follow_link(mut s, "Learn/My%20notes.bnotes")
+        assert s.file == "Learn/My notes.bnotes" && !s.trusted && s.tabs.len() == 1
+        follow_link(mut s, "../First%20steps.bnotes")
+        assert s.file == "First steps.bnotes" && s.tabs.len() == 1
+        for bad in ["../other.bnotes", "/tmp/file.bnotes", "Learn/%2e%2e/other.bnotes", "file:///tmp/x.bnotes", "javascript:alert(1)", "missing.bnotes"] {
+            follow_link(mut s, bad)
+            assert s.file == "First steps.bnotes" && s.tabs.len() == 1
+        }
+    }
+}
+
+test "the rendered Markdown result follows links while the raw output has none" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.Notebook { title: "Links" }, folder: ".", file: "demo.bnotes", scratch: "." }
+        s.book.append(.Code, "1")
+        s.book.cells[0].output = .Some(notebook.Output { ok: true, elapsed_ms: 1, text: "text/markdown\nRead [the docs](https://example.com/doc)." })
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let cells = ui.key("app").child("window").child("work").child("scroll").child("cells")
+        let target = cells.child("cell-0-1").child("p-0-0").child("link-0")
+        click(mut scene, mut s, target)
+        assert s.messages.len() > 0 && s.messages[s.messages.len() - 1] is .FollowLink(url) && url == "https://example.com/doc"
+        let _ = s.raw.insert(1)
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(target).is_none()
+    }
+}
