@@ -22,12 +22,48 @@ priv fn manifest_editor(s: State, width: f32, mut v: ui.View<Msg>) {
         v.on_input { move ev =>
             match ev.kind {
                 .Move if !b.dragging => .Pass
-                .Key { key: .Escape, .. } => .Pass
+                .Key { key: .Escape, .. } if b.extra.is_empty() => .Pass
                 .Down { button: .Left, .. } | .Up { button: .Left } | .Move | .Key { .. } | .Focus | .Blur | .Text(_) | .Cancel =>
                     .Send(.Packages(.Input { ev: move ev, advance, width: cols }))
                 _ => .Pass
             }
         }
+    }
+}
+
+priv fn grant_review(s: State, mut v: ui.View<Msg>) {
+    let title = v.style(text(15.0, ui.FACE_SEMIBOLD, grey(241)))
+    let body = v.style(text(13.0, ui.FACE_REGULAR, grey(194)))
+    let warn = v.style(text(13.0, ui.FACE_SEMIBOLD, ui.Color.srgb(255, 164, 117, 1.0)))
+    let mono = v.style(text(12.0, ui.FACE_MONO, grey(212)))
+    v.text("title", "Review additional permissions", title)
+    v.text("why", "These packages are used by your dependencies. Blood needs your approval for each path before it can install them.", body)
+    v.scroll("requests", ui.Box { h: .Fill }) { mut v =>
+        v.col("items", ui.Box { gap: 12.0 }) { mut v =>
+            for i in 0..s.deps.requests.len() {
+                let req = s.deps.requests[i]
+                v.col("request-$i", ui.Box { style: panel_style(mut v, 12.0), gap: 9.0 }) { mut v =>
+                    v.row("choice", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                        v.text("path", std.text.join(req.via, " → "), title)
+                        v.space()
+                        action(mut v, "allow", if req.approved { "✓ Approved" } else { "Approve" }, .Packages(.Approve(i)))
+                    }
+                    if req.access.contains("allow_ffi: true") {
+                        v.text("ffi", "Native code can act with your account's permissions.", warn)
+                    }
+                    v.text("permissions", req.access, mono)
+                }
+            }
+            v.text("reason", "Blood diagnostic", body)
+            v.text("details", s.deps.error, mono)
+            action(mut v, "copy", "Copy error", .Packages(.CopyError))
+        }
+    }
+    v.row("decide", ui.Box { align: .Center }) { mut v =>
+        action(mut v, "back", "Edit manifest", .Packages(.Edit))
+        v.space()
+        if dependencies.accepted(s.deps.requests) { package_button(mut v, "apply", "Apply grants & retry", .Retry) }
+        else { v.text("hint", "Approve each request to retry", body) }
     }
 }
 
@@ -94,6 +130,7 @@ priv fn package_drawer(s: State, mut v: ui.View<Msg>) {
                     if s.deps.resolving.is_empty() { action(mut v, "close", "Close", .Packages(.Close)) }
                 }
                 v.text("file", s.file, mono)
+                if !s.deps.requests.is_empty() { grant_review(s, mut v); return }
                 if !s.deps.error.is_empty() {
                     v.scroll("error", ui.Box { h: .Fixed(86.0) }) { mut v =>
                         v.text("details", s.deps.error, v.style(text(13.0, ui.FACE_MONO, ui.Color.srgb(255, 145, 145, 1.0))))

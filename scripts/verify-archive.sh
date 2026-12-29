@@ -21,6 +21,7 @@ if [[ $1 == macos-arm64 ]]; then
   Bloodnote.app/Contents/MacOS/bloodnote --smoke
   Bloodnote.app/Contents/MacOS/bloodnote --smoke-ui
   Bloodnote.app/Contents/MacOS/bloodnote --smoke-packages
+  Bloodnote.app/Contents/MacOS/bloodnote --smoke-grants
 else
   tar --no-same-owner -xzf "$out"/Bloodnote-*-linux-x86_64.tar.gz
   test -s ./Bloodnote-*-linux-x86_64/bloodnote.svg
@@ -30,4 +31,5 @@ else
   ./Bloodnote-*-linux-x86_64/bloodnote --smoke
   ./Bloodnote-*-linux-x86_64/bloodnote --smoke-ui
   ./Bloodnote-*-linux-x86_64/bloodnote --smoke-packages
+  ./Bloodnote-*-linux-x86_64/bloodnote --smoke-grants
 fi

@@ -41,10 +41,12 @@ priv fn pointer(mut b: editor.Buffer, rows: Vec<Vec<Ghost>>, x: f32, y: f32, adv
 priv fn key_edit(mut b: editor.Buffer, key: ui.KeyIn, mods: ui.Mods, width: u64, host: u64)
     needs { ui.WindowHost } {
     match key {
+        .Char(ch) if (mods.cmd || mods.ctrl) && ch == 'd' && !mods.shift => b.occurrence(false)
+        .Char(ch) if (mods.cmd || mods.ctrl) && (ch == 'l' || ch == 'L') && mods.shift => b.occurrence(true)
+        .Escape => { let at = b.caret; b.place(at, false) }
         .Char(ch) if mods.cmd => {
             if ch == 'a' {
-                b.anchor = 0
-                b.caret = b.doc.len()
+                b.select_all()
             } else if ch == 'v' {
                 if ui.engine.host_clipboard_read(host) is .Some(value) { b.replace(value) }
             } else if ch == 'c' || ch == 'x' {
@@ -56,7 +58,7 @@ priv fn key_edit(mut b: editor.Buffer, key: ui.KeyIn, mods: ui.Mods, width: u64,
             }
         }
         .Enter => b.replace("\n")
-        .Tab => b.replace("    ")
+        .Tab => b.indent(mods.shift)
         .Space => b.replace(" ")
         .Backspace | .Delete => b.erase(key is .Delete)
         .Left | .Right => {
@@ -75,7 +77,8 @@ priv fn edit(mut b: editor.Buffer, rows: Vec<Vec<Ghost>>, ev: ui.InputEvent, adv
         .Down { clicks, .. } => {
             b.dragging = true
             pointer(mut b, rows, ev.x, ev.y, advance, width, ev.mods.shift)
-            if clicks >= 2 {
+            if clicks == 2 { b.word() }
+            else if clicks >= 3 {
                 b.navigate(width, .Home, false)
                 b.navigate(width, .End, true)
             }
@@ -118,6 +121,10 @@ priv fn handle_input(mut s: State, id: u64, ev: ui.InputEvent, advance: f32, wid
         for row in editor.rows(s.book.cells[i].source, width) { rows.push(ghosts(s, s.book.cells[i], row, width)) }
     }
     edit(mut s.buffers[k], rows, ev, advance, width, s.host)
+    if ev.kind is .Key { key: .Char(ch), .. } && (ev.mods.cmd || ev.mods.ctrl) && (ch == 'd' || ch == 'l' || ch == 'L') {
+        let target = source_key(s, i)
+        aim(mut s, i, target, true)
+    }
     if s.buffers[k].doc.rev() == rev { return false }
     let before = s.book.cells[i].source.clone()
     let after = s.buffers[k].doc.to_str()
@@ -128,13 +135,14 @@ priv fn handle_input(mut s: State, id: u64, ev: ui.InputEvent, advance: f32, wid
     true
 }
 
-priv fn route_input(id: u64, move ev: ui.InputEvent, advance: f32, width: u64, dragging: bool) -> ui.Reply<Msg> {
+priv fn route_input(id: u64, move ev: ui.InputEvent, advance: f32, width: u64, dragging: bool, escape: bool) -> ui.Reply<Msg> {
     match ev.kind {
         .Down { button: .Left, .. } | .Up { button: .Left } | .Focus | .Blur | .Cancel | .Text(_) => ()
         .Move if dragging => ()
         .Key { key, .. } => {
-            if key is .Escape || (key is .Tab && ev.mods.shift) { return .Pass }
-            if ev.mods.cmd && key is .Char(ch) && !(ch == 'a' || ch == 'c' || ch == 'v' || ch == 'x' || ch == 'z' || ch == 'y') {
+            if key is .Escape && !escape { return .Pass }
+            if key is .Tab && (ev.mods.cmd || ev.mods.ctrl || ev.mods.opt) { return .Pass }
+            if ev.mods.cmd && key is .Char(ch) && !((ch == 'd' && !ev.mods.shift) || ((ch == 'l' || ch == 'L') && ev.mods.shift) || ch == 'a' || ch == 'c' || ch == 'v' || ch == 'x' || ch == 'z' || ch == 'y') {
                 return .Pass
             }
             if key is .Enter && (ev.mods.shift || ev.mods.cmd) { return .Pass }

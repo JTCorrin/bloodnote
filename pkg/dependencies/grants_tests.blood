@@ -1,0 +1,27 @@
+namespace dependencies
+
+test "root grants require individual approval and only UI previews promote ui to a direct edge" {
+    let source = "deps: [Dep {name:\"flow.sqlite\", source:.Blood} Dep {name:\"flow.ui\", source:.Blood}]"
+    let r = review(source)
+    let diagnostic = "pkg: rejected\nauthority approval required (no files modified):
+  transitive dependency 'bsqlite' (via flow.sqlite -> bsqlite) requires caps: [.Clock, .Fs, .Stdio]
+    grants:   Grant { via: [\"flow.sqlite\", \"bsqlite\"], caps: [.Clock, .Fs, .Stdio] }
+  transitive dependency 'ui' (via flow.ui -> ui) requires allow_ffi: true (ffi (13 c_sources, 20 libs)), allow_callbacks: [\"blood_ui_live_relayout_cb\"]
+    grants:   Grant { via: [\"flow.ui\", \"ui\"], allow_ffi: true, allow_callbacks: [\"blood_ui_live_relayout_cb\"] }"
+    let list = requests(r, diagnostic)
+    assert list.len() == 2 && !accepted(list)
+    list[0].approved = true
+    assert with_grants(r, list).is_none()
+    list[1].approved = true
+    let both = with_grants(r, list) ?? Review {}
+    assert both.grants.contains("bsqlite") && both.grants.contains("blood_ui_live_relayout_cb")
+    let visual = both.for_preview("")
+    assert visual.grants.contains("bsqlite") && !visual.grants.contains("flow.ui")
+    assert visual.names.len() == 3 && visual.names[2] == "ui"
+    assert visual.entries[2].contains("allow_ffi: true") && visual.entries[2].contains("blood_ui_live_relayout_cb")
+    assert both.scratch(false).contains(both.grants) && r.grants.is_empty()
+    assert requests(r, diagnostic.replace("flow.ui", "unknown")).is_empty()
+    assert requests(r, diagnostic.replace("allow_ffi: true", "injected: true")).is_empty()
+    assert requests(r, diagnostic.replace("grants:   Grant", "grants:   Grant {} Grant")).is_empty()
+    assert requests(r, "grants:   Grant {via: [\"flow.sqlite\", \"db\"], caps: [.Fs]}").is_empty()
+}

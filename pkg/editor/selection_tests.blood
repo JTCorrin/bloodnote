@@ -1,0 +1,78 @@
+namespace editor
+
+test "select next whole word wraps once, keeps multiple carets, and types as one undo group" {
+    let b = Buffer.new(1, "foo foo_bar foo food\nfoo")
+    b.place(14, false)
+    b.occurrence(false)
+    assert b.selected() == "foo" && b.anchor == 12 && b.extra.is_empty()
+    b.occurrence(false)
+    assert b.selected() == "foo\nfoo" && b.anchor == 21
+    b.occurrence(false)
+    assert b.extra.len() == 2 && b.anchor == 0
+    b.occurrence(false)
+    assert b.extra.len() == 2
+    b.replace("x")
+    b.replace("y")
+    assert b.doc.text() == "xy foo_bar xy food\nxy" && b.extra.len() == 2
+    b.history(false)
+    assert b.doc.text() == "foo foo_bar foo food\nfoo" && b.extra.is_empty()
+    b.history(true)
+    assert b.doc.text() == "xy foo_bar xy food\nxy"
+}
+
+test "a reversed selection adds the next match immediately and supports paste, erase, and click to exit" {
+    let b = Buffer.new(1, "é1 + é1")
+    b.place(3, false)
+    b.place(0, true)
+    b.occurrence(false)
+    assert b.extra.len() == 1 && b.caret == b.doc.len()
+    b.replace("cat\ndog")
+    assert b.doc.text() == "cat + dog"
+    b.erase(false)
+    assert b.doc.text() == "ca + do"
+    b.replace("!")
+    assert b.doc.text() == "ca! + do!"
+    b.place(0, false)
+    b.replace("#")
+    assert b.doc.text() == "#ca! + do!"
+}
+
+test "select all occurrences handles underscores, Unicode clusters and an empty cell" {
+    let b = Buffer.new(1, "é_1 é_1 é_10")
+    b.occurrence(true)
+    assert b.extra.len() == 1 && b.selected() == "é_1\né_1"
+    b.erase(false)
+    assert b.doc.text() == "  é_10"
+    b.replace("end")
+    assert b.doc.text() == "end end é_10"
+    let blank = Buffer.new(2, "")
+    blank.occurrence(false)
+    assert blank.selected().is_empty()
+}
+
+test "indent and outdent keep the reversed block and exclude a line after a trailing newline" {
+    let b = Buffer.new(1, "first\n    two\n  three\nfour")
+    b.place(22, false)
+    b.place(6, true)
+    b.indent(true)
+    assert b.doc.text() == "first\ntwo\nthree\nfour" && b.selected() == "two\nthree\n"
+    assert b.anchor > b.caret
+    b.indent(false)
+    assert b.doc.text() == "first\n    two\n    three\nfour"
+    b.indent(true)
+    assert b.selected() == "two\nthree\n"
+    b.history(false)
+    assert b.doc.text() == "first\n    two\n    three\nfour"
+}
+
+test "a single line outdents at the caret and tab still inserts spaces" {
+    let b = Buffer.new(1, "\t🌱\n  x")
+    b.place(5, false)
+    b.indent(true)
+    assert b.doc.text() == "🌱\n  x" && b.caret == 4 && b.anchor == 4
+    b.indent(false)
+    assert b.doc.text() == "🌱    \n  x"
+    b.place(10, false)
+    b.indent(true)
+    assert b.doc.text() == "🌱    \nx" && b.caret == 9
+}

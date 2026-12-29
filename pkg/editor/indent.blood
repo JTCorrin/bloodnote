@@ -1,0 +1,46 @@
+namespace editor
+
+/// One indent level is four spaces or one literal tab in pasted source.
+priv fn leading(source: str, pos: u64) -> u64 {
+    if pos < source.len() && source.byte(pos) == '\t' { return 1 }
+    let n: u64 = 0
+    while n < 4 && pos + n < source.len() && source.byte(pos + n) == ' ' { n += 1 }
+    n
+}
+
+/// Only logical lines count. The line after a trailing selected newline is
+/// outside the block. Remap both endpoints, preserving reversed selections.
+pub fn Buffer.indent(mut b: Buffer, out: bool) {
+    if !out && b.anchor == b.caret { b.replace("    "); return }
+    let lo = std.num.min(b.anchor, b.caret)
+    let hi = std.num.max(b.anchor, b.caret)
+    let start = lo
+    while start > 0 && b.doc.text().byte(start - 1) != '\n' { start -= 1 }
+    let result = ""
+    let a = lo
+    let z = hi
+    let pos = start
+    let end = start
+    loop {
+        let n = if out { leading(b.doc.text(), pos) } else { 0 }
+        if pos == start {
+            if out { a -= std.num.min(n, lo - start) }
+            else if lo != start { a += 4 }
+        }
+        if out { z -= std.num.min(n, hi - pos) }
+        else { result.push("    "); z += 4 }
+        end = pos + n
+        while end < hi && b.doc.text().byte(end) != '\n' { end += 1 }
+        if end < hi { end += 1 }
+        result.push(b.doc.text()[pos + n..end])
+        if end >= hi { break }
+        pos = end
+    }
+    let reverse = b.anchor > b.caret
+    b.anchor = start
+    b.caret = end
+    b.extra.clear()
+    commit(mut b, move result, .Single, false)
+    b.anchor = if reverse { z } else { a }
+    b.caret = if reverse { a } else { z }
+}

@@ -2,6 +2,7 @@ namespace desktop
 
 priv enum PackageAction {
     Open, Close, Review, Edit, Revert, Paste, Apply, Stop, CopyError,
+    Approve { index: u64 }, Retry,
     Import, Path { value: str }, Load,
     Input { ev: ui.InputEvent, advance: f32, width: u64 }
 }
@@ -11,6 +12,7 @@ priv struct PackagePanel {
     draft: editor.Buffer = editor.Buffer.new(0, "")
     review: Option<dependencies.Review> = .None
     error: str = ""
+    requests: Vec<dependencies.Request> = []
     resolving: str = ""
     importing: bool = false
     path: str = ""
@@ -53,7 +55,7 @@ priv fn poll_packages(mut s: State, mut jobs: Vec<compiler.Job>) -> bool needs {
     let .Some(out) = compiler.poll(mut jobs) else { return false }
     let folder = std.mem.replace(mut s.deps.resolving, "")
     if !out.ok {
-        s.deps.error = if out.text.is_empty() { "Blood could not resolve the manifest." } else { out.text.clone() }
+        package_error(mut s, out.text)
         return true
     }
     let .Some(review) = s.deps.review else { return true }
@@ -63,6 +65,28 @@ priv fn poll_packages(mut s: State, mut jobs: Vec<compiler.Job>) -> bool needs {
     }
     let manifest = review.manifest()
     install(mut s, dependencies.Packages { manifest: move manifest, lock: move lock })
+    true
+}
+
+priv fn package_error(mut s: State, text: str) {
+    s.deps.error = if text.is_empty() { "Blood could not resolve the manifest." } else { text.clone() }
+    s.deps.requests.clear()
+    let .Some(r) = s.deps.review else { return }
+    // A restore must reproduce its pins. Never turn a failed restore into a relock.
+    if existing_lock(s, r).is_empty() { s.deps.requests = dependencies.requests(r, text) }
+}
+
+priv fn stage_grants(mut panel: PackagePanel) -> bool {
+    let .Some(r) = panel.review else { return false }
+    if !dependencies.accepted(panel.requests) { return false }
+    let next = dependencies.with_grants(r, panel.requests) ?? {
+        panel.error = "Could not add grants. Check the manifest size and syntax."
+        return false
+    }
+    panel.draft = editor.Buffer.new(0, next.manifest())
+    panel.review = .Some(move next)
+    panel.requests.clear()
+    panel.error = ""
     true
 }
 
@@ -86,12 +110,19 @@ priv fn package_action(mut s: State, move action: PackageAction, mut jobs: Vec<c
     if action is .CopyError { copy_value(mut s, s.deps.error); return }
     if action is .Edit | .Revert {
         if action is .Revert { s.deps.draft = editor.Buffer.new(0, s.book.packages.manifest) }
+        s.deps.requests.clear()
         s.deps.review = .None
         s.deps.importing = false
         s.deps.error = ""
         return
     }
-    if action is .Apply {
+    if action is .Approve(index) {
+        if index < s.deps.requests.len() { s.deps.requests[index].approved = !s.deps.requests[index].approved }
+        return
+    }
+    if action is .Retry && !stage_grants(mut s.deps) { return }
+    if action is .Apply | .Retry {
+        if !s.deps.requests.is_empty() { return }
         let .Some(r) = s.deps.review else { return }
         if !r.error.is_empty() { return }
         let lock = existing_lock(s, r)
@@ -101,8 +132,7 @@ priv fn package_action(mut s: State, move action: PackageAction, mut jobs: Vec<c
             return
         }
         end_preview(mut s, mut jobs)
-        let parsed = dependencies.review(s.deps.draft.doc.text())
-        let job = compiler.resolve(s.scratch, parsed, lock) ?? {
+        let job = compiler.resolve(s.scratch, r, lock) ?? {
             s.deps.error = "Could not start Blood's package manager."
             return
         }

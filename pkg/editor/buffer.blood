@@ -11,6 +11,7 @@ pub struct Buffer {
     pub anchor: u64 = 0
     pub caret: u64 = 0
     pub dragging: bool = false
+    pub extra: Vec<ui.doc.Selection> = []
     priv run: Run = .Single
     priv run_end: u64 = 0
     // Document edits in each undo and redo step, newest last.
@@ -23,6 +24,11 @@ pub fn Buffer.new(id: u64, source: str) -> Buffer {
 }
 
 pub fn Buffer.selected(b: Buffer) -> str {
+    if !b.extra.is_empty() {
+        let list: Vec<str> = []
+        for hit in b.ranges() { list.push(b.doc.text()[hit.anchor..hit.caret].clone()) }
+        return std.text.join(list, "\n")
+    }
     let a = std.num.min(b.anchor, b.caret)
     let z = std.num.max(b.anchor, b.caret)
     b.doc.text()[a..z].clone()
@@ -30,6 +36,7 @@ pub fn Buffer.selected(b: Buffer) -> str {
 
 pub fn Buffer.place(mut b: Buffer, at: u64, extend: bool) {
     b.run = .Single
+    b.extra.clear()
     b.caret = ui.doc.boundary(b.doc.text(), at, .Before)
     if !extend { b.anchor = b.caret }
 }
@@ -77,11 +84,14 @@ pub fn Buffer.replace(mut b: Buffer, value: str) {
     // Each word is its own step, like most editors.
     let word = clean != " " && at > 0 && b.doc.text().byte(at - 1) == ' '
     let joins = typed && b.run == .Typing && b.anchor == at && b.run_end == at && !word
-    commit(mut b, move clean, if typed { .Typing } else { .Single }, joins)
+    let run = if typed { Run.Typing } else { Run.Single }
+    if !b.extra.is_empty() { replace_many(mut b, clean, run, joins, false, false); return }
+    commit(mut b, move clean, run, joins)
 }
 
 pub fn Buffer.history(mut b: Buffer, redo: bool) {
     let count = if redo { b.redo.pop() ?? { return } } else { b.undo.pop() ?? { return } }
+    b.extra.clear()
     let done: u64 = 0
     for _ in 0..count {
         if !apply(mut b, if redo { ui.doc.Edit.Redo } else { ui.doc.Edit.Undo }) { break }
@@ -105,6 +115,7 @@ priv fn Buffer.horizontal(mut b: Buffer, right: bool, extend: bool) {
 pub fn Buffer.erase(mut b: Buffer, forward: bool) {
     if b.anchor != b.caret { b.replace(""); return }
     let joins = b.run == .Erasing && b.run_end == b.caret
+    if !b.extra.is_empty() { replace_many(mut b, "", .Erasing, joins, true, forward); return }
     b.horizontal(forward, true)
     if b.anchor != b.caret { commit(mut b, "", .Erasing, joins) }
 }

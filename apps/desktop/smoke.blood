@@ -43,13 +43,14 @@ test "draw notebook and running cell without a display" {
 }
 
 /// Check the packaged compiler, renderer, PNG decoder and event protocol together.
-priv fn smoke_ui() -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, ui.WindowHost } {
+priv fn smoke_ui(grants: bool) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, ui.WindowHost } {
     let dir = std.r#test.TempDir.with_prefix("bloodnote-ui-smoke") ?? { return false }
     defer dir.close_quiet()
     let jobs = Vec.new_linear<compiler.Job>()
     defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
     let s = fresh(dir.path(), dir.path())
     update(mut s, .Learn(12), mut jobs)
+    if grants && !smoke_grants(mut s, mut jobs) { return false }
     update(mut s, .All, mut jobs)
     while s.active.is_some() {
         std.time.sleep(std.time.millis(15))
@@ -139,4 +140,37 @@ priv fn smoke_packages() -> bool needs { std.sys.Process, std.sys.Env, std.sys.F
         }
     }
     true
+}
+
+/// Only this fixed, first-party test fixture approves the known permissions.
+/// The same notebook then builds and interacts with the real UI preview.
+priv fn smoke_grants(mut s: State, mut jobs: Vec<compiler.Job>) -> bool
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, ui.WindowHost } {
+    update(mut s, .Packages(.Open), mut jobs)
+    s.deps.draft.replace("deps: [
+        Dep { name: \"ui.app\", source: .Blood, allow_ffi: true }
+        Dep { name: \"sql.sqlite\", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]")
+    update(mut s, .Packages(.Review), mut jobs)
+    let expected: Vec<str> = [
+        "Grant { via: [\"sql.sqlite\", \"bsqlite\"], caps: [.Clock, .Fs, .Stdio] }",
+        "Grant { via: [\"sql.sqlite\", \"sql\"], caps: [.Clock] }",
+        "Grant { via: [\"ui.app\", \"ui\"], allow_ffi: true, allow_callbacks: [\"blood_ui_live_relayout_cb\"] }"
+    ]
+    for i in 0..2 {
+        update(mut s, .Packages(if i == 0 { PackageAction.Apply } else { PackageAction.Retry }), mut jobs)
+        while !s.deps.resolving.is_empty() {
+            std.time.sleep(std.time.millis(15))
+            let _ = poll_packages(mut s, mut jobs)
+        }
+        if i == 0 {
+            if s.deps.requests.len() != expected.len() { std.sys.Stdio.eprintln(s.deps.error); return false }
+            for j in 0..expected.len() {
+                if !expected.contains(s.deps.requests[j].declaration()) || s.deps.requests[j].approved { return false }
+                update(mut s, .Packages(.Approve(j)), mut jobs)
+            }
+        }
+    }
+    if !s.packages_ready || s.deps.open { std.sys.Stdio.eprintln(s.deps.error); return false }
+    s.book.packages.lock.contains("bsqlite") && s.book.packages.manifest.contains("blood_ui_live_relayout_cb")
 }

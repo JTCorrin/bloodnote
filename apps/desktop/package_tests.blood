@@ -52,3 +52,52 @@ test "the package drawer does not leak approval across tabs and a rejected edit 
         assert s.package_count == 0 && s.book.packages.lock.is_empty() && jobs.is_empty()
     }
 }
+
+test "failed install offers only reviewed grants and cancellation keeps the notebook intact" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        s.book.packages = dependencies.Packages { manifest: "deps: [Dep {name:\"old\", source:.Blood}]", lock: "pin" }
+        s.packages_ready = true
+        show_packages(mut s)
+        s.deps.draft = editor.Buffer.new(0, "Dep { name: \"store\", source: .Blood }")
+        package_action(mut s, .Review, mut jobs)
+        let message = "pkg: rejected\nauthority approval required (no files modified):\n  transitive dependency 'db' (via store -> db) requires caps: [.Fs]\n    grants:   Grant { via: [\"store\", \"db\"], caps: [.Fs] }"
+        package_error(mut s, message)
+        assert s.deps.requests.len() == 1 && !s.deps.requests[0].approved
+        package_action(mut s, .Retry, mut jobs)
+        assert jobs.is_empty() && !s.deps.draft.doc.text().contains("Grant")
+        package_action(mut s, .Approve(0), mut jobs)
+        assert stage_grants(mut s.deps)
+        assert s.deps.draft.doc.text().contains("grants: [") && s.deps.requests.is_empty()
+        package_action(mut s, .Close, mut jobs)
+        assert s.book.packages.lock == "pin" && s.packages_ready && !s.dirty && s.book.packages.manifest.contains("old")
+    }
+}
+
+test "the permissions drawer keeps retry hidden until each requested grant is approved" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        s.deps.open = true
+        s.deps.requests.push(dependencies.Request { via: ["lib", "db"], access: "caps: [.Fs]" })
+        s.deps.requests.push(dependencies.Request { via: ["view", "ui"], access: "allow_ffi: true" })
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        let host = ui.FakeShell {}
+        let drawer = ui.key("app").child("dependencies").child("place").child("drawer")
+        let retry = drawer.child("decide").child("apply")
+        for i in 0..2 {
+            scene.invalidate()
+            let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+            assert scene.rect_of(retry).is_none()
+            let allow = drawer.child("requests").child("items").child("request-$i").child("choice").child("allow")
+            click(mut scene, mut s, allow)
+            assert s.messages.len() > 0 && s.messages[s.messages.len()-1] is .Packages(.Approve(n)) && n == i
+            s.deps.requests[i].approved = true
+        }
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        click(mut scene, mut s, retry)
+        assert s.messages[s.messages.len()-1] is .Packages(.Retry)
+    }
+}

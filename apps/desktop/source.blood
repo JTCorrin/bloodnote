@@ -7,6 +7,7 @@ priv fn source_view(s: State, i: u64, parent: ui.Id, near: bool, mut v: ui.View<
     let advance = std.num.max(6.0, v.measure_text("0000000000", ui.Font.sized(15.0, ui.FACE_MONO)) / 10.0)
     let width = (std.num.max(96.0, work_width(s, v.width()) - 336.0) / advance).to_u64()
     let dragging = buffer_index(s.buffers, id) is .Some(k) && s.buffers[k].dragging
+    let multiple = buffer_index(s.buffers, id) is .Some(k) && !s.buffers[k].extra.is_empty()
     v.col("source", ui.Box {}) { mut v =>
         v.spacer(mark_key(cell_mark(s, i, v.width())), .Fixed(0.0), .Fixed(0.0))
         if !near { return }
@@ -16,7 +17,7 @@ priv fn source_view(s: State, i: u64, parent: ui.Id, near: bool, mut v: ui.View<
             draw_source(s, item, advance, width, mut v)
         }
     }
-    v.on_input { move ev => route_input(id, move ev, advance, width, dragging) }
+    v.on_input { move ev => route_input(id, move ev, advance, width, dragging, multiple) }
     if item.kind != .Markdown {
         v.on_key(.Char('i'), ui.Mods { cmd: true }, .Inspect(i))
         v.on_key(.Enter, ui.Mods { shift: true }, .Run(i))
@@ -24,7 +25,7 @@ priv fn source_view(s: State, i: u64, parent: ui.Id, near: bool, mut v: ui.View<
     } else if s.focused == id {
         v.on_key(.Enter, ui.Mods { shift: true }, .RenderMarkdown(id))
         v.on_key(.Enter, ui.Mods { cmd: true }, .RenderMarkdown(id))
-        v.on_key(.Escape, ui.Mods {}, .RenderMarkdown(id))
+        if !multiple { v.on_key(.Escape, ui.Mods {}, .RenderMarkdown(id)) }
     }
     if i > 0 {
         let target = parent.child("cell-${s.generation}-${s.book.cells[i - 1].id}").child("source")
@@ -56,14 +57,14 @@ priv struct Cursor {
     row: u64
 }
 
-priv fn overlay(source: str, line: editor.Row, list: Vec<Ghost>, index: u64, cursor: Cursor, advance: f32, mut v: ui.View<Msg>) {
+priv fn overlay(source: str, line: editor.Row, list: Vec<Ghost>, index: u64, cursor: Cursor, key: u64, advance: f32, mut v: ui.View<Msg>) {
     let a = std.num.max(line.start, std.num.min(cursor.anchor, cursor.caret))
     let z = std.num.min(line.end, std.num.max(cursor.anchor, cursor.caret))
     if z > a {
         let left = (editor.column(source, line.start, a) + pushed(list, a)).to_f32() * advance
         let w = (editor.column(source, a, z) + pushed(list, z) - pushed(list, a)).to_f32() * advance
         let style = v.style(ui.Style { bg: .Some(ui.Color.srgb(220, 70, 96, 0.38)) })
-        v.row("selection", ui.Box { h: .Fill, align: .Center }) { mut v =>
+        v.row("selection-$key", ui.Box { h: .Fill, align: .Center }) { mut v =>
             v.spacer("indent", .Fixed(36.0 + left), .Fill)
             v.rect("mark", ui.Box { w: .Fixed(w), h: .Fixed(21.0), style })
         }
@@ -71,21 +72,35 @@ priv fn overlay(source: str, line: editor.Row, list: Vec<Ghost>, index: u64, cur
     if index == cursor.row {
         let left = (editor.column(source, line.start, cursor.caret) + pushed(list, cursor.caret)).to_f32() * advance
         let ink = v.style(ui.Style { bg: .Some(grey(250)) })
-        v.row("caret", ui.Box { h: .Fill, align: .Center }) { mut v =>
+        v.row("caret-$key", ui.Box { h: .Fill, align: .Center }) { mut v =>
             v.spacer("indent", .Fixed(36.0 + left), .Fill)
             v.rect("bar", ui.Box { w: .Fixed(1.5), h: .Fixed(18.0), style: ink })
         }
     }
 }
 
+/// Extra ranges are sorted, so find all their soft rows in one pass.
+priv fn cursors(b: editor.Buffer, rows: Vec<editor.Row>) -> Vec<Cursor> {
+    let list: Vec<Cursor> = []
+    let row: u64 = 0
+    for hit in b.extra {
+        while row + 1 < rows.len() && rows[row + 1].start <= hit.caret { row += 1 }
+        list.push(Cursor { anchor: hit.anchor, caret: hit.caret, row })
+    }
+    move list
+}
+
 priv fn draw_source(s: State, item: notebook.Cell, advance: f32, width: u64, mut v: ui.View<Msg>) {
     let rows = editor.rows(item.source, width)
+    let extra: Vec<Cursor> = []
     let cursor: Option<Cursor> = .None
     if item.id == 0 && s.deps.focused {
         let b = s.deps.draft
+        extra = cursors(b, rows)
         cursor = .Some(Cursor { anchor: b.anchor, caret: b.caret, row: editor.row_index(rows, b.caret) })
     }
     if s.focused == item.id && buffer_index(s.buffers, item.id) is .Some(k) {
+        extra = cursors(s.buffers[k], rows)
         let at = s.buffers[k].caret
         cursor = .Some(Cursor { anchor: s.buffers[k].anchor, caret: at, row: editor.row_index(rows, at) })
     }
@@ -95,6 +110,7 @@ priv fn draw_source(s: State, item: notebook.Cell, advance: f32, width: u64, mut
     let spans: Vec<syntax.Span> = []
     let base: u64 = 0
     let token: u64 = 0
+    let first_cursor: u64 = 0
     let shown = shown_rows(s, item.id, rows.len())
     if shown.from > 0 { v.spacer("above", .Fill, .Fixed(shown.from.to_f32() * ROW)) }
     // The lexer still has to read the rows above, which can open a string.
@@ -113,6 +129,7 @@ priv fn draw_source(s: State, item: notebook.Cell, advance: f32, width: u64, mut
         let limit = if token < spans.len() && base + spans[token].start < row.end { token + 1 } else { token }
         if j < shown.from { continue }
         if cursor is .Some(c) && c.row == j { v.spacer(caret_key(c.caret), .Fixed(0.0), .Fixed(0.0)) }
+        while first_cursor < extra.len() && extra[first_cursor].row < j { first_cursor += 1 }
         let list = ghosts(s, item, row, width)
         v.stack("row-$j", ui.Box { h: .Fixed(ROW) }) { mut v =>
             v.row("tokens", ui.Box { h: .Fill, align: .Center }) { mut v =>
@@ -128,7 +145,11 @@ priv fn draw_source(s: State, item: notebook.Cell, advance: f32, width: u64, mut
                     }
                 }
             }
-            if cursor is .Some(c) { overlay(item.source, row, list, j, c, advance, mut v) }
+            if cursor is .Some(c) { overlay(item.source, row, list, j, c, 0, advance, mut v) }
+            for n in first_cursor..extra.len() {
+                if extra[n].anchor > row.end { break }
+                overlay(item.source, row, list, j, extra[n], n + 1, advance, mut v)
+            }
         }
     }
     if shown.to < rows.len() { v.spacer("below", .Fill, .Fixed((rows.len() - shown.to).to_f32() * ROW)) }
