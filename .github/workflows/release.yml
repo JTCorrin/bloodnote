@@ -93,6 +93,7 @@ jobs:
             ${{ runner.temp }}/preview.png
             ${{ runner.temp }}/settings*.png
             ${{ runner.temp }}/refresh.png
+            ${{ runner.temp }}/markdown-links.png
             ${{ runner.temp }}/delete-menu.png
             ${{ runner.temp }}/delete-warning.png
             ${{ runner.temp }}/deleted.png
@@ -127,5 +128,5 @@ jobs:
           sha256sum Bloodnote-* > SHA256SUMS.txt
           signing="The app is ad hoc signed and has no Apple notarization."
           if [[ -f notarized ]]; then signing="The app is Developer ID signed and notarized."; fi
-          printf "%s\n" "Bloodnote $GITHUB_REF_NAME refreshes changed notebooks when you return to their tabs. Use Refresh beside Move, Cmd+R on macOS or Ctrl+R on Linux to reload the current notebook and rescan the sidebar. If both copies changed, choose to save yours separately or discard your edits and reload. Open Settings → Updates in beta.4 to install. Includes Blood 0.0.25. Existing notebooks stay in their original library. See the [installation guide](https://github.com/JTCorrin/bloodnote#install)." "" "Apple Silicon requires macOS 15+ and Xcode Command Line Tools 16.3+. $signing Linux needs Clang, LLD and a Vulkan driver. Only run trusted notebooks." > notes.md
+          printf "%s\n" "Bloodnote $GITHUB_REF_NAME renders clickable Markdown links in cells and Markdown output. Open web links in the browser or follow relative .bnotes links inside the library. Refresh picks up changes made by another editor. Use Settings → Updates in beta.4 or later to install. Includes Blood 0.0.25. Existing notebooks stay in their original library. See the [installation guide](https://github.com/JTCorrin/bloodnote#install)." "" "Apple Silicon requires macOS 15+ and Xcode Command Line Tools 16.3+. $signing Linux needs Clang, LLD and a Vulkan driver. Only run trusted notebooks." > notes.md
           gh release create "$GITHUB_REF_NAME" Bloodnote-* SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file notes.md --generate-notes --prerelease

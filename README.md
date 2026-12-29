@@ -83,6 +83,23 @@ fn greet() -> str {
 
 Select a cell to reveal **+ Code** and **+ Markdown** below it.
 
+### Link to a website or another notebook
+
+In a Markdown cell or a `text/markdown` result, click an underlined label to follow it.
+HTTP and HTTPS links open in your default browser. A relative `.bnotes` link opens the
+matching notebook in Bloodnote, reusing its tab. For example, try these in a Markdown cell.
+
+```markdown
+Read [the Blood source](https://github.com/anomalyco/blood).
+Continue to [my notes](My%20notes.bnotes) in this workspace.
+Go [back to the index](../Index.bnotes) from a workspace.
+```
+
+Reference links, angle-bracket URLs and bare web addresses work too. Double-click
+ordinary text beside a link to edit the Markdown. Code samples and raw output stay plain.
+Bloodnote checks notebook links against your library and leaves other file types and
+unsupported URL schemes inactive.
+
 ## Use a package in a notebook
 
 1. Open **Packages** in the toolbar. Click in the manifest editor and paste the line below.
