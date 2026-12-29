@@ -157,12 +157,32 @@ Then use the result directly on the page: click **Add one**, or type in the name
 - Change `s.count += 1` to `s.count += 2` and run the cell again to see the difference.
 - **Stop** freezes the frame. A reopened notebook shows a snapshot until you run the cell.
 
-Any Code cell can do this. Define a model, a message type, `draw` and `update`, then end the cell with
-`preview(Model {}, draw, update)`. Search **Reference** for **UI preview** to copy a short example.
-Functions and types can live in earlier cells.
+Any Code cell can host an interactive preview. Put the model, message type and functions
+in this cell or earlier ones. Create your app state in the cell that calls `preview`.
+
+### Preview an existing Blood app
+
+Keep the `draw` and `on` functions you use with `ui.app.run`. Replace the entire
+`provide { ui.WindowHost }` block with a final line like this one.
+
+```blood
+preview(move app, draw, on, 1024.0, 640.0)
+```
+
+Bloodnote supplies the window host and adapts an `on` handler that takes
+`mut cmds: ui.Cmds<Msg>` and returns `()`. The helper alone needs no extra packages.
+Search **Reference** for **UI app preview** to copy a complete example.
+
+The last two arguments set the logical width and height. Both views scale the
+same canvas to fit and map clicks back to its coordinates. Use whole numbers from
+1 to 2048 per side and up to 2,097,152 logical pixels in total. The PNG limit is 12 MiB.
+
+The original `preview(Model {}, draw, update)` form uses a 400 × 220 canvas.
+Its `update` takes `move cmds: ui.Cmds<Msg>` and returns the commands.
+Search **Reference** for **UI preview** for this version.
 
 One preview is live at a time. Editing its code, switching notebooks or running another cell stops it.
-The canvas is 400 × 220 and redraws after input, so there is no continuous animation yet.
+The canvas redraws after input, so there is no continuous animation yet.
 
 ## Show more than text
 

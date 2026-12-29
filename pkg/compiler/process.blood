@@ -122,16 +122,15 @@ pub fn poll(mut pending: Vec<Job>) -> Option<notebook.Output> needs { std.sys.Pr
         return .Some(notebook.Output { text: stopped(late, seconds, job.bytes.view_of()), ok: false, elapsed_ms: elapsed })
     }
     if job.plan.verb == "preview" && job.started != 0 && (std.sys.Fs.exists(std.path.join(job.folder, "ready")) ?? false) {
-        let frame = read_frame(job.folder)
-        if frame.is_empty() {
+        let .Some((canvas, frame)) = read_frame(job.folder) else {
             std.sys.IoChild.abort(move job.child)
-            return .Some(notebook.Output { text: "Cannot read UI frame or frame exceeds 1.5 MiB.", ok: false, elapsed_ms: elapsed })
+            return .Some(notebook.Output { text: "Cannot read UI frame. Check the dimensions and the 12 MiB PNG limit.", ok: false, elapsed_ms: elapsed })
         }
         let text = std.text.from_utf8_lossy(job.bytes.view_of())
         job.started = 0
         job.live = true
         pending.push_linear(move job)
-        return .Some(notebook.Output { ok: true, text: move text, preview: move frame, elapsed_ms: elapsed })
+        return .Some(notebook.Output { ok: true, text: move text, preview: move frame, canvas, elapsed_ms: elapsed })
     }
     if eof && (job.child.try_wait() ?? .None).is_some() {
         let status = std.sys.IoChild.wait(move job.child) ?? .Unknown

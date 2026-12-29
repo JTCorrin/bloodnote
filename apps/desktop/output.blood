@@ -89,7 +89,7 @@ priv fn output_view(s: State, i: u64, out: notebook.Output, small: ui.StyleId, m
     let advance = std.num.max(6.0, v.measure_text("0000000000", ui.Font.sized(14.0, ui.FACE_MONO)) / 10.0)
     let width = (std.num.max(96.0, work_width(s, v.width()) - 296.0) / advance).to_u64()
     let room = std.num.max(120.0, work_width(s, v.width()) - 284.0)
-    if !out.preview.is_empty() { show_frame(s, id, std.num.min(400.0, room), false, mut v) }
+    if !out.preview.is_empty() { show_frame(s, id, room, false, mut v) }
     if !raw && rich is .Picture {
         let undrawn = if !out.text.starts_with(SVG) || !out.drawing.is_empty() { "" }
             else if s.sketching && s.active == .Some(i) { "Drawing the picture…" } else { "Run the cell to draw this picture." }

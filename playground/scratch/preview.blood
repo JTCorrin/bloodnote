@@ -41,10 +41,40 @@ fn preview<A, M: std.Clone + std.Storable>(
     draw: |A, mut ui.View<M>| -> () from { draw },
     update: |mut A, move M, move ui.Cmds<M>| -> ui.Cmds<M> from { update },
 ) needs { std.sys.Stdio, std.sys.Fs, ui.WindowHost } {
-    let w = ui.Window.open(400.0, 220.0, "Bloodnote preview", .Dark, .Headless)
+    bloodnote_canvas(move state, 400.0, 220.0, draw, update)
+}
+
+/// Adapt the mutable command sink from ui.app.run to Scene.input_with.
+fn appview<A, M: std.Clone + std.Storable>(
+    move state: A,
+    draw: |A, mut ui.View<M>| -> () from { draw },
+    on: |mut A, move M, mut ui.Cmds<M>| -> () from { on },
+    width: f32, height: f32,
+) needs { std.sys.Stdio, std.sys.Fs, ui.WindowHost } {
+    bloodnote_canvas(move state, width, height, draw) { mut app, move msg, move cmds =>
+        on(mut app, move msg, mut cmds)
+        move cmds
+    }
+}
+
+@derive(std.Json)
+priv struct BloodnoteCanvas { w: u64, h: u64 }
+
+priv fn bloodnote_canvas<A, M: std.Clone + std.Storable>(
+    move state: A, width: f32, height: f32,
+    draw: |A, mut ui.View<M>| -> () from { draw },
+    update: |mut A, move M, move ui.Cmds<M>| -> ui.Cmds<M> from { update },
+) needs { std.sys.Stdio, std.sys.Fs, ui.WindowHost } {
+    if !(width >= 1.0 && height >= 1.0 && width <= 2048.0 && height <= 2048.0
+        && width * height <= 2097152.0 && width.to_u64().to_f32() == width && height.to_u64().to_f32() == height) {
+        std.sys.Stdio.eprintln("Preview dimensions must be whole numbers from 1 to 2048 with at most 2,097,152 pixels in total.")
+        return
+    }
+    let dimensions = std.json.encode(BloodnoteCanvas { w: width.to_u64(), h: height.to_u64() })
+    let w = ui.Window.open(width, height, "Bloodnote preview", .Dark, .Headless)
     if !w.is_open() { std.sys.Stdio.eprintln("UI could not open the offscreen renderer."); return }
     defer w.close()
-    let scene = ui.Scene.new<M>(400.0, 220.0)
+    let scene = ui.Scene.new<M>(width, height)
     scene.prefer(.Instant)
     let text = w.host_text()
     loop {
@@ -52,7 +82,7 @@ fn preview<A, M: std.Clone + std.Storable>(
         let kind = scene.step_host_text_with(state, mut w, text, draw)
         let _ = w.present(mut scene, kind, true)
         if !w.screenshot("frame.png") { std.sys.Stdio.eprintln("Cannot capture UI frame."); return }
-        std.sys.write_text("ready", "ok") ?? { return }
+        std.sys.Fs.write_atomic("ready", dimensions) ?? { return }
         let next = std.bytes.Bytes.new()
         if (std.sys.Stdio.read_in_max(mut next, 1) ?? 0) == 0 { return }
         let input = std.sys.Fs.read_text("events.json") ?? { return }

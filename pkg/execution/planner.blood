@@ -46,7 +46,7 @@ pub fn plan(n: notebook.Notebook, at: u64) -> Plan {
     let calls = notebook.preview_calls(c.source)
     let own = notebook.defines(p.source, "preview")
     for j in 0..calls.len() {
-        if roles[j] == .Local && calls[j] && !own {
+        if roles[j] == .Local && calls[j] != .None && !own {
             p.ui = true
             p.verb = "preview"
             emit(mut p, "pub fn main() {", Origin {})
@@ -54,7 +54,17 @@ pub fn plan(n: notebook.Notebook, at: u64) -> Plan {
             if roles.contains(.Test) {
                 emit(mut p, "std.sys.Stdio.eprintln(\"Tests don't run in a preview cell. Move them to their own cell.\")", Origin {})
             }
-            include_lines(mut p, c, roles, .Local)
+            // Only rename the helper token in scratch. Equal length keeps
+            // the editor and compiler on the same line and byte column.
+            let lines = c.source.split("\n")
+            for k in 0..lines.len() {
+                if roles[k] != .Local { continue }
+                let line = lines[k]
+                let origin = Origin { cell: c.id, line: k + 1 }
+                if calls[k] is .App(at) {
+                    emit(mut p, "${line[0..at]}appview${line[at+7..]}", origin)
+                } else { emit(mut p, line, origin) }
+            }
             emit(mut p, "} }", Origin {})
             return p
         }
@@ -136,4 +146,17 @@ test "a preview cell says that its tests were skipped" {
     let p = plan(n, 0)
     assert p.verb == "preview" && p.source.contains("Tests don't run in a preview cell")
     assert location(p, "main.blood:5:1") == "Cell 1, line 2"
+}
+
+test "app previews preserve typed source positions and ignore nested commas" {
+    let n = notebook.Notebook { title: "Graph" }
+    n.append(.Code, "let app = build(1, 2)\n  preview(\n    move app, draw, on, // x, y\n    1024.0, 640.0,\n  )")
+    let p = plan(n, 0)
+    assert p.verb == "preview" && p.source.contains("  appview(\n    move app")
+    assert n.cells[0].source.contains("  preview(")
+    assert location(p, "scratch/main.blood:5:3") == "Cell 1, line 2"
+    n.append(.Code, "preview(Model { label: \"A, B, C\", p: point(1, 2), n: 1 }, draw, update,)")
+    assert plan(n, 1).source.contains("preview(Model")
+    n.append(.Code, "    preview(App {}, draw, on, width(), height())")
+    assert plan(n, 2).source.contains("appview(App")
 }
