@@ -269,3 +269,17 @@ archive. Linux stages the complete app before switching a relative symlink. macO
 opens a quarantined disk image for the user to install. The helper has no notebook
 paths or elevated privileges. The Linux restart action goes through the normal
 save check before launching the new app.
+
+## Refreshing an open notebook
+
+[Storage](../pkg/storage/repository.blood) computes a revision from the bytes used to
+decode or save each notebook. Revisions live in memory alongside active and parked tabs.
+[Tab activation](../apps/desktop/tabs.blood) checks the incoming file once. The footer
+button and keyboard shortcut also rescan the library. There is no background polling.
+
+[The refresh controller](../apps/desktop/refresh.blood) replaces a changed notebook only
+after validation. A new generation clears editor state and invalidates previews, type
+hints and queued input. The selected cell follows its ID. A changed file always goes
+through normal trust checks. Before saving, compare revisions before any title-based
+rename and offer a separate file for conflicting edits. This is optimistic concurrency.
+An external writer can still race the interval between the check and file replacement.

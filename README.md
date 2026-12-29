@@ -208,12 +208,23 @@ macOS and `~/.local/state/bloodnote/bloodnote.log` on Linux.
 | Select the cell source | ⌘ A | Ctrl A |
 | Undo / redo | ⌘ Z / ⌘ Shift Z | Ctrl Z / Ctrl Shift Z |
 | Save | ⌘ S | Ctrl S |
+| Refresh from disk | ⌘ R | Ctrl R |
 | New notebook | ⌘ N | Ctrl N |
 
 ## Your files
 
 Notebooks are JSON files ending in `.bnotes`, stored in `~/Bloodnote/`. An existing `~/Blood Notes/`
 library from an early preview keeps working in place.
+
+Bloodnote checks for external edits when you return to a tab. While an agent is editing the
+current notebook, use **Refresh** beside **Move** or press **⌘ R** on macOS or **Ctrl R**
+on Linux. This also rescans the sidebar. An unchanged file keeps its undo history. A changed
+file loads with fresh editor buffers and asks for approval before code runs again.
+
+If both copies changed, autosave pauses. **Save my edits as a copy** keeps your changes in
+a separate file in the same workspace and leaves the agent's original in the sidebar.
+**Discard my edits and reload** replaces your edits with the current file after validating it.
+If the file is temporarily missing or incomplete, wait for the writer to finish and refresh again.
 
 - Changes save automatically after a short pause, and failed saves retry every five seconds.
 - Files are named after the notebook's title and follow it when you change it. A second notebook with the
