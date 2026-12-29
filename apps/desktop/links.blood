@@ -1,0 +1,47 @@
+namespace desktop
+
+priv fn web_link(target: str) -> bool {
+    let url = std.url.parse_view(target) ?? { return false }
+    !url.host.is_empty() && url.userinfo.is_empty() &&
+        (std.text.eq_ignore_ascii_case(url.scheme, "https") || std.text.eq_ignore_ascii_case(url.scheme, "http"))
+}
+
+/// Decode each segment separately. Encoded slashes cannot introduce new folders.
+priv fn notebook_link(target: str) -> Option<str> {
+    if !target.ends_with(".bnotes") || target.contains("?") || target.contains("#") { return .None }
+    let parts = target.split("/")
+    if parts.len() > 3 { return .None }
+    let file = ""
+    for i in 0..parts.len() {
+        if i == 0 && parts[i] == "." { continue }
+        if i == 0 && parts[i] == ".." { file = ".."; continue }
+        let name = ""
+        std.url.decode_segment(parts[i], mut name) ?? { return .None }
+        if !storage.valid_name(name) { return .None }
+        file = storage.relative(file, name)
+    }
+    .Some(move file)
+}
+
+priv fn open_browser(url: str) -> bool needs { std.sys.Process } {
+    if !web_link(url) { return false }
+    let cmd = std.sys.command(if std.os.macos() { "/usr/bin/open" } else { "/usr/bin/xdg-open" })
+    cmd.args = [url.clone()]
+    launch_detached(cmd)
+}
+
+/// Only follow notebook links present in a fresh library listing. No arbitrary
+/// filesystem path from a notebook is handed to an external application.
+priv fn follow_link(mut s: State, target: str) needs { std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    if web_link(target) {
+        if open_browser(target) { s.status = "Opened in browser" }
+        else { copy_value(mut s, target) }
+        return
+    }
+    let name = notebook_link(target) ?? { s.status = "Unsupported link"; return }
+    let space = storage.workspace(s.file)
+    let file = if name.starts_with("../") && !space.is_empty() { name[3..].clone() } else { storage.relative(space, name) }
+    refresh_library(mut s)
+    if !s.org.library.files.contains(file) { s.status = "Notebook not found"; return }
+    open_path(mut s, file)
+}

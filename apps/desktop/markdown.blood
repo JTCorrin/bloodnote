@@ -1,41 +1,72 @@
 namespace desktop
 
-/// A display-only projection. Links and raw HTML never launch external applications.
+/// Byte offsets in displayed text after Markdown markup is removed.
+priv struct MarkdownLink {
+    start: u64
+    end: u64
+    target: str
+}
+
 priv struct Paragraph {
     value: str
+    links: Vec<MarkdownLink> = []
     heading: u64 = 0
     code: bool = false
 }
 
-priv fn inline_text(bytes: [u8], mut parser: md.Inlines) -> str {
-    let result = ""
+priv fn add_link(mut p: Paragraph, start: u64, target: str) {
+    if start >= p.value.len() || target.is_empty() { return }
+    if !web_link(target) && notebook_link(target).is_none() { return }
+    p.links.push(MarkdownLink { start, end: p.value.len(), target: target.clone() })
+}
+
+priv fn inline_text(bytes: [u8], prefix: str, heading: u64, mut parser: md.Inlines) -> Paragraph {
+    let p = Paragraph { value: prefix.clone(), heading }
+    let start: u64 = 0
+    let dest = ""
+    let images: u64 = 0
     parser.parse(bytes) { ev =>
         match ev {
-            .Text(t) => result.push(std.text.from_utf8_slice(t) ?? "")
-            .Code(t) => result.push(std.text.from_utf8_slice(t) ?? "")
-            .Autolink { text: t, .. } => result.push(std.text.from_utf8_slice(t) ?? "")
-            .Break(_) => result.push("\n")
+            .Text(t) => p.value.push(std.text.from_utf8_slice(t) ?? "")
+            .Code(t) => p.value.push(std.text.from_utf8_slice(t) ?? "")
+            .Image { .. } => images += 1
+            .EndImage => images -= 1
+            .Link { dest: url, safe, .. } => {
+                start = p.value.len()
+                if safe && images == 0 { dest = std.text.from_utf8_slice(url) ?? "" }
+            }
+            .EndLink => {
+                add_link(mut p, start, dest)
+                dest = ""
+            }
+            .Autolink { kind, text: t, safe } => {
+                let at = p.value.len()
+                let label = std.text.from_utf8_slice(t) ?? ""
+                p.value.push(label)
+                if safe && images == 0 && dest.is_empty() {
+                    add_link(mut p, at, if kind is .Www { "https://$label" } else { label })
+                }
+            }
+            .Break(_) => p.value.push("\n")
             _ => ()
         }
     }
-    move result
+    move p
 }
 
 priv fn paragraphs(source: str) -> Vec<Paragraph> {
     let blocks: Vec<Paragraph> = []
     let prefix = ""
-    md.parse_events(source, .CommonMark) { batch, mut parser =>
+    md.parse_events(source, .Gfm) { batch, mut parser =>
         for event in batch.events {
             match event {
                 .Heading { level, text: span } => {
-                    let value = inline_text(span.slice(batch.text), mut parser)
-                    blocks.push(Paragraph { value: move value, heading: level })
+                    blocks.push(inline_text(span.slice(batch.text), "", level, mut parser))
                 }
                 .Item { .. } => prefix = "•  "
                 .Quote(_) => prefix = "│  "
-                .Para { text: span, .. } => {
-                    let value = inline_text(span.slice(batch.text), mut parser)
-                    blocks.push(Paragraph { value: "$prefix$value" })
+                .Para { text: span, .. } | .Table { text: span, .. } => {
+                    blocks.push(inline_text(span.slice(batch.text), prefix, 0, mut parser))
                     prefix = ""
                 }
                 .Code { text: span, .. } => {
@@ -50,6 +81,22 @@ priv fn paragraphs(source: str) -> Vec<Paragraph> {
     move blocks
 }
 
+/// The label is a child control of the rendered cell. The rest of the line
+/// still belongs to the cell for selection and double-click editing.
+priv fn link_fragment(mut v: ui.View<Msg>, key: str, label: str, target: str, font: ui.Font) {
+    let ink = ui.Color.srgb(255, 121, 134, 1.0)
+    let link = v.style(ui.Style { color: .Some(ink), font })
+    let rule = v.style(ui.Style { bg: .Some(ink) })
+    let hover = v.style(ui.Style { hover_bg: .Some(ui.Color.srgb(83, 33, 41, 1.0)), radius: 2.0 })
+    let width = std.num.max(1.0, v.measure_text(label, font))
+    v.col(key, ui.Box { style: hover, w: .Fixed(width), h: .Hug }) { mut v =>
+        v.text_box("label", label, .Hug, .Hug, link)
+        v.rect("underline", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule })
+    }
+    v.on_click(.FollowLink(target.clone()))
+    v.describe_click_label("$label — $target")
+}
+
 priv fn preview(source: str, width: u64, mut v: ui.View<Msg>) {
     let blocks = paragraphs(source)
     if blocks.is_empty() { v.label_styled("Double-click to write Markdown", v.style(text(15.0, ui.FACE_REGULAR, grey(150)))) }
@@ -60,9 +107,28 @@ priv fn preview(source: str, width: u64, mut v: ui.View<Msg>) {
             else { text(15.0, ui.FACE_REGULAR, grey(204)) }
         let style = v.style(font)
         let rows = editor.rows(p.value, if p.heading > 0 { width * 2 / 3 } else { width })
+        let height: f32 = if p.heading == 1 { 34.0 } else { 26.0 }
+        let first: u64 = 0
         for j in 0..rows.len() {
             let r = rows[j]
-            v.text_box("p-$i-$j", p.value[r.start..r.end], .Fill, .Fixed(if p.heading == 1 { 34.0 } else { 26.0 }), style)
+            while first < p.links.len() && p.links[first].end <= r.start { first += 1 }
+            if first == p.links.len() || p.links[first].start >= r.end || r.start == r.end {
+                v.text_box("p-$i-$j", p.value[r.start..r.end], .Fill, .Fixed(height), style)
+                continue
+            }
+            v.row("p-$i-$j", ui.Box { h: .Fixed(height), align: .Center }) { mut v =>
+                let at = r.start
+                for k in first..p.links.len() {
+                    let link = p.links[k]
+                    if link.start >= r.end { break }
+                    let a = std.num.max(at, link.start)
+                    let b = std.num.min(r.end, link.end)
+                    if at < a { v.text_box("before-$k", p.value[at..a], .Hug, .Hug, style) }
+                    link_fragment(mut v, "link-$k", p.value[a..b], link.target, font.font)
+                    at = b
+                }
+                if at < r.end { v.text_box("after", p.value[at..r.end], .Hug, .Hug, style) }
+            }
         }
     }
 }

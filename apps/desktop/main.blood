@@ -17,7 +17,7 @@ priv enum Msg {
     MoveTo { space: str }, ToggleSpace { space: str }, DragFile { file: str, event: ui.DragEvent },
     Open { file: str }, Title { text: str }, Insert { at: u64, kind: notebook.Kind },
     Delete { index: u64 }, Restore, Up { index: u64 }, Down { index: u64 },
-    RenderMarkdown { id: u64 }, Copy { index: u64, output: bool },
+    FollowLink { target: str }, RenderMarkdown { id: u64 }, Copy { index: u64, output: bool },
     Input { id: u64, ev: ui.InputEvent, advance: f32, width: u64 },
     Focus { target: ui.Id }, Select { index: u64 },
     Learn { index: u64 }, ToggleLessons, ToggleHint, Reset { index: u64 },
@@ -473,6 +473,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         }
         .Open(file) => { open_path(mut s, file); return }
         .Title(text) => retitle(mut s, text)
+        .FollowLink(target) => { follow_link(mut s, target); return }
         .RenderMarkdown(id) => {
             if s.focused == id { s.focused = 0 }
             return

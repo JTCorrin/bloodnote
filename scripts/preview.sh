@@ -313,3 +313,23 @@ import -window root "$RUNNER_TEMP/refresh.png"
 xdotool mousemove 726 42 click 1
 sleep 0.8
 grep -q 'let updated_by_agent = 42' "$shopping.md"
+# Refresh into a Markdown cell and follow a link to a newly written notebook.
+# No external browser or network is needed for this end-to-end click.
+python3 - "$shopping.bnotes" <<'PY'
+import json, pathlib, sys
+page = pathlib.Path(sys.argv[1])
+doc = json.loads(page.read_text())
+doc['cells'][0].update(kind='Markdown', source='[Open the linked notebook](Next%20page.bnotes) or browse [Blood on GitHub](https://github.com/anomalyco/blood).')
+page.write_text(json.dumps(doc))
+doc['title'] = 'Next page'
+doc['cells'][0]['source'] = 'Followed a notebook link.'
+page.with_name('Next page.bnotes').write_text(json.dumps(doc))
+PY
+xdotool key ctrl+r
+sleep 0.8
+import -window root "$RUNNER_TEMP/markdown-links.png"
+xdotool mousemove 322 135 click 1
+sleep 0.8
+xdotool mousemove 726 42 click 1
+sleep 0.8
+grep -q 'Followed a notebook link.' "$HOME/Bloodnote/Next page.md"
