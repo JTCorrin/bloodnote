@@ -1,7 +1,7 @@
 namespace compiler
 
 // Blood UI screenshots are rendered at up to 2x logical resolution.
-pub const FRAME_BYTES: u64 = 1572864
+pub const FRAME_BYTES: u64 = 12582912
 
 pub fn playground() -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let exe = std.sys.Process.self_path() ?? ""
@@ -50,8 +50,30 @@ pub fn interact(mut jobs: Vec<Job>, events: [u8]) -> bool needs { std.sys.Proces
     true
 }
 
-priv fn read_frame(dir: str) -> str needs { std.sys.Fs } {
-    let bytes = std.sys.Fs.read_regular_bounded_nofollow(std.path.join(dir, "frame.png"), FRAME_BYTES) ?? { return "" }
-    std.sys.Fs.remove(std.path.join(dir, "ready")) ?? { return "" }
-    std.enc.base64_str(bytes.view_of(), .Standard)
+/// The ready marker belongs to this frame. It is published atomically after
+/// the screenshot and carries the logical size, independent of display scale.
+priv fn read_frame(dir: str) -> Option<(notebook.Canvas, str)> needs { std.sys.Fs } {
+    let path = std.path.join(dir, "ready")
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, 128) ?? { return .None }
+    let canvas = std.json.decode<notebook.Canvas>(std.text.from_utf8_lossy(data.view_of())) ?? { return .None }
+    if !canvas.valid() { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(std.path.join(dir, "frame.png"), FRAME_BYTES) ?? { return .None }
+    if bytes.len() == 0 { return .None }
+    std.sys.Fs.remove(path) ?? { return .None }
+    .Some((canvas, std.enc.base64_str(bytes.view_of(), .Standard)))
+}
+
+test "frame protocol rejects invalid dimensions before accepting a complete frame" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/ui")?
+        std.sys.write_text("/ui/frame.png", "xyz")?
+        for size in [notebook.Canvas { w: 0 }, notebook.Canvas { h: 2049 }, notebook.Canvas { w: 2048, h: 2048 }] {
+            std.sys.Fs.write_atomic("/ui/ready", std.json.encode(size))?
+            assert read_frame("/ui").is_none()
+        }
+        let size = notebook.Canvas { w: 1024, h: 640 }
+        std.sys.Fs.write_atomic("/ui/ready", std.json.encode(size))?
+        assert read_frame("/ui") == .Some((size, "eHl6"))
+        assert !std.sys.Fs.exists("/ui/ready")?
+    }
 }

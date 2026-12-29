@@ -4,6 +4,17 @@ namespace notebook
 /// Definitions, Expression and Test remain decodable for version 1 notebooks.
 pub enum Kind { Markdown, Definitions, Expression, Code, Test }
 
+/// Logical dimensions. Earlier notebooks only had the default preview size.
+@derive(Copy, Eq, std.Json)
+pub struct Canvas {
+    pub w: u64 = 400
+    pub h: u64 = 220
+}
+
+pub fn Canvas.valid(c: Canvas) -> bool {
+    c.w > 0 && c.h > 0 && c.w <= 2048 && c.h <= 2048 && c.w * c.h <= 2097152
+}
+
 @derive(std.Json)
 pub struct Output {
     pub text: str
@@ -12,6 +23,7 @@ pub struct Output {
     pub stale: bool = false
     /// A bounded, inert PNG. Never contains live state or executable callbacks.
     pub preview: str = ""
+    pub canvas: Canvas = Canvas {}
     /// The PNG made from an SVG result when the cell ran. A saved SVG is never drawn again.
     pub drawing: str = ""
 }
