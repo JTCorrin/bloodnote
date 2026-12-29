@@ -1,0 +1,85 @@
+namespace desktop
+
+/// Do this before following a changed title. A rename would otherwise move
+/// another editor's version before we noticed the conflict.
+priv fn safe_to_save(mut s: State) -> bool needs { std.sys.Fs } {
+    if s.conflict { return false }
+    let .Some(stamp) = s.revision else { return true }
+    let path = std.path.join(s.folder, s.file)
+    let changed = storage.changed(path, stamp) ?? {
+        s.status = "Cannot check the file. Changes remain unsaved."
+        return false
+    }
+    if !changed { s.conflict = false; return true }
+    s.conflict = s.dirty
+    s.status = "File changed on disk. Save paused."
+    false
+}
+
+/// Reuse the normal tab activation path so new code never inherits execution
+/// trust, package approval, undo buffers or running previews from the old copy.
+priv fn refresh_book(mut s: State, manual: bool, discard: bool) needs { std.sys.Fs } {
+    if manual { refresh_library(mut s) }
+    if s.create_needed {
+        if manual { s.status = "Library refreshed. This is a new notebook." }
+        return
+    }
+    let path = std.path.join(s.folder, s.file)
+    let previous: Option<storage.Revision> = if discard { .None } else { s.revision }
+    let incoming = storage.read_newer(path, previous) ?? {
+        s.status = "Cannot reload file. Kept the open copy."
+        return
+    }
+    let snapshot = incoming ?? {
+        if s.conflict && s.dirty { s.deadline = std.perf.now_ns() + 400000000 }
+        s.conflict = false
+        if manual { s.status = if s.dirty { "Kept unsaved edits" } else { "Up to date" } }
+        return
+    }
+    if s.dirty && !discard {
+        s.conflict = true
+        s.deadline = 0
+        s.status = "File changed on disk. Save paused."
+        return
+    }
+    let selected = if s.selected < s.book.cells.len() { s.book.cells[s.selected].id } else { 0 }
+    let tab = Tab { file: s.file.clone(), book: move snapshot.book, revision: .Some(snapshot.revision), backup_needed: true }
+    let index = s.current
+    activate(mut s, index, move tab, true)
+    s.selected = index_of_cell(s, selected) ?? 0
+    s.dirty = false
+    s.leaving = false
+    s.reveal = .None
+    s.status = "Reloaded from disk"
+}
+
+/// Keep both files in the same workspace. Claim a fresh name before changing
+/// the tab identity, so a failed copy never discards edits or touches the original.
+priv fn save_local_copy(mut s: State) needs { std.sys.Fs } {
+    if !s.conflict || !s.dirty { return }
+    let base = storage.title_name("${storage.stem(s.file)} (local)")
+    let space = storage.workspace(s.file)
+    let number: u64 = 0
+    loop {
+        number += 1
+        let file = storage.relative(space, "${storage.numbered(base, number)}.bnotes")
+        let path = std.path.join(s.folder, file)
+        if taken(s, file) || (std.sys.Fs.exists("$path.bak") ?? false) { continue }
+        let stamp = storage.create_version(path, s.book) ?? {
+            s.status = "Cannot save a copy. Edits kept open."
+            return
+        }
+        if stamp.is_none() { continue }
+        renamed(mut s, file)
+        s.revision = stamp
+        s.backup_needed = false
+        s.retitled = false
+        s.conflict = false
+        s.dirty = false
+        s.deadline = 0
+        s.leaving = false
+        refresh_library(mut s)
+        s.status = "Saved a separate copy"
+        return
+    }
+}

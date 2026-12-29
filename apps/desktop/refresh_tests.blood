@@ -1,0 +1,143 @@
+namespace desktop
+
+test "switching back reads external changes and resets buffers and trust only in the changed tab" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-parked")?
+        defer dir.close_quiet()
+        let s = fresh(dir.path(), dir.path())
+        assert save(mut s)
+        let file = s.file.clone()
+        let path = std.path.join(s.folder, file)
+        let _ = select_cell(mut s, 2)
+        s.packages_ready = true
+        let _ = s.raw.insert(3)
+        new_tab(mut s, notebook.lesson(0))
+        let agent = storage.load(path)?
+        agent.edit(2, "double(111)")
+        agent.cells[2].output = .Some(notebook.Output { text: "222", ok: true, elapsed_ms: 10 })
+        agent.packages = dependencies.Packages { manifest: "deps: [Dep { name: \"csv\", source: .Blood }]", lock: "pin" }
+        storage.save(path, agent)?
+        switch_tab(mut s, 0, false)
+        assert s.selected == 2 && s.current == 0 && s.tabs.len() == 1
+        assert s.book.cells[2].source == "double(111)" && s.book.cells[2].output is .Some(out) && out.text == "222"
+        assert s.buffers.is_empty() && s.raw.is_empty() && s.backup_needed
+        assert !s.trusted && !s.packages_ready && s.package_count == 1
+        assert s.tabs[0].trusted && s.tabs[0].create_needed
+        assert save(mut s)
+        assert storage.load("$path.bak")?.cells[2].source == "double(111)"
+        switch_tab(mut s, 1, false)
+        agent.edit(2, "double(333)")
+        storage.save(path, agent)?
+        open_path(mut s, file)
+        assert s.book.cells[2].source == "double(333)" && s.current == 0
+    }
+}
+
+test "manual refresh keeps drafts, ignores partial writes, retries, and skips unchanged editors" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-refresh-button")?
+        defer dir.close_quiet()
+        let s = fresh(dir.path(), dir.path())
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let path = std.path.join(s.folder, s.file)
+        update(mut s, .Refresh, mut jobs)
+        assert s.create_needed && !(std.sys.Fs.exists(path)?)
+        assert save(mut s)
+        let _ = select_cell(mut s, 2)
+        let gen = s.generation
+        update(mut s, .Refresh, mut jobs)
+        assert s.generation == gen && !s.buffers.is_empty() && s.trusted
+        std.sys.Fs.remove(path)?
+        update(mut s, .Refresh, mut jobs)
+        assert s.generation == gen && !(std.sys.Fs.exists(path)?)
+        std.sys.write_text(path, "{")?
+        update(mut s, .Refresh, mut jobs)
+        assert s.generation == gen && s.status.contains("Cannot reload") && s.trusted
+        storage.save(path, notebook.lesson(0))?
+        storage.save(std.path.join(s.folder, "Another.bnotes"), notebook.lesson(1))?
+        s.active = .Some(2)
+        update(mut s, .Refresh, mut jobs)
+        assert s.generation == gen
+        s.active = .None
+        update(mut s, .Refresh, mut jobs)
+        assert s.generation > gen && s.book.lesson_number == 1 && !s.trusted
+        assert s.org.library.files.contains("Another.bnotes") && s.tabs.is_empty()
+    }
+}
+
+test "an external edit blocks autosave before title rename and can be kept alongside a local copy" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-local-copy")?
+        defer dir.close_quiet()
+        let s = fresh(dir.path(), dir.path())
+        assert save(mut s)
+        let original = std.path.join(s.folder, s.file)
+        s.book.title = "My edits"
+        s.retitled = true
+        s.dirty = true
+        storage.save(original, notebook.lesson(0))?
+        new_tab(mut s, notebook.lesson(1))
+        assert s.conflict && s.dirty && s.deadline == 0 && s.tabs.is_empty()
+        assert storage.load(original)?.lesson_number == 1 && s.book.title == "My edits"
+        let taken_path = std.path.join(s.folder, "First steps (local).bnotes")
+        storage.save(taken_path, notebook.lesson(2))?
+        save_local_copy(mut s)
+        assert !s.dirty && !s.conflict && !s.retitled
+        assert s.file == "First steps (local) 2.bnotes"
+        assert storage.load(std.path.join(s.folder, s.file))?.title == "My edits"
+        assert storage.load(original)?.lesson_number == 1 && storage.load(taken_path)?.lesson_number == 3
+        assert save(mut s)
+    }
+}
+
+test "refresh never loses unsaved edits and explicit discard first validates the new notebook" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-conflict")?
+        defer dir.close_quiet()
+        let s = fresh(dir.path(), dir.path())
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        assert save(mut s)
+        let path = std.path.join(s.folder, s.file)
+        s.book.edit(2, "my edits")
+        s.dirty = true
+        update(mut s, .Refresh, mut jobs)
+        assert s.dirty && !s.conflict && s.book.cells[2].source == "my edits"
+        storage.save(path, notebook.lesson(0))?
+        update(mut s, .Refresh, mut jobs)
+        assert s.conflict && s.dirty && s.book.cells[2].source == "my edits"
+        std.sys.Fs.remove(path)?
+        assert !save(mut s) && s.conflict && !(std.sys.Fs.exists(path)?)
+        std.sys.write_text(path, "{}")?
+        update(mut s, .ReloadDisk, mut jobs)
+        assert s.conflict && s.dirty && s.book.cells[2].source == "my edits"
+        storage.save(path, notebook.lesson(1))?
+        update(mut s, .ReloadDisk, mut jobs)
+        assert !s.conflict && !s.dirty && !s.trusted && s.book.lesson_number == 2
+    }
+}
+
+test "the footer and keyboard route refresh to the controller" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let work = ui.key("app").child("window").child("work")
+        click(mut scene, mut s, work.child("status").child("refresh"))
+        assert s.messages.len() > 0 && s.messages[s.messages.len() - 1] is .Refresh
+        let cells = work.child("scroll").child("cells")
+        route(mut scene, mut s, .Focus(cells.child("cell-0-3").child("source")))
+        scene.input_with(mut s, .Key { key: .Char('r'), mods: ui.Mods { cmd: true } }, draw, enqueue)
+        assert s.messages.len() > 0 && s.messages[s.messages.len() - 1] is .Refresh
+        s.conflict = true
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let row = work.child("conflict")
+        click(mut scene, mut s, row.child("copy"))
+        assert s.messages[s.messages.len() - 1] is .SaveLocalCopy
+        click(mut scene, mut s, row.child("reload"))
+        assert s.messages[s.messages.len() - 1] is .ReloadDisk
+    }
+}
