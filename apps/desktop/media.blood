@@ -4,6 +4,7 @@ namespace desktop
 /// notebook from someone else can hold any bytes here. A small SVG can still take minutes to
 /// draw, so that only happens right after a trusted run, in a process that can be stopped. The
 /// result is kept as a PNG.
+priv const DRAWING_BYTES: u64 = 1572864
 priv const PICTURE_W: u64 = 1200
 priv const PICTURE_H: u64 = 900
 priv const PICTURE_PIXELS: u64 = 16000000
@@ -61,7 +62,7 @@ priv fn draw_svg(value: str) -> str {
         let drawn = svg.render(std.bytes.of_str(body).view_of(), w, h) ?? { return "" }
         let frame = image.Image { w: drawn.width.to_u32(), h: drawn.height.to_u32(), pixels: move drawn.pixels }
         let png = image.png_encode(frame) ?? { return "" }
-        if png.len() <= compiler.FRAME_BYTES { return std.enc.base64_str(png.view_of(), .Standard) }
+        if png.len() <= DRAWING_BYTES { return std.enc.base64_str(png.view_of(), .Standard) }
     }
     ""
 }

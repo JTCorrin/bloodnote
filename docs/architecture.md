@@ -213,17 +213,23 @@ and convert local input coordinates to the child's 400 × 220 canvas.
 
 1. [The planner](../pkg/execution/planner.blood) recognises a standalone `preview(...)`
    call and supplies the host capabilities. Functions and types keep their original
-   notebook line numbers for diagnostics. A preview is an ordinary Code cell.
+   notebook line numbers for diagnostics. Blood has no function overloading.
+   For a five-argument call the planner substitutes a helper name of equal length
+   in scratch source. That helper accepts the mutable command sink used by
+   `ui.app.run` and returns it to `Scene.input_with` after the handler finishes.
 2. [The compiler service](../pkg/compiler/playground.blood) uses a separate scratch
    workspace with the pinned UI sources supplied in the archive. The child builds
    locally and opens a headless Blood window. It runs with the user's permissions.
 3. [The worker](../playground/scratch/preview.blood) presents a frame, writes a PNG
-   and signals readiness. It waits on stdin until the host sends an input batch.
+   and atomically publishes the logical dimensions in the ready file. It waits
+   on stdin until the host sends an input batch.
    A single outstanding batch keeps the host from reading a half-written frame.
    Builds that include the toolkit may take 180 seconds and frame requests 60. Idle time is free.
-4. [The desktop model](../apps/desktop/playground.blood) decodes at most 1.5 MiB
+4. [The desktop model](../apps/desktop/playground.blood) decodes at most 12 MiB
    of PNG data at 1× or 2× and releases offscreen textures. The notebook keeps
-   the last frame as base64 alongside ordinary console output. Loading recreates
+   the last frame as base64 and its logical dimensions. Older snapshots default
+   to 400 × 220. Both views preserve the aspect ratio and translate pointer
+   positions from the displayed rectangle to logical coordinates. Loading recreates
    a texture without launching a process. The live cell accepts input on the page and in the
    drawer. Shortcuts such as Save pass through to the notebook. Pointer movement is merged
    while a frame is pending.

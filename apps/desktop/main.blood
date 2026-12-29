@@ -215,6 +215,7 @@ priv fn finish(mut s: State, mut jobs: Vec<compiler.Job>, i: u64, move out: note
         if s.play.drawer != 0 { s.play.drawer = s.play.live }
     } else if !ok && s.book.cells[i].output is .Some(previous) {
         out.preview = previous.preview.clone()
+        out.canvas = previous.canvas
     } else if s.play.drawer == id {
         s.play.drawer = 0
     }

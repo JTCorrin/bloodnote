@@ -11,7 +11,7 @@ priv fn work_width(s: State, width: f32) -> f32 {
 }
 
 /// Shortcuts such as Save and Find belong to the notebook even while a preview has focus.
-priv fn preview_input(ev: ui.InputEvent, drawer: bool) -> ui.Reply<Msg> {
+priv fn preview_input(ev: ui.InputEvent, drawer: bool, canvas: Extent) -> ui.Reply<Msg> {
     let kind = match ev.kind {
         .Down { button: .Left, .. } => "down"
         .Up { button: .Left } => "up"
@@ -39,19 +39,24 @@ priv fn preview_input(ev: ui.InputEvent, drawer: bool) -> ui.Reply<Msg> {
         }
         _ => return .Pass
     }
-    let x = ev.x * 400.0 / std.num.max(1.0, ev.rect.w)
-    let y = ev.y * 220.0 / std.num.max(1.0, ev.rect.h)
+    let x = ev.x * canvas.w / std.num.max(1.0, ev.rect.w)
+    let y = ev.y * canvas.h / std.num.max(1.0, ev.rect.h)
     .Send(.PreviewEvent(PreviewInput { kind: kind.clone(), x, y, shift: ev.mods.shift, cmd: ev.mods.cmd }))
 }
 
 priv fn show_frame(s: State, id: u64, width: f32, drawer: bool, mut v: ui.View<Msg>) {
-    let size = ui.Size { w: width, h: width * 0.55 }
+    let canvas = if preview_texture(s, id) is .Some(t) && t.size.w > 0.0 && t.size.h > 0.0 { t.size } else { FRAME }
+    // Reserve room for the drawer controls. The inline view never upscales.
+    let available = if drawer { width } else { std.num.min(width, canvas.w) }
+    let height = if drawer { std.num.max(120.0, v.height() - 172.0) } else { 640.0 }
+    let scale = std.num.min(available / canvas.w, height / canvas.h)
+    let size = ui.Size { w: canvas.w * scale, h: canvas.h * scale }
     if preview_texture(s, id) is .Some(texture) && !texture.image.is_none() {
         v.col("surface", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
             v.image("frame", size, texture.image)
             v.describe_image("Blood UI preview")
         }
-        if s.play.live == id { v.on_input { move ev => preview_input(ev, drawer) } }
+        if s.play.live == id { v.on_input { move ev => preview_input(ev, drawer, canvas) } }
     } else {
         v.col("placeholder", ui.Box { h: .Fixed(size.h) }) { mut v =>
             v.label(if preview_texture(s, id) is .Some(t) && t.loaded { "Cannot display this snapshot." } else { "Loading snapshot…" })
@@ -103,7 +108,8 @@ priv fn preview_drawer(s: State, mut v: ui.View<Msg>) {
             else { action(mut v, "again", "Run cell", .Run(i)) }
         }
         show_frame(s, id, w - 28.0, true, mut v)
-        let note = if live { "Cell [$id]  ·  400 × 220" } else { "Run the cell to interact." }
+        let area = if preview_texture(s, id) is .Some(t) && t.size.w > 0.0 && t.size.h > 0.0 { t.size } else { FRAME }
+        let note = if live { "Cell [$id]  ·  ${area.w.to_u64()} × ${area.h.to_u64()}" } else { "Run the cell to interact." }
         v.text("info", note, v.style(text(12.0, ui.FACE_MONO, grey(175))))
     }
 }

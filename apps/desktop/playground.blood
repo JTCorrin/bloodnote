@@ -88,24 +88,26 @@ priv fn poll_preview(mut s: State, mut jobs: Vec<compiler.Job>) -> bool
     let .Some(out) = compiler.poll(mut jobs) else { return false }
     s.play.waiting = false
     if !out.ok {
-        if s.book.cells[i].output is .Some(previous) { out.preview = previous.preview.clone() }
+        if s.book.cells[i].output is .Some(previous) { out.preview = previous.preview.clone(); out.canvas = previous.canvas }
         end_preview(mut s, mut jobs)
         s.status = "Preview stopped. See the cell for details."
     }
     // Moving the pointer usually draws the same frame. That is not a change worth saving.
     if s.book.cells[i].output is .Some(previous) && out.ok && previous.ok
-        && previous.preview == out.preview && previous.text == out.text { return false }
+        && previous.canvas == out.canvas && previous.preview == out.preview && previous.text == out.text { return false }
     s.book.cells[i].output = .Some(move out)
     s.dirty = true
     s.deadline = std.perf.now_ns() + 400000000
     true
 }
 
-priv fn decode_frame(png: str) -> Option<image.Image> {
-    if png.is_empty() || png.len() > compiler.FRAME_BYTES * 4 / 3 { return .None }
+priv fn decode_frame(png: str, canvas: notebook.Canvas) -> Option<image.Image> {
+    if !canvas.valid() || png.is_empty() || png.len() > compiler.FRAME_BYTES * 4 / 3 { return .None }
     let data = std.enc.base64_decode_vec(std.bytes.of_str(png).view_of(), .Standard) ?? { return .None }
-    let frame = image.png_decode(data, image.Caps { max_pixels: 800 * 440, max_chunks: 256 }, .Libpng) ?? { return .None }
-    if !((frame.w == 800 && frame.h == 440) || (frame.w == 400 && frame.h == 220)) { return .None }
+    let frame = image.png_decode(data, image.Caps { max_pixels: canvas.w * canvas.h * 4, max_chunks: 4096 }, .Libpng) ?? { return .None }
+    let w = frame.w.to_u64()
+    let h = frame.h.to_u64()
+    if !((w == canvas.w && h == canvas.h) || (w == canvas.w * 2 && h == canvas.h * 2)) { return .None }
     .Some(move frame)
 }
 
@@ -117,6 +119,11 @@ priv fn preview_texture(s: State, id: u64) -> Option<PreviewTexture> {
 }
 
 priv const FRAME: Extent = Extent { w: 400.0, h: 220.0 }
+priv fn canvas_extent(canvas: notebook.Canvas) -> Extent {
+    if !canvas.valid() { return FRAME }
+    Extent { w: canvas.w.to_f32(), h: canvas.h.to_f32() }
+}
+
 /// Decoded pictures are large. Cells beyond this many keep their place until others scroll away.
 priv const TEXTURE_LIMIT: u64 = 24
 
@@ -141,6 +148,7 @@ priv fn sync_textures(mut s: State, mut sh: ui.Window) -> bool needs { ui.Window
         if wanted { loaded += 1 }
         let snapshot = !out.preview.is_empty()
         let stamp = if snapshot { text_mark(out.preview) } else { text_mark(out.text) ^ text_mark(out.drawing) }
+        if snapshot { mix(mut stamp, (out.canvas.w, out.canvas.h)) }
         let old: Option<PreviewTexture> = for k in 0..s.play.textures.len() {
             let t = s.play.textures[k]
             if t.generation == s.generation && t.id == c.id { break .Some(s.play.textures.swap_remove(k) ?? { return false }) }
@@ -148,7 +156,7 @@ priv fn sync_textures(mut s: State, mut sh: ui.Window) -> bool needs { ui.Window
         let prior = if old is .Some(t) { t.image } else { ui.ImageId.none() }
         let known = old is .Some(t) && t.stamp == stamp
         let size = if old is .Some(t) && known { t.size }
-            else if snapshot { FRAME } else { picture_extent(out.text) ?? Extent { w: 0.0, h: 0.0 } }
+            else if snapshot { canvas_extent(out.canvas) } else { picture_extent(out.text) ?? Extent { w: 0.0, h: 0.0 } }
         if !wanted {
             sh.release_image(prior)
             if !known { changed = true }
@@ -157,7 +165,7 @@ priv fn sync_textures(mut s: State, mut sh: ui.Window) -> bool needs { ui.Window
         }
         if old is .Some(t) && known && t.loaded { next.push(t); continue }
         // Spread large pictures over several frames, so opening a notebook never stalls.
-        if !snapshot {
+        if !snapshot || (size != FRAME && s.play.live != c.id && s.play.drawer != c.id) {
             decodes += 1
             if decodes > 2 {
                 sh.release_image(prior)
@@ -166,7 +174,7 @@ priv fn sync_textures(mut s: State, mut sh: ui.Window) -> bool needs { ui.Window
                 continue
             }
         }
-        let decoded = if snapshot { decode_frame(out.preview) } else { decode_picture(out) }
+        let decoded = if snapshot { decode_frame(out.preview, out.canvas) } else { decode_picture(out) }
         let texture = if decoded is .Some(frame) {
             sh.replace_image(prior, frame.pixels, frame.w.to_u64(), frame.h.to_u64())
         } else { ui.ImageId.none() }
@@ -185,7 +193,7 @@ test "a saved preview starts paused and a source edit stops live interaction" {
         let jobs = Vec.new_linear<compiler.Job>()
         defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
         s.book.cells[1].output = .Some(notebook.Output { ok: true, elapsed_ms: 5, text: "", preview: "bad!" })
-        assert decode_frame("bad!").is_none() && decode_frame("iVBORw==").is_none()
+        assert decode_frame("bad!", notebook.Canvas {}).is_none() && decode_frame("iVBORw==", notebook.Canvas {}).is_none()
         update(mut s, .Expand(2), mut jobs)
         assert s.play.drawer == 2 && s.play.live == 0 && jobs.is_empty()
         assert drawer_width(s, 900.0) == 330.0
@@ -257,5 +265,45 @@ test "a live preview on the page takes clicks and text while notebook shortcuts 
         assert s.play.drawer == 0
         update(mut s, .PreviewEvent(PreviewInput { kind: "down" }), mut jobs)
         assert s.play.events.len() == 1
+    }
+}
+
+test "the page and drawer map scaled clicks into the same app canvas" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.Notebook { title: "Graph" }, folder: ".", file: "demo.bnotes", scratch: "." }
+        s.book.append(.Code, "preview(move app, draw, on, 1024.0, 640.0)")
+        let canvas = notebook.Canvas { w: 1024, h: 640 }
+        s.book.cells[0].output = .Some(notebook.Output { ok: true, elapsed_ms: 5, text: "", preview: "frame", canvas })
+        s.play.textures.push(PreviewTexture { id: 1, generation: 0, stamp: 0, image: ui.ImageId { raw: 1 }, size: canvas_extent(canvas), loaded: true })
+        s.play.live = 1
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let shell = ui.Window.headless(.Dark)
+        let root = ui.key("app").child("window")
+        for width in [0.0f32, 420.0, 500.0] {
+            let drawer = width > 0.0
+            if drawer { s.play.drawer = 1; s.play.width = width }
+            scene.invalidate()
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+            let parent = if drawer { root.child("playground") } else { root.child("work").child("scroll").child("cells").child("cell-0-1") }
+            let area = scene.rect_of(parent.child("surface")) ?? ui.Rect.zero()
+            assert area.w == (if drawer { width - 28.0 } else { 796.0 })
+            assert area.h == area.w * 0.625
+            let x = area.x + area.w * 0.25
+            let y = area.y + area.h * 0.5
+            s.messages.clear()
+            for ev in [ui.Input.Down { x, y }, ui.Input.Up { x, y }] {
+                scene.input_with(mut s, ev, draw) { mut s, move msg, move cmds => receive(mut s, move msg, mut cmds); cmds }
+            }
+            let down = false
+            for msg in s.messages {
+                if msg is .PreviewEvent(event) && event.kind == "down" {
+                    assert event.x > 255.999 && event.x < 256.001
+                    assert event.y > 319.999 && event.y < 320.001
+                    down = true
+                }
+            }
+            assert down
+        }
     }
 }

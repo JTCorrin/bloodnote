@@ -50,7 +50,12 @@ priv fn smoke_ui(grants: bool) -> bool needs { std.sys.Process, std.sys.Env, std
     defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
     let s = fresh(dir.path(), dir.path())
     update(mut s, .Learn(12), mut jobs)
-    if grants && !smoke_grants(mut s, mut jobs) { return false }
+    if grants {
+        if !smoke_grants(mut s, mut jobs) { return false }
+        let code = notebook.reference("UI app preview")
+        if code.len() != 1 { return false }
+        s.book.edit(1, code[0].example.clone())
+    }
     update(mut s, .All, mut jobs)
     while s.active.is_some() {
         std.time.sleep(std.time.millis(15))
@@ -59,9 +64,9 @@ priv fn smoke_ui(grants: bool) -> bool needs { std.sys.Process, std.sys.Env, std
     let last = ""
     for i in 0..3 {
         if i != 0 {
-            let x: f32 = if i == 1 { 48.0 } else { 124.0 }
+            let x: f32 = if grants || i == 1 { 48.0 } else { 124.0 }
             for kind in ["down", "up"] {
-                update(mut s, .PreviewEvent(PreviewInput { kind: kind.clone(), x, y: 140.0 }), mut jobs)
+                update(mut s, .PreviewEvent(PreviewInput { kind: kind.clone(), x, y: if grants { 34.0 } else { 140.0 } }), mut jobs)
             }
             if s.play.events.is_empty() { return false }
             while !poll_preview(mut s, mut jobs) {
@@ -71,7 +76,8 @@ priv fn smoke_ui(grants: bool) -> bool needs { std.sys.Process, std.sys.Env, std
         }
         let .Some(out) = s.book.cells[1].output else { std.sys.Stdio.eprintln(s.status); return false }
         if !out.ok { std.sys.Stdio.eprintln(out.text); return false }
-        if decode_frame(out.preview).is_none() || last == out.preview {
+        let expected = if grants { notebook.Canvas { w: 1024, h: 640 } } else { notebook.Canvas {} }
+        if out.canvas != expected || decode_frame(out.preview, out.canvas).is_none() || last == out.preview {
             std.sys.Stdio.eprintln("Preview frame was unreadable or did not update.")
             return false
         }
