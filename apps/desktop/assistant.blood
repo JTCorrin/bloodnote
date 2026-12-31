@@ -11,13 +11,20 @@ priv struct Thread {
     id: u64
     open: bool = true
     draft: str = ""
-    turns: Vec<assistant.Turn> = []
+    turns: Vec<Exchange> = []
     error: str = ""
     provider: str = ""
     epoch: u64 = 0
 }
 
+priv struct Exchange {
+    turn: assistant.Turn
+    sources: Vec<assistant.Source> = []
+    epoch: u64 = 0
+}
+
 priv struct ReplyJob {
+    sources: Vec<assistant.Source> = []
     id: u64
     generation: u64
     started: u64
@@ -28,7 +35,7 @@ priv struct ReplyJob {
 }
 
 priv enum ChatAction {
-    Open { id: u64 }, Hide { id: u64 }, Clear { id: u64 }, Setup { id: u64 },
+    Explain { id: u64, error: bool }, Open { id: u64 }, Hide { id: u64 }, Clear { id: u64 }, Setup { id: u64 },
     Draft { id: u64, value: str }, Send { id: u64 }, Stop,
     Provider { name: str }, Model { value: str }, SaveModel,
     Copy { id: u64, index: u64 }
@@ -46,6 +53,34 @@ priv fn open_chat(mut s: State, id: u64) {
     else { s.chat.threads.push(Thread { id }) }
 }
 
+/// Shortcuts prepare a question. Only Send may start a worker.
+priv fn prepare_chat(mut s: State, id: u64, prompt: str) {
+    open_chat(mut s, id)
+    if id == 0 { return }
+    let i = index_of_cell(s, id) ?? { return }
+    let k = thread_index(s.chat, id) ?? { return }
+    if s.reply is .Some(job) && job.id == id { return }
+    let draft = s.chat.threads[k].draft.trim().clone()
+    if !prompt.is_empty() && !draft.contains(prompt) {
+        s.chat.threads[k].draft = if draft.is_empty() { prompt.clone() } else { "$draft $prompt" }
+        s.chat.threads[k].epoch += 1
+    }
+    let key = scroll_key().child("cells").child("chat-${s.generation}-$id").child("compose").child("question-${s.chat.threads[k].epoch}")
+    aim(mut s, i, key, false)
+}
+
+priv fn explain(mut s: State, id: u64, error: bool) {
+    let i = index_of_cell(s, id) ?? { return }
+    if s.book.cells[i].kind != .Code { return }
+    if error {
+        let .Some(out) = s.book.cells[i].output else { return }
+        if out.ok || !assistant.shareable(out) { return }
+        prepare_chat(mut s, id, "Explain this error and show the smallest fix.")
+    } else {
+        prepare_chat(mut s, id, "Explain this code and its Blood syntax step by step.")
+    }
+}
+
 priv fn reply_error(code: u8, provider: str) -> str {
     match code {
         2 => "Set ${assistant.key_name(provider)} before starting Bloodnote."
@@ -58,7 +93,7 @@ priv fn reply_error(code: u8, provider: str) -> str {
     }
 }
 
-priv fn begin_chat(mut s: State, id: u64, mut children: Vec<std.sys.IoChild>) needs { std.sys.Process } {
+priv fn begin_chat(mut s: State, id: u64, mut children: Vec<std.sys.IoChild>) needs { std.sys.Process, std.sys.Fs } {
     if s.reply.is_some() || !children.is_empty() { return }
     let k = thread_index(s.chat, id) ?? { return }
     let q = s.chat.threads[k].draft.trim().clone()
@@ -74,9 +109,13 @@ priv fn begin_chat(mut s: State, id: u64, mut children: Vec<std.sys.IoChild>) ne
         return
     }
     let context = assistant.context(s.book, id) ?? { return }
-    let history = s.chat.threads[k].turns.clone()
-    while history.len() > 6 { history.drop_front(1) }
-    let data = std.json.encode(assistant.Request { provider: s.settings.provider.clone(), model: s.settings.model.clone(), context: move context, history: move history, question: q.clone() })
+    let sources = assistant.references(s.painter, q, context)
+    let history: Vec<assistant.Turn> = []
+    let turns = s.chat.threads[k].turns
+    for i in (turns.len() - std.num.min(turns.len(), 6))..turns.len() {
+        history.push(turns[i].turn.clone())
+    }
+    let data = std.json.encode(assistant.Request { provider: s.settings.provider.clone(), model: s.settings.model.clone(), context: move context, sources: sources.clone(), history: move history, question: q.clone() })
     if data.len() > assistant.MAX_INPUT { s.chat.threads[k].error = "Request too large. Clear the chat or use a shorter question."; return }
     let cmd = std.sys.command(s.painter)
     cmd.args = ["--assistant"]
@@ -86,7 +125,7 @@ priv fn begin_chat(mut s: State, id: u64, mut children: Vec<std.sys.IoChild>) ne
     let child = std.sys.spawn_io(cmd, opts) ?? { s.chat.threads[k].error = "Cannot start the assistant."; return }
     children.push_linear(move child)
     s.chat.threads[k].provider = s.settings.provider.clone()
-    s.reply = .Some(ReplyJob { id, generation: s.generation, started: std.perf.now_ns(), request: std.bytes.of_str(data) })
+    s.reply = .Some(ReplyJob { id, sources: move sources, generation: s.generation, started: std.perf.now_ns(), request: std.bytes.of_str(data) })
     s.chat.threads[k].error = ""
 }
 
@@ -97,7 +136,9 @@ priv fn end_chat(mut s: State, error: str) {
     s.chat.threads[k].error = error.clone()
     if job.partial.is_empty() { return }
     let question = std.mem.replace(mut s.chat.threads[k].draft, "")
-    s.chat.threads[k].turns.push(assistant.Turn { question: move question, answer: move job.partial })
+    let turn = assistant.Turn { question: move question, answer: move job.partial }
+    let epoch = s.chat.threads[k].epoch
+    s.chat.threads[k].turns.push(Exchange { turn: move turn, sources: move job.sources, epoch })
     if s.chat.threads[k].turns.len() > 12 { s.chat.threads[k].turns.drop_front(1) }
     s.chat.threads[k].epoch += 1
 }
@@ -166,14 +207,8 @@ priv fn open_model(mut s: State) {
 priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std.sys.IoChild>)
     needs { std.sys.Process, std.sys.Fs, ui.WindowHost } {
     match move action {
-        .Open(id) => {
-            open_chat(mut s, id)
-            if id != 0 && index_of_cell(s, id) is .Some(i) {
-                let k = thread_index(s.chat, id) ?? { return }
-                let key = scroll_key().child("cells").child("chat-${s.generation}-$id").child("compose").child("question-${s.chat.threads[k].epoch}")
-                aim(mut s, i, key, false)
-            }
-        }
+        .Open(id) => prepare_chat(mut s, id, "")
+        .Explain { id, error } => explain(mut s, id, error)
         .Hide(id) => {
             if s.reply is .Some(job) && job.id == id { stop_chat(mut s, mut children, "Stopped.") }
             if id == 0 { s.chat.drawer = false }
@@ -188,7 +223,7 @@ priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std
         }
         .Copy { id, index } => {
             if thread_index(s.chat, id) is .Some(k) && index < s.chat.threads[k].turns.len() {
-                let value = s.chat.threads[k].turns[index].answer.clone()
+                let value = s.chat.threads[k].turns[index].turn.answer.clone()
                 copy_value(mut s, value)
             }
         }

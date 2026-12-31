@@ -73,7 +73,10 @@ priv fn cell(s: State, i: u64, mut v: ui.View<Msg>) {
             }
             v.text("kind", "  [$id]", small)
             v.space()
-            if item.kind == .Code { action(mut v, "inspect", "Inspect", .Inspect(i)) }
+            if item.kind == .Code {
+                action(mut v, "explain", "Explain code", .Chat(.Explain { id, error: false }))
+                action(mut v, "inspect", "Inspect", .Inspect(i))
+            }
             if item.kind == .Code && s.book.exercise(id) is .Some(original) && original != item.source {
                 action(mut v, "reset", "Reset cell", .Reset(i))
             }
@@ -203,6 +206,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
         }
         if s.org.menu is .Some(menu) { file_menu(menu, mut v) }
         if s.org.doomed is .Some(file) { delete_warning(file, mut v) }
+        if s.panel is .Some(.Sources { id, epoch }) { source_sheet(s, id, epoch, mut v) }
         if s.panel == .Some(.Assistant) { assistant_settings(s, mut v) }
         if s.panel == .Some(.Settings) { settings_panel(s, mut v) }
         if s.panel == .Some(.Logs) { logs_panel(s, mut v) }

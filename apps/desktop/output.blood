@@ -81,6 +81,9 @@ priv fn output_view(s: State, i: u64, out: notebook.Output, small: ui.StyleId, m
         if !(rich is .Plain) {
             action(mut v, "raw", if raw { "Preview" } else { "Raw text" }, .Raw(id))
         }
+        if !out.ok && assistant.shareable(out) {
+            action(mut v, "explain-error", "Explain error", .Chat(.Explain { id, error: true }))
+        }
         if !out.text.is_empty() {
             icon_action(mut v, "copy-output", .Copy, if out.ok { "Copy output" } else { "Copy error" },
                 .Copy { index: i, output: true })
