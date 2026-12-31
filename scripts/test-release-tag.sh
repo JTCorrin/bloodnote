@@ -28,6 +28,21 @@ GITHUB_SHA=$(git rev-parse HEAD)
 [[ -z $(GITHUB_EVENT_NAME=workflow_dispatch bash "$script") ]]
 [[ -z $(GITHUB_REF=refs/heads/topic bash "$script") ]]
 BEFORE=$GITHUB_SHA
+# Unrelated pushes cannot retry a failed release.
+git commit -qm unrelated --allow-empty
+GITHUB_SHA=$(git rev-parse HEAD)
+[[ -z $(bash "$script") ]]
+BEFORE=$GITHUB_SHA
+echo corrected > docs/releases/v0.1.1-beta.12.md
+git commit -qam retry
+GITHUB_SHA=$(git rev-parse HEAD)
+[[ $(bash "$script") == v0.1.1-beta.12 ]]
+[[ -z $(GITHUB_EVENT_NAME=pull_request bash "$script") ]]
+[[ -z $(GITHUB_EVENT_NAME=workflow_dispatch bash "$script") ]]
+# Once a tag exists, neither rerunning this push nor editing notes republishes.
+git tag v0.1.1-beta.12
+[[ -z $(bash "$script") ]]
+BEFORE=$GITHUB_SHA
 echo changed > docs/releases/v0.1.1-beta.12.md
 git commit -qam later
 GITHUB_SHA=$(git rev-parse HEAD)
