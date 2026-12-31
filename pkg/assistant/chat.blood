@@ -1,0 +1,83 @@
+namespace assistant
+
+/// Zero addresses the notebook. All real cell ids are positive.
+@derive(std.Json)
+pub struct Turn {
+    pub question: str
+    pub answer: str
+}
+
+@derive(std.Json)
+pub struct Request {
+    pub provider: str
+    pub model: str
+    pub context: str
+    pub history: Vec<Turn>
+    pub question: str
+}
+
+pub const MAX_INPUT: u64 = 524288
+pub const MAX_OUTPUT: u64 = 32768
+
+priv fn excerpt(value: str, limit: u64) -> str {
+    if value.len() <= limit { return value.clone() }
+    "${value[0..value.floor_char_boundary(limit)]}\n[truncated]"
+}
+
+/// Build context only on Send. Never serialize the notebook, package lock,
+/// editor state, or binary outputs into a provider request.
+pub fn context(book: notebook.Notebook, id: u64) -> Option<str> {
+    let count = if id == 0 { book.cells.len() } else { 1 }
+    let budget = 48000u64 / std.num.max(1, count)
+    let result = if id == 0 { "Notebook\n" } else { "" }
+    for c in book.cells {
+        if id != 0 && c.id != id { continue }
+        if result.len() > 61000 { result.push("[remaining cells omitted]"); break }
+        let kind = if c.kind == .Markdown { "Markdown" } else { "Code" }
+        result.push("\n$kind cell [${c.id}]\n")
+        if c.output is .Some(out) && !out.stale && !out.encoded() && !out.text.is_empty() && !out.text.starts_with("image/svg+xml\n") {
+            let room = std.num.min(budget / 3, 6000)
+            result.push(excerpt(c.source, budget - room))
+            result.push(if out.ok { "\nOutput\n" } else { "\nError\n" })
+            result.push(excerpt(out.text, room))
+        } else { result.push(excerpt(c.source, budget)) }
+        if id != 0 { break }
+    }
+    if result.is_empty() { .None } else { .Some(move result) }
+}
+
+pub fn key_name(provider: str) -> str {
+    match provider {
+        "OpenAI" => "OPENAI_API_KEY"
+        "Anthropic" => "ANTHROPIC_API_KEY"
+        "OpenRouter" => "OPENROUTER_API_KEY"
+        _ => ""
+    }
+}
+
+pub fn valid(provider: str, model: str) -> bool {
+    if provider != "Ollama" && key_name(provider).is_empty() { return false }
+    if model.is_empty() || model.len() > 160 { return false }
+    for i in 0..model.len() {
+        let c = model.byte(i)
+        if !(std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '/' || c == ':') { return false }
+    }
+    true
+}
+
+test "cell scope, whole notebook scope and textual outputs" {
+    let book = notebook.Notebook { title: "not sent" }
+    book.append(.Markdown, "# Notes")
+    book.append(.Code, "thing()")
+    book.cells[1].output = .Some(notebook.Output { ok: false, elapsed_ms: 0, text: "unknown function", preview: "pixels" })
+    let only = context(book, 2) ?? ""
+    assert only.contains("thing()") && only.contains("unknown function") && !only.contains("Notes") && !only.contains("pixels")
+    assert context(book, 9).is_none()
+    book.cells[1].output = .Some(notebook.Output { ok: true, elapsed_ms: 0, text: "image/png;base64\nprivate" })
+    let all = context(book, 0) ?? ""
+    assert all.contains("# Notes") && all.contains("thing()") && !all.contains("private") && !all.contains("not sent")
+    book.edit(1, std.text.repeat("🩸", 30000))
+    assert (context(book, 2) ?? "").contains("[truncated]")
+    assert valid("Ollama", "qwen2.5-coder:7b") && valid("OpenRouter", "openai/gpt-4o-mini")
+    assert !valid("Other", "model") && !valid("OpenAI", " ")
+}

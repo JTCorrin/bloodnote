@@ -28,7 +28,7 @@ PLIST
   cp bloodnote "$bin/"
   mkdir -p "$app/Contents/Resources"
   cp -R playground toolchain "$app/Contents/Resources/"
-  cp "$GITHUB_WORKSPACE/scripts/update.sh" "$app/Contents/Resources/"
+  cp "$GITHUB_WORKSPACE/scripts/update.sh" "$GITHUB_WORKSPACE/scripts/aiconnect.LICENSE" "$app/Contents/Resources/"
   mkdir Bloodnote.iconset
   render_icon() {
     local source="$GITHUB_WORKSPACE/brand/bloodnote.png"
@@ -47,7 +47,7 @@ PLIST
   bash "$GITHUB_WORKSPACE/scripts/make-dmg.sh" "$app" "$out/$name.dmg"
 else
   mkdir "$name"
-  cp "$GITHUB_WORKSPACE/scripts/update.sh" "$name/"
+  cp "$GITHUB_WORKSPACE/scripts/update.sh" "$GITHUB_WORKSPACE/scripts/aiconnect.LICENSE" "$name/"
   cp "$GITHUB_WORKSPACE/scripts/wgpu-native.LICENSE" "$GITHUB_WORKSPACE/brand/bloodnote.svg" "$name/"
   (cd "$GITHUB_WORKSPACE" && python3 -m zipfile -c "$out/Bloodnote-$version-brand.zip" brand)
   cp -R playground toolchain bloodnote /usr/local/lib/libwgpu_native.so "$name/"

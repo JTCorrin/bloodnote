@@ -1,0 +1,8 @@
+Package {
+    name: "assistant"
+    deps: [
+        Dep { name: "notebook" }
+        Dep { name: "aiconnect", source: .Git { url: "https://github.com/calionauta/aiconnect.blood.git", tag: "v0.7.2" }, caps: [.Env, .Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}
