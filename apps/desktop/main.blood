@@ -229,6 +229,7 @@ priv fn finish(mut s: State, mut jobs: Vec<compiler.Job>, i: u64, move out: note
     let drawing = if ok && out.text.starts_with(SVG) { body_of(out.text) } else { "" }
     if !drawing.is_empty() && s.painter.is_empty() { out.drawing = draw_svg(out.text) }
     s.book.cells[i].output = .Some(move out)
+    invalidate_review(mut s)
     s.dirty = true
     if !drawing.is_empty() && !s.painter.is_empty() {
         note(mut s.journal, "Cell $id: drawing an SVG of ${drawing.len()} bytes")
@@ -517,6 +518,7 @@ priv fn keep_typing(mut s: State, msg: Msg) {
 }
 
 priv fn edited(mut s: State) {
+    invalidate_review(mut s)
     s.inspection = .None
     s.dirty = true
     if s.active.is_none() { s.status = "Edited" }

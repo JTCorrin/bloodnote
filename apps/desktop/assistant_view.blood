@@ -22,10 +22,15 @@ priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
         let model = s.settings.model
         let short = if model.is_empty() { "Agent default" } else if model.len() > 25 { "${model[0..model.floor_char_boundary(24)]}…" } else { model.clone() }
         v.text("provider", "${s.settings.provider}  /  $short", small)
+        let editing = drawer && s.chat.editing && assistant.agent(s.settings.provider)
+        if drawer && s.chat.review.is_none() {
+            if assistant.agent(s.settings.provider) { mode_row(s, mut v) }
+            if s.chat.undo.is_some() && s.reply.is_none() { action(mut v, "undo", "Undo assistant edits", .Chat(.Undo)) }
+        }
         let notice = if assistant.agent(s.settings.provider) { "Send shares $scope, text output and chat with ${s.settings.provider}. The agent may use cloud services and its own tools." }
             else { "Send shares $scope, current text output and recent chat." }
         v.text_box("notice", notice, .Fill, .Hug, small)
-        if !t.error.is_empty() { v.text("error", t.error, accent) }
+        if !t.error.is_empty() { v.text_box("error", t.error, .Fill, .Hug, accent) }
         if drawer || asking || !t.turns.is_empty() {
             let height = if drawer { ui.Sizing.Fill } else { ui.Sizing.Fixed(194.0) }
             v.scroll("history-${t.epoch}", ui.Box { h: height }) { mut v =>
@@ -35,7 +40,7 @@ priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
                         v.text_box("stream", if job.partial.is_empty() { "Waiting for a reply…" } else { job.partial.clone() }, .Fill, .Hug, body)
                     }
                     if drawer && !asking && t.turns.is_empty() {
-                        v.text("intro", "Ask about the notebook, its definitions or a compiler error. Chats stay in this tab.", body)
+                        v.text("intro", if editing { "Describe the changes to propose. You can review each one before applying it." } else { "Ask about the notebook, its definitions or a compiler error. Chats stay in this tab." }, body)
                     }
                     for j in 0..t.turns.len() {
                         let i = t.turns.len() - 1 - j
@@ -57,13 +62,14 @@ priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
                 }
             }
         }
+        if drawer && s.chat.review is .Some(review) { review_bar(review, mut v); return }
         v.row("compose", ui.Box { gap: 6.0, align: .Center }) { mut v =>
             if asking {
                 v.text("working", "Responding…", small)
                 v.space()
                 action(mut v, "stop", "Stop", .Chat(.Stop))
             } else {
-                v.field("question-${t.epoch}", "Ask about $scope", t.draft, ui.FieldSpec {}) { move value =>
+                v.field("question-${t.epoch}", if editing { "Describe the changes" } else { "Ask about $scope" }, t.draft, ui.FieldSpec {}) { move value =>
                     .Chat(.Draft { id, value: move value })
                 }
                 if s.reply.is_none() && s.connection.operation.is_empty() {

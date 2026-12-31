@@ -39,6 +39,7 @@ priv fn install(mut s: State, move next: dependencies.Packages) needs { std.sys.
     s.deps = PackagePanel {}
     if changed {
         s.book.set_packages(move next)
+        invalidate_review(mut s)
         s.dirty = true
         s.inspection = .None
         s.generation += 1

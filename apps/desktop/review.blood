@@ -1,0 +1,145 @@
+namespace desktop
+
+/// Proposals and undo belong to the tab, never to the saved notebook.
+priv struct Review {
+    changes: Vec<assistant.Change>
+    skipped: Set<u64> = Set.new()
+    before: Vec<str> = []
+    valid: bool = false
+}
+
+priv struct UndoReview {
+    book: notebook.Notebook
+    buffers: Vec<editor.Buffer>
+    selected: u64
+}
+
+/// Recompute the left side of each diff only when the selection changes.
+/// A later change may target a cell inserted or updated earlier in the turn.
+priv fn preview_selection(book: notebook.Notebook, mut review: Review) {
+    let next = book.clone()
+    review.before = []
+    review.valid = review.skipped.len() < review.changes.len()
+    for i in 0..review.changes.len() {
+        let c = review.changes[i]
+        let old = ""
+        if c.action != "insert" && assistant.locate(next, c.id) is .Some(at) {
+            old = next.cells[at].source.clone()
+        }
+        review.before.push(move old)
+        if review.skipped.contains(i) {
+            if c.action == "insert" { next.next_id += 1 }
+        } else if !assistant.stage(mut next, c) { review.valid = false }
+    }
+    if !next.valid() { review.valid = false }
+}
+
+priv fn toggle_change(mut s: State, i: u64) {
+    let .Some(review) = s.chat.review.take() else { return }
+    if i < review.changes.len() {
+        if !review.skipped.insert(i) { let _ = review.skipped.remove(i) }
+        preview_selection(s.book, mut review)
+    }
+    s.chat.review = .Some(move review)
+}
+
+priv fn review_message(mut s: State, message: str) {
+    if thread_index(s.chat, 0) is .Some(k) { s.chat.threads[k].error = message.clone() }
+}
+
+priv fn invalidate_review(mut s: State) {
+    s.chat.revision += 1
+    s.chat.undo = .None
+    if s.chat.review.take().is_some() { review_message(mut s, "Notebook changed. Request fresh edits.") }
+}
+
+priv fn remove_edits(dir: str) needs { std.sys.Fs } {
+    if !dir.is_empty() { std.sys.Fs.remove_tree(dir) ?? () }
+}
+
+/// Only a successful exit can offer a review. Clear and Stop also call this
+/// with completed=false, even if the agent has already written changes.
+priv fn finish_chat(mut s: State, error: str, completed: bool) needs { std.sys.Fs } {
+    let message = error.clone()
+    if s.reply is .Some(job) && !job.edit_dir.is_empty() {
+        if completed && error.is_empty() && job.id == 0 && job.generation == s.generation {
+            if job.revision != s.chat.revision { message = "Notebook changed. Request fresh edits." }
+            else if assistant.read_changes(job.edit_dir) is .Some(changes) {
+                if !changes.is_empty() {
+                    let review = Review { changes: changes.clone() }
+                    preview_selection(s.book, mut review)
+                    if review.valid { s.chat.review = .Some(move review) }
+                    else { message = "Invalid proposals. Nothing applied." }
+                } else { message = "No notebook changes were proposed." }
+            } else { message = "Could not read proposals. Nothing applied." }
+        }
+        remove_edits(job.edit_dir)
+    }
+    end_chat(mut s, message)
+}
+
+priv fn ready_for_review(mut s: State) -> bool needs { std.sys.Fs } {
+    if !s.chat.drawer || s.reply.is_some() || s.active.is_some() || s.confirm.is_some() ||
+        s.play.live != 0 || !s.deps.resolving.is_empty() {
+        review_message(mut s, "Finish the current task or stop the live preview first.")
+        return false
+    }
+    if !safe_to_save(mut s) {
+        review_message(mut s, "Check the file on disk before applying edits. Refresh to reload.")
+        return false
+    }
+    true
+}
+
+priv fn changed_by_review(mut s: State) {
+    s.trusted = false
+    s.focused = 0
+    s.generation += 1
+    s.window = .None
+    s.reveal = .None
+    s.match_index = 0
+    s.chat.review = .None
+    review_message(mut s, "")
+    edited(mut s)
+}
+
+priv fn accept_changes(mut s: State) needs { std.sys.Fs } {
+    if s.chat.review.is_none() || !ready_for_review(mut s) { return }
+    let .Some(review) = s.chat.review else { return }
+    if !review.valid { return }
+    let next = assistant.candidate(s.book, review.changes, review.skipped) ?? { return }
+    let count = review.changes.len() - review.skipped.len()
+    let selected = s.selected
+    let previous = std.mem.replace(mut s.book, move next)
+    let removed: Vec<editor.Buffer> = []
+    let i = s.buffers.len()
+    while i > 0 {
+        i -= 1
+        let id = s.buffers[i].id
+        if index_of_cell(s, id) is .Some(at) && s.book.cells[at].source == s.buffers[i].doc.text() { continue }
+        if (try s.buffers.swap_remove(i)) is .Ok(buffer) { removed.push(buffer.clone()) }
+    }
+    s.selected = if selected < previous.cells.len() { index_of_cell(s, previous.cells[selected].id) ?? 0 } else { 0 }
+    changed_by_review(mut s)
+    s.chat.undo = .Some(UndoReview { book: move previous, buffers: move removed, selected })
+    s.status = "Applied $count changes"
+}
+
+priv fn undo_changes(mut s: State) needs { std.sys.Fs } {
+    if s.chat.review.is_some() || s.chat.undo.is_none() || !ready_for_review(mut s) { return }
+    let .Some(undo) = s.chat.undo.take() else { return }
+    // Never reassign an ID that may already have a cell chat.
+    undo.book.next_id = s.book.next_id
+    let i = s.buffers.len()
+    while i > 0 {
+        i -= 1
+        if assistant.locate(undo.book, s.buffers[i].id) is .Some(at) &&
+            undo.book.cells[at].source == s.buffers[i].doc.text() { continue }
+        let _ = s.buffers.swap_remove(i) ?? { continue }
+    }
+    for buffer in undo.buffers { s.buffers.push(buffer.clone()) }
+    s.book = move undo.book
+    s.selected = undo.selected
+    changed_by_review(mut s)
+    s.status = "Undid assistant edits"
+}

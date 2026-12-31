@@ -96,6 +96,7 @@ priv fn poll_preview(mut s: State, mut jobs: Vec<compiler.Job>) -> bool
     if s.book.cells[i].output is .Some(previous) && out.ok && previous.ok
         && previous.canvas == out.canvas && previous.preview == out.preview && previous.text == out.text { return false }
     s.book.cells[i].output = .Some(move out)
+    invalidate_review(mut s)
     s.dirty = true
     s.deadline = std.perf.now_ns() + 400000000
     true

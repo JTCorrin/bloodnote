@@ -218,3 +218,125 @@ test "connection failures discard the raw response and never turn into chat answ
     finish_connection(mut c, 0)
     assert c.failed && c.models.is_empty()
 }
+
+priv fn offer_review(mut s: State) {
+    open_chat(mut s, 0)
+    let r = Review { changes: [
+        assistant.Change { action: "insert", id: 5, after_id: 1, kind: "markdown", source: "Try it" }
+        assistant.Change { action: "move", id: 4, after_id: 5 }
+        assistant.Change { action: "update", id: 3, source: "double(17)" }
+    ] }
+    preview_selection(s.book, mut r)
+    s.chat.review = .Some(move r)
+}
+
+test "Edit is confined to the ACP drawer and offers review controls instead of a composer" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        open_chat(mut s, 0)
+        open_chat(mut s, 1)
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        let drawer = ui.key("app").child("window").child("chat-0-0")
+        let mode = drawer.child("mode").child("edit")
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(mode).is_none() && !s.chat.editing
+        s.settings.provider = "OpenCode"
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(scroll_key().child("cells").child("chat-0-1").child("mode")).is_none()
+        click(mut scene, mut s, mode)
+        assert s.messages[s.messages.len()-1] is .Chat(.Mode(true))
+        offer_review(mut s)
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(drawer.child("compose")).is_none()
+        let actions = drawer.child("review").child("actions")
+        click(mut scene, mut s, actions.child("accept"))
+        assert s.messages[s.messages.len()-1] is .Chat(.Accept)
+        let list = ui.key("app").child("window").child("work").child("review").child("changes")
+        assert scene.rect_of(list.child("change-2").child("removed")).is_some()
+        assert scene.rect_of(list.child("change-2").child("added")).is_some()
+        click(mut scene, mut s, list.child("change-0").child("head").child("toggle"))
+        assert s.messages[s.messages.len()-1] is .Chat(.ToggleChange(0))
+        toggle_change(mut s, 0)
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(actions.child("accept")).is_none()
+        click(mut scene, mut s, actions.child("reject"))
+        assert s.messages[s.messages.len()-1] is .Chat(.Reject)
+    }
+}
+
+test "review rejects broken selections, applies a subset and undoes the batch including output and buffers" {
+    provide { std.sys.Host } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: ".", trusted: true }
+        s.book.cells[2].output = .Some(notebook.Output { ok: true, elapsed_ms: 1, text: "42" })
+        let _ = select_cell(mut s, 2)
+        offer_review(mut s)
+        toggle_change(mut s, 0)
+        accept_changes(mut s)
+        assert !s.dirty && s.chat.review is .Some(r) && !r.valid
+        toggle_change(mut s, 0)
+        toggle_change(mut s, 1)
+        accept_changes(mut s)
+        assert s.book.cells.len() == 5 && s.book.cells[1].id == 5 && s.book.cells[3].source == "double(17)"
+        assert s.book.cells[3].output is .Some(out) && out.stale && s.buffers.is_empty()
+        assert s.dirty && !s.trusted && s.chat.review.is_none() && s.chat.undo.is_some()
+        let _ = select_cell(mut s, 3)
+        undo_changes(mut s)
+        assert s.book.cells.len() == 4 && s.book.cells[2].source == "double(21)" && s.book.next_id == 6
+        assert s.book.cells[2].output is .Some(out) && !out.stale
+        assert s.buffers.len() == 1 && s.buffers[0].doc.text() == "double(21)"
+        assert s.chat.undo.is_none() && !s.trusted && s.selected == 2
+    }
+}
+
+test "edits on disk, active runs and newer local edits protect against stale apply and undo" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("review")?
+        defer dir.close_quiet()
+        let s = State { book: notebook.starter(), folder: dir.path().clone(), file: "demo.bnotes", scratch: "." }
+        let path = std.path.join(s.folder, s.file)
+        s.revision = .Some(storage.save_version(path, s.book)?)
+        offer_review(mut s)
+        s.active = .Some(0)
+        accept_changes(mut s)
+        assert !s.dirty && s.chat.review.is_some()
+        s.active = .None
+        let external = s.book.clone()
+        external.edit(1, "other program")
+        storage.save(path, external)?
+        accept_changes(mut s)
+        assert !s.dirty && s.chat.review.is_some() && s.book.cells.len() == 4
+        s.revision = .None
+        accept_changes(mut s)
+        assert s.chat.undo.is_some()
+        s.book.edit(0, "my latest edit")
+        edited(mut s)
+        undo_changes(mut s)
+        assert s.chat.undo.is_none() && s.book.cells[0].source == "my latest edit"
+    }
+}
+
+test "only a completed edit against the same revision can open review and every exit cleans up" {
+    provide { std.sys.Host } {
+        let root = std.r#test.TempDir.with_prefix("review")?
+        defer root.close_quiet()
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        open_chat(mut s, 0)
+        for i in 0..4 {
+            let dir = assistant.prepare_edits(root.path(), s.book) ?? { assert false; return }
+            let data = std.bytes.of_str(r#"[{"action":"delete","id":2}]"#)
+            std.sys.Fs.write_atomic(std.path.join(dir, "changes.json"), data.view_of())?
+            s.reply = .Some(ReplyJob { id: 0, generation: 0, revision: s.chat.revision, request: [], started: 0, partial: "reply", edit_dir: dir.clone() })
+            if i == 2 { edited(mut s) }
+            finish_chat(mut s, if i == 1 { "error" } else { "" }, i != 0)
+            assert !std.sys.Fs.exists(dir)? && s.book.cells.len() == 4
+            assert s.chat.review.is_some() == (i == 3)
+        }
+        edited(mut s)
+        assert s.chat.review.is_none()
+    }
+}

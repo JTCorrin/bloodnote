@@ -1,0 +1,104 @@
+namespace desktop
+
+priv fn mode_row(s: State, mut v: ui.View<Msg>) {
+    let bright = v.style(text(13.0, ui.FACE_SEMIBOLD, grey(247)))
+    let soft = v.style(text(12.0, ui.FACE_REGULAR, grey(182)))
+    v.row("mode", ui.Box { align: .Center, gap: 9.0 }) { mut v =>
+        if s.chat.editing {
+            if s.reply.is_none() { action(mut v, "ask", "Ask", .Chat(.Mode(false))) }
+            v.text("active", "Edit", bright)
+            v.text("note", "Review before applying", soft)
+        } else {
+            v.text("active", "Ask", bright)
+            if s.reply.is_none() { action(mut v, "edit", "Edit", .Chat(.Mode(true))) }
+            v.text("note", "Read only", soft)
+        }
+    }
+}
+
+priv fn review_bar(review: Review, mut v: ui.View<Msg>) {
+    let total = review.changes.len()
+    let selected = total - review.skipped.len()
+    let small = v.style(text(13.0, ui.FACE_SEMIBOLD, grey(226)))
+    v.col("review", ui.Box { gap: 8.0 }) { mut v =>
+        v.text("count", "$selected of $total changes selected", small)
+        if !review.valid && selected != 0 {
+            v.text_box("dependency", "This selection depends on a skipped change. Include it or skip the dependent edit.", .Fill, .Hug, small)
+        }
+        v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            if review.valid {
+                let accept = v.style(ui.Style { bg: .Some(ui.Color.srgb(187, 32, 45, 1.0)), radius: 4.0,
+                    pad: ui.Insets.xy(12.0, 7.0), ..text(13.0, ui.FACE_SEMIBOLD, grey(255)) })
+                v.button_styled("accept", if selected == total { "Accept all" } else { "Apply selected" }, accept, .Chat(.Accept))
+            }
+            action(mut v, "reject", "Reject all", .Chat(.Reject))
+        }
+    }
+}
+
+priv fn change_title(c: assistant.Change) -> str {
+    let place = if c.after_id == 0 { "at the start" } else { "after [${c.after_id}]" }
+    let id = "[${c.id}]"
+    match c.action {
+        "insert" => "Insert ${c.kind} $id $place"
+        "delete" => "Delete cell $id"
+        "move" => "Move cell $id $place"
+        _ => "Update cell $id"
+    }
+}
+
+/// Keep common lines neutral. Render raw source, including Markdown, as inert
+/// text. The user can see the exact content even when it contains links.
+priv fn diff_view(old: str, c: assistant.Change, mut v: ui.View<Msg>) {
+    let before = old.split("\n")
+    let after = c.source.split("\n")
+    let first = 0u64
+    let tail = 0u64
+    let limit = if c.action == "update" { std.num.min(before.len(), after.len()) } else { 0u64 }
+    while first < limit && before[first] == after[first] { first += 1 }
+    while first + tail < limit && before[before.len()-1-tail] == after[after.len()-1-tail] { tail += 1 }
+    let neutral = v.style(text(13.0, ui.FACE_MONO, grey(184)))
+    let minus = v.style(text(13.0, ui.FACE_MONO, ui.Color.srgb(255, 131, 135, 1.0)))
+    let plus = v.style(text(13.0, ui.FACE_MONO, ui.Color.srgb(131, 221, 175, 1.0)))
+    let lines = ""
+    for i in 0..first { lines.push("  ${before[i]}\n") }
+    if !lines.is_empty() { v.text_box("prefix", lines, .Fill, .Hug, neutral) }
+    if c.action != "insert" {
+        lines = ""
+        for i in first..(before.len()-tail) { lines.push("− ${before[i]}\n") }
+        if !lines.is_empty() { v.text_box("removed", lines, .Fill, .Hug, minus) }
+    }
+    if c.action != "delete" {
+        lines = ""
+        for i in first..(after.len()-tail) { lines.push("+ ${after[i]}\n") }
+        if !lines.is_empty() { v.text_box("added", lines, .Fill, .Hug, plus) }
+    }
+    lines = ""
+    for i in (after.len()-tail)..after.len() { lines.push("  ${after[i]}\n") }
+    if !lines.is_empty() { v.text_box("suffix", lines, .Fill, .Hug, neutral) }
+}
+
+priv fn review_view(review: Review, mut v: ui.View<Msg>) {
+    let heading = v.style(text(16.0, ui.FACE_SEMIBOLD, grey(246)))
+    let label = v.style(text(14.0, ui.FACE_SEMIBOLD, grey(221)))
+    let muted = v.style(text(13.0, ui.FACE_REGULAR, grey(160)))
+    let frame = panel_style(mut v, 14.0)
+    v.scroll("review", ui.Box { h: .Fill }) { mut v =>
+        v.col("changes", ui.Box { gap: 12.0 }) { mut v =>
+            v.text("title", "Review notebook changes", heading)
+            v.text("help", "Nothing has been applied or run. Skip any changes you want to leave out.", muted)
+            for i in 0..review.changes.len() {
+                let c = review.changes[i]
+                let skipped = review.skipped.contains(i)
+                v.col("change-$i", ui.Box { style: frame, gap: 5.0 }) { mut v =>
+                    v.row("head", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                        v.text("title", change_title(c), if skipped { muted } else { label })
+                        v.space()
+                        action(mut v, "toggle", if skipped { "Include" } else { "Skip" }, .Chat(.ToggleChange(i)))
+                    }
+                    if !skipped && c.action != "move" { diff_view(review.before[i], c, mut v) }
+                }
+            }
+        }
+    }
+}

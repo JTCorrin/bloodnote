@@ -132,7 +132,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                     let accent = v.style(ui.Style { bg: .Some(ui.Color.srgb(192, 34, 45, 1.0)), radius: 4.0,
                         pad: ui.Insets.xy(14.0, 7.0), ..text(13.0, ui.FACE_SEMIBOLD, grey(255)) })
                     if s.active.is_some() { v.button_styled("stop", "Stop", accent, .Cancel) }
-                    else { icon_action(mut v, "all", .RunAll, "Run all", .All) }
+                    else if !s.chat.drawer || s.chat.review.is_none() { icon_action(mut v, "all", .RunAll, "Run all", .All) }
                 }
                 if s.org.panel is .Some(panel) { organizer_panel(s, panel, mut v) }
                 if s.finding { find_panel(s, mut v) }
@@ -160,26 +160,30 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                         action(mut v, "no", "Cancel", .Dismiss)
                     }
                 }
-                v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
-                    v.col("cells", ui.Box { gap: 4.0 }) { mut v =>
-                        if s.book.cells.is_empty() { insert_bar(0, 0, mut v) }
-                        for i in 0..s.book.cells.len() {
-                            cell(s, i, mut v)
-                            v.on_input { move ev =>
-                                match ev.kind {
-                                    .Down { button: .Left, .. } => .Send(.Select(i))
-                                    _ => .Pass
+                if s.chat.drawer && s.chat.review is .Some(review) {
+                    review_view(review, mut v)
+                } else {
+                    v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
+                        v.col("cells", ui.Box { gap: 4.0 }) { mut v =>
+                            if s.book.cells.is_empty() { insert_bar(0, 0, mut v) }
+                            for i in 0..s.book.cells.len() {
+                                cell(s, i, mut v)
+                                v.on_input { move ev =>
+                                    match ev.kind {
+                                        .Down { button: .Left, .. } => .Send(.Select(i))
+                                        _ => .Pass
+                                    }
                                 }
-                            }
-                            if s.selected == i {
-                                insert_bar(i + 1, s.book.cells[i].id, mut v)
-                            } else if i + 1 < s.book.cells.len() {
-                                // Keep pointer targets still as selection moves between cells.
-                                v.spacer("gap-$i", .Fill, .Fixed(25.0))
-                            }
-                            let id = s.book.cells[i].id
-                            if thread_index(s.chat, id) is .Some(k) && s.chat.threads[k].open {
-                                chat_panel(s, s.chat.threads[k], false, mut v)
+                                if s.selected == i {
+                                    insert_bar(i + 1, s.book.cells[i].id, mut v)
+                                } else if i + 1 < s.book.cells.len() {
+                                    // Keep pointer targets still as selection moves between cells.
+                                    v.spacer("gap-$i", .Fill, .Fixed(25.0))
+                                }
+                                let id = s.book.cells[i].id
+                                if thread_index(s.chat, id) is .Some(k) && s.chat.threads[k].open {
+                                    chat_panel(s, s.chat.threads[k], false, mut v)
+                                }
                             }
                         }
                     }

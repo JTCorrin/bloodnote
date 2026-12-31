@@ -327,7 +327,7 @@ One request can run alongside a compiler job. The host checks the active noteboo
 generation and cell ID before accepting a reply. Stop, tab switches, reloads and
 deleting the source cell abort the worker. The UI displays only answer text,
 renders completed Markdown without activating links, and keeps the original text
-available for copying. Responses cannot invoke notebook actions.
+available for copying. The app never interprets response text as commands.
 
 ### Following an explanation
 
@@ -357,7 +357,7 @@ keychain integration is enabled. Ollama uses the fixed loopback endpoint.
 `pkg/assistant/acp.blood` maps each provider to an executable and fixed arguments.
 The worker starts a fresh process in a private temporary directory and exchanges
 ACP v1 JSON-RPC messages over pipes. Each request initializes the agent and opens
-an empty session. A test ends there and returns only model IDs. A chat may set
+a fresh session. A test ends there and returns only model IDs. A chat may set
 a model via config options or the older session model API, then sends one text
 prompt including the scoped context, sources and recent history.
 
@@ -372,3 +372,29 @@ The packaged test uses disposable agent executables on PATH to verify the
 handshake, discovery, prompt, model selection, streaming and refusal paths
 without provider accounts. Test connection verifies session setup, not whether
 the provider permits inference with the selected model.
+
+### Following an Edit turn
+
+1. The desktop controller in `apps/desktop/assistant.blood` defaults each tab
+   to Ask. Only an explicit Edit send from the ACP notebook drawer writes a
+   private snapshot. It includes stable IDs, kinds, sources and up to 4 KiB
+   of fresh text output per cell. The entire snapshot must fit in 2 MiB.
+2. The worker advertises one stdio MCP server during
+   [ACP session setup](https://agentclientprotocol.com/protocol/v1/session-setup).
+   It launches the same Bloodnote binary with `--notebook-mcp` and the turn
+   directory. Ask and provider tests advertise an empty server list.
+3. `pkg/assistant/tools.blood` maps five typed calls to a working copy.
+   `read_cell` sees staged changes. The other tools append validated changes
+   to an atomic JSON file in that directory. There is no tool for executing
+   code, editing dependencies, opening paths or setting outputs. One turn
+   allows 32 changes, 32 KiB per replacement and 256 KiB of proposals.
+4. On success `apps/desktop/review.blood` replays the proposals against the
+   open notebook. An interrupted or superseded turn discards its staging
+   files. The view renders raw source. Skipping an insertion reserves its
+   ID, so a later operation cannot silently target a different cell.
+5. On approval the controller checks for local and external changes, replays
+   the selection with `pkg/assistant/changes.blood` and swaps the candidate
+   into the tab once. Normal notebook methods invalidate affected outputs.
+   Autosave follows the usual path. Execution trust resets. The previous
+   book and displaced editor buffers support one grouped undo until the
+   next mutation. The ID counter stays monotonic across undo.

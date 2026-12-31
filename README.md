@@ -157,6 +157,26 @@ The last twelve exchanges stay in memory per thread until you clear it, reload t
 notebook from disk, close its tab or quit. Switching tabs stops the current reply.
 Clearing a chat in Bloodnote does not delete the agent’s own records.
 
+### Review edits from an agent
+
+In the notebook **Assistant** drawer, **Ask** is the default. Choose **Edit**
+with an ACP agent that supports MCP tools. Try “Add a Markdown explanation above
+the function and change the example to call it with 14.” Press **Send**.
+
+* Review each proposal in the notebook area. Red lines are removed, green lines
+  are added. The numbers in brackets identify cells even after a move.
+* Use **Skip** or **Include** to change the selection. If a move needs a skipped
+  insertion, include the insertion or skip the move too.
+* Choose **Accept all**, **Apply selected** or **Reject all**. Applied changes
+  autosave together. **Undo assistant edits** restores the last batch until the
+  next notebook change, including a new result. Running still requires your approval.
+
+Edit gives the agent a temporary snapshot of the notebook and tools to read,
+insert, update, move and delete cells in that copy. Bloodnote never runs code
+from the agent. If the agent only replies in text, there is nothing to apply.
+Inline chats and Ollama always use Ask. **Clear** discards pending proposals
+and returns the drawer to Ask. Closing the drawer hides a pending review.
+
 ## Use a package in a notebook
 
 1. Open **Packages** in the toolbar. Click in the manifest editor and paste the line below.
