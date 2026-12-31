@@ -102,22 +102,33 @@ priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
             }
         }
         if drawer && s.chat.review is .Some(review) { review_bar(review, mut v); return }
-        v.row("compose", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-            if asking {
-                let status = if s.reply is .Some(work) && work.task.limit > 0 { agent_status(work.task) } else { "Responding…" }
-                v.text("working", status, small)
-                v.space()
-                action(mut v, "stop", "Stop", .Chat(.Stop))
-            } else {
-                v.field("question-${t.epoch}", if agent_mode { "Describe the task" } else if editing { "Describe the changes" } else { "Ask about $scope" }, t.draft, ui.FieldSpec {}) { move value =>
-                    .Chat(.Draft { id, value: move value })
+        if drawer && !asking {
+            v.col("compose", ui.Box { gap: 7.0 }) { mut v =>
+                let placeholder = if agent_mode { "Describe the task" } else if editing { "Describe the changes" } else { "Ask about the notebook" }
+                drawer_composer(s, t, placeholder, mut v)
+                v.row("actions", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    let hint = if std.os.macos() { "⌘ Enter to send" } else { "Ctrl Enter to send" }
+                    v.text("hint", if t.draft.len() > 8192 { "Over 8 KiB" } else { hint }, small)
+                    v.space()
+                    send_button(s, 0, if agent_mode { "Start agent" } else if editing { "Send edit" } else { "Ask" }, mut v)
                 }
-                if s.reply.is_none() && s.connection.operation.is_empty() {
-                    v.on_key(.Enter, ui.Mods {}, .Chat(.Send(id)))
-                    let send = v.style(ui.Style { bg: .Some(ui.Color.srgb(187, 32, 45, 1.0)), radius: 4.0,
-                        pad: ui.Insets.xy(12.0, 7.0), ..text(13.0, ui.FACE_SEMIBOLD, grey(255)) })
-                    v.button_styled("send", if agent_mode { "Start agent" } else if editing { "Send edit" } else if drawer && assistant.agent(s.settings.provider) { "Ask" } else { "Send" }, send, .Chat(.Send(id)))
-                } else { v.text("busy", "Chat busy", small) }
+            }
+        } else {
+            v.row("compose", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                if asking {
+                    let status = if s.reply is .Some(work) && work.task.limit > 0 { agent_status(work.task) } else { "Responding…" }
+                    v.text("working", status, small)
+                    v.space()
+                    action(mut v, "stop", "Stop", .Chat(.Stop))
+                } else {
+                    v.field("question-${t.epoch}", "Ask about $scope", t.draft, ui.FieldSpec {}) { move value =>
+                        .Chat(.Draft { id, value: move value })
+                    }
+                    if s.reply.is_none() && s.connection.operation.is_empty() {
+                        v.on_key(.Enter, ui.Mods {}, .Chat(.Send(id)))
+                    }
+                    send_button(s, id, "Send", mut v)
+                }
             }
         }
     }

@@ -105,7 +105,9 @@ unsupported URL schemes inactive.
 Select **+ Assistant** below a code or Markdown cell to ask about that cell.
 Choose **Assistant** in the toolbar for a separate conversation about the notebook.
 Try asking “Why does this expression return 42?” or “Which functions are shared
-between these cells?” Press Enter or **Send**. Use **Stop** to interrupt a reply,
+between these cells?” In the drawer, Enter adds a line. Ctrl+Enter on Linux
+or Cmd+Enter on macOS sends the prompt. Inline chats still send with Enter.
+Use **Stop** to interrupt a reply,
 **Close** to hide the conversation or **Clear** to forget it.
 
 Use **Explain code** on a code cell or **Explain error** beside a failed run.
@@ -187,6 +189,34 @@ stay visible in the drawer and are excluded from the new Edit request.
 If no changes arrive, the drawer reports whether the agent connected to
 the MCP tools or asked for an ACP permission that Bloodnote declined.
 **Test connection** checks the agent session and model list only.
+
+### Run and debug with Agent
+
+Choose **Agent** in the notebook drawer with an ACP provider. Try “Check the
+last example. Fix the mistake, run the corrected cell and explain the result.”
+Click **Limit** to choose 3, 6 (default) or 12 checks and runs per task.
+Press **Start agent**. A batch can include up to eight code cells and stops
+at the first failure. The overall task timeout is ten minutes.
+
+**Review before running.** The permission screen shows exactly what Blood
+will compile, including earlier shared definitions. A check asks the compiler
+to validate the source. A run can execute native code with your account’s
+permissions. The agent receives text results and diagnostics, up to 8 KiB per
+cell. Never run untrusted code. A scratch directory does not isolate your
+files or network. Rejecting changes or restoring a notebook cannot undo
+external effects.
+
+* **Allow once** authorizes just the displayed request.
+* **Allow for session** allows future checks and runs in this notebook,
+  including new code from the agent. Use **Revoke** to require approval again.
+  Stop, closing the drawer, changing tabs, switching modes or changing provider
+  also end session access.
+* **Cancel** or **Stop** interrupts the agent and its current compiler job.
+
+Use **Show results** on the reply to inspect the attempts. Approve the final
+changes in the usual review. Text results can accompany accepted cells when
+the generated code still matches what ran. Runs with no proposals leave the
+notebook unchanged. Restore packages and run live UI previews manually.
 
 ### Start an edit from a cell
 

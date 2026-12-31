@@ -3,6 +3,7 @@ namespace desktop
 /// Session state lives with the tab. A running process belongs to the window
 /// and is cancelled on generation changes, even when two books share IDs.
 priv struct Chat {
+    composer: Composer = Composer {}
     threads: Vec<Thread> = []
     drawer: bool = false
     editing: bool = false
@@ -51,6 +52,7 @@ priv struct ReplyJob {
 }
 
 priv enum ChatAction {
+    Compose { ev: ui.InputEvent, advance: f32, width: u64, height: u64 },
     Details { epoch: u64 }, AgentMode, Limit, Revoke, Approve { nonce: u64, session: bool },
     Propose { id: u64, epoch: Option<u64> }, Detach,
     RetryEdit { epoch: u64 }, Mode { edit: bool }, ToggleChange { index: u64 }, Accept, Reject, Undo,
@@ -206,7 +208,7 @@ priv fn end_chat(mut s: State, error: str) {
     let k = thread_index(s.chat, job.id) ?? { return }
     s.chat.threads[k].error = error.clone()
     if job.partial.is_empty() { return }
-    if job.id == 0 { s.chat.target = .None }
+    if job.id == 0 { s.chat.target = .None; s.chat.composer = Composer {} }
     let question = std.mem.replace(mut s.chat.threads[k].draft, "")
     let turn = assistant.Turn { question: move question, answer: move job.partial }
     let epoch = s.chat.threads[k].epoch
@@ -290,6 +292,7 @@ priv fn open_model(mut s: State) {
 priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std.sys.IoChild>)
     needs { std.sys.Process, std.sys.Fs, ui.WindowHost } {
     match move action {
+        .Compose { ev, advance, width, height } => composer_input(mut s, move ev, advance, width, height)
         .Details(epoch) => {
             if thread_index(s.chat, 0) is .Some(k) {
                 for i in 0..s.chat.threads[k].turns.len() {
@@ -336,7 +339,7 @@ priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std
             if thread_index(s.chat, id) is .Some(k) { s.chat.threads[k].open = false }
         }
         .Clear(id) => {
-            if id == 0 { s.chat.granted = false; s.chat.agent_mode = false; s.chat.review = .None; s.chat.editing = false; s.chat.target = .None }
+            if id == 0 { s.chat.composer = Composer {}; s.chat.granted = false; s.chat.agent_mode = false; s.chat.review = .None; s.chat.editing = false; s.chat.target = .None }
             else if s.chat.target is .Some(target) && target.id == id { detach_cell(mut s) }
             if s.reply is .Some(job) && job.id == id { stop_chat(mut s, mut children, "") }
             if thread_index(s.chat, id) is .Some(k) {

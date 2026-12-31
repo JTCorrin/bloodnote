@@ -110,7 +110,7 @@ def desktop():
         time.sleep(0.7)
 
     def send(marker):
-        click(780, 748)
+        click(780, 635)
         subprocess.run(["xdotool", "type", "--delay", "35", question], check=True)
         time.sleep(0.4)
         click(1036, 748)
