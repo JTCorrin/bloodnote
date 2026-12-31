@@ -48,6 +48,7 @@ priv fn reveal_area(s: State, scene: ui.Scene<Msg>, i: u64, r: Reveal) -> Option
     }
     let at = scene.rect_of(r.target)?
     let whole = scene.rect_of(cell_key(s, i))?
+    if at.y >= whole.bottom() { return .Some(at) }
     .Some(ui.Rect { h: whole.bottom() - at.y, ..at })
 }
 

@@ -1,0 +1,212 @@
+namespace desktop
+
+/// Session state lives with the tab. A running process belongs to the window
+/// and is cancelled on generation changes, even when two books share IDs.
+priv struct Chat {
+    threads: Vec<Thread> = []
+    drawer: bool = false
+}
+
+priv struct Thread {
+    id: u64
+    open: bool = true
+    draft: str = ""
+    turns: Vec<assistant.Turn> = []
+    error: str = ""
+    provider: str = ""
+    epoch: u64 = 0
+}
+
+priv struct ReplyJob {
+    id: u64
+    generation: u64
+    started: u64
+    request: Vec<u8>
+    sent: u64 = 0
+    bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    partial: str = ""
+}
+
+priv enum ChatAction {
+    Open { id: u64 }, Hide { id: u64 }, Clear { id: u64 }, Setup { id: u64 },
+    Draft { id: u64, value: str }, Send { id: u64 }, Stop,
+    Provider { name: str }, Model { value: str }, SaveModel,
+    Copy { id: u64, index: u64 }
+}
+
+priv fn thread_index(chat: Chat, id: u64) -> Option<u64> {
+    for k in 0..chat.threads.len() { if chat.threads[k].id == id { return .Some(k) } }
+    .None
+}
+
+priv fn open_chat(mut s: State, id: u64) {
+    if id == 0 { s.play.drawer = 0; s.chat.drawer = true }
+    else if index_of_cell(s, id).is_none() { return }
+    if thread_index(s.chat, id) is .Some(k) { s.chat.threads[k].open = true }
+    else { s.chat.threads.push(Thread { id }) }
+}
+
+priv fn reply_error(code: u8, provider: str) -> str {
+    match code {
+        2 => "Set ${assistant.key_name(provider)} before starting Bloodnote."
+        3 => "Access denied. Check the provider key and model."
+        5 => "Answer truncated. Try a more specific question."
+        6 => "Provider rate limit reached. Try again later."
+        7 => "Context too large. Clear this chat or ask about one cell."
+        _ => if provider == "Ollama" { "Check Ollama on port 11434 and the installed model." }
+            else { "No complete reply. Check your connection and model." }
+    }
+}
+
+priv fn begin_chat(mut s: State, id: u64, mut children: Vec<std.sys.IoChild>) needs { std.sys.Process } {
+    if s.reply.is_some() || !children.is_empty() { return }
+    let k = thread_index(s.chat, id) ?? { return }
+    let q = s.chat.threads[k].draft.trim().clone()
+    if q.is_empty() { return }
+    if q.len() > 8192 { s.chat.threads[k].error = "Question exceeds 8 KiB."; return }
+    if !assistant.valid(s.settings.provider, s.settings.model) {
+        open_model(mut s)
+        s.chat.threads[k].error = "Choose a provider and model first."
+        return
+    }
+    if !s.chat.threads[k].turns.is_empty() && s.chat.threads[k].provider != s.settings.provider {
+        s.chat.threads[k].error = "Clear this chat before sending it to a different provider."
+        return
+    }
+    let context = assistant.context(s.book, id) ?? { return }
+    let history = s.chat.threads[k].turns.clone()
+    while history.len() > 6 { history.drop_front(1) }
+    let data = std.json.encode(assistant.Request { provider: s.settings.provider.clone(), model: s.settings.model.clone(), context: move context, history: move history, question: q.clone() })
+    if data.len() > assistant.MAX_INPUT { s.chat.threads[k].error = "Request too large. Clear the chat or use a shorter question."; return }
+    let cmd = std.sys.command(s.painter)
+    cmd.args = ["--assistant"]
+    if s.settings.provider == "Ollama" { cmd.args.push("--local") }
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stderr = .Null
+    let child = std.sys.spawn_io(cmd, opts) ?? { s.chat.threads[k].error = "Cannot start the assistant."; return }
+    children.push_linear(move child)
+    s.chat.threads[k].provider = s.settings.provider.clone()
+    s.reply = .Some(ReplyJob { id, generation: s.generation, started: std.perf.now_ns(), request: std.bytes.of_str(data) })
+    s.chat.threads[k].error = ""
+}
+
+priv fn end_chat(mut s: State, error: str) {
+    let .Some(job) = std.mem.replace(mut s.reply, .None) else { return }
+    if job.generation != s.generation { return }
+    let k = thread_index(s.chat, job.id) ?? { return }
+    s.chat.threads[k].error = error.clone()
+    if job.partial.is_empty() { return }
+    let question = std.mem.replace(mut s.chat.threads[k].draft, "")
+    s.chat.threads[k].turns.push(assistant.Turn { question: move question, answer: move job.partial })
+    if s.chat.threads[k].turns.len() > 12 { s.chat.threads[k].turns.drop_front(1) }
+    s.chat.threads[k].epoch += 1
+}
+
+priv fn stop_chat(mut s: State, mut children: Vec<std.sys.IoChild>, reason: str) needs { std.sys.Process } {
+    if (try children.pop_linear()) is .Ok(child) { std.sys.IoChild.abort(move child) }
+    end_chat(mut s, reason)
+}
+
+/// Only nonblocking pipe operations run in the event loop. Keep incomplete
+/// UTF-8 bytes between polls so split characters are never displayed as errors.
+priv fn poll_chat(mut s: State, mut children: Vec<std.sys.IoChild>) -> bool needs { std.sys.Process } {
+    let child = children.pop_linear() ?? { return false }
+    let .Some(job) = std.mem.replace(mut s.reply, .None) else { std.sys.IoChild.abort(move child); return false }
+    if job.generation != s.generation || (job.id != 0 && index_of_cell(s, job.id).is_none()) {
+        std.sys.IoChild.abort(move child)
+        return true
+    }
+    let error = ""
+    if std.perf.now_ns() - job.started > 120000000000 { error = "Assistant timed out." }
+    if job.sent < job.request.len() {
+        let data = job.request.view_of()
+        match try child.write_some(data[job.sent..data.len]) {
+            .Ok(n) => job.sent += n
+            .Err(e) => if e.kind != .WouldBlock { error = "Could not send request." }
+        }
+        if job.sent == job.request.len() { child.close_stdin() }
+    }
+    let before = job.bytes.len()
+    let eof = for _ in 0..8 {
+        match try child.read_stdout_within(mut job.bytes, 0) {
+            .Ok(n) => if n == 0 { break true }
+            .Err(e) => {
+                if e.kind != .TimedOut && e.kind != .WouldBlock { error = "Could not read the answer." }
+                break false
+            }
+        }
+    } else { false }
+    let changed = before != job.bytes.len()
+    if job.bytes.len() > assistant.MAX_OUTPUT { error = "Reply too large." }
+    else if changed && (try job.bytes.to_str()) is .Ok(text) { job.partial = move text }
+    let empty = job.partial.is_empty()
+    s.reply = .Some(move job)
+    if !error.is_empty() {
+        std.sys.IoChild.abort(move child)
+        end_chat(mut s, error)
+        return true
+    }
+    if eof && (child.try_wait() ?? .None).is_some() {
+        let result = std.sys.IoChild.wait(move child) ?? .Unknown
+        let status = if result is .Code(n) { n } else { 1u8 }
+        let message = if status == 0 && !empty { "" } else { reply_error(status, s.settings.provider) }
+        end_chat(mut s, message)
+        return true
+    }
+    children.push_linear(move child)
+    changed
+}
+
+priv fn open_model(mut s: State) {
+    s.edit_provider = s.settings.provider.clone()
+    s.edit_model = s.settings.model.clone()
+    s.panel = .Some(.Assistant)
+}
+
+priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std.sys.IoChild>)
+    needs { std.sys.Process, std.sys.Fs, ui.WindowHost } {
+    match move action {
+        .Open(id) => {
+            open_chat(mut s, id)
+            if id != 0 && index_of_cell(s, id) is .Some(i) {
+                let k = thread_index(s.chat, id) ?? { return }
+                let key = scroll_key().child("cells").child("chat-${s.generation}-$id").child("compose").child("question-${s.chat.threads[k].epoch}")
+                aim(mut s, i, key, false)
+            }
+        }
+        .Hide(id) => {
+            if s.reply is .Some(job) && job.id == id { stop_chat(mut s, mut children, "Stopped.") }
+            if id == 0 { s.chat.drawer = false }
+            if thread_index(s.chat, id) is .Some(k) { s.chat.threads[k].open = false }
+        }
+        .Clear(id) => {
+            if s.reply is .Some(job) && job.id == id { stop_chat(mut s, mut children, "") }
+            if thread_index(s.chat, id) is .Some(k) {
+                let epoch = s.chat.threads[k].epoch + 1
+                s.chat.threads[k] = Thread { id, epoch }
+            }
+        }
+        .Copy { id, index } => {
+            if thread_index(s.chat, id) is .Some(k) && index < s.chat.threads[k].turns.len() {
+                let value = s.chat.threads[k].turns[index].answer.clone()
+                copy_value(mut s, value)
+            }
+        }
+        .Draft { id, value } => {
+            if s.reply is .Some(job) && job.id == id { return }
+            if thread_index(s.chat, id) is .Some(k) { s.chat.threads[k].draft = move value }
+        }
+        .Setup(_) => open_model(mut s)
+        .Provider(name) => { s.edit_provider = move name; s.edit_model = "" }
+        .Model(value) => s.edit_model = move value
+        .SaveModel => {
+            if s.reply.is_some() || !assistant.valid(s.edit_provider, s.edit_model.trim()) { return }
+            s.settings.provider = s.edit_provider.clone()
+            s.settings.model = s.edit_model.trim().clone()
+            keep_settings(mut s)
+            s.panel = .None
+        }
+        .Send(id) => begin_chat(mut s, id, mut children)
+        .Stop => stop_chat(mut s, mut children, "Stopped.")
+    }
+}

@@ -1,6 +1,7 @@
 namespace desktop
 
 priv enum Msg {
+    Chat { action: ChatAction },
     Upgrade { action: UpdateAction },
     Packages { action: PackageAction },
     Run { index: u64 }, All, Cancel, Tick, Save, New, Confirm, Dismiss, Export, Raw { id: u64 },
@@ -72,6 +73,10 @@ priv struct State {
     package_count: u64 = 0
     deps: PackagePanel = PackagePanel {}
     play: Playground = Playground {}
+    chat: Chat = Chat {}
+    reply: Option<ReplyJob> = .None
+    edit_provider: str = ""
+    edit_model: str = ""
     updater: Updater = Updater {}
     settings: Settings = Settings {}
     settings_path: str = ""
@@ -352,11 +357,12 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
     match move msg {
         .Packages(action) => { package_action(mut s, move action, mut jobs); return }
         .Tick | .Copy { .. } | .ToggleLessons | .Quit | .Discard | .StayOpen => return
-        .Upgrade(_) | .Organize(_) | .DragFile { .. } | .ClosePreview | .StopPreview | .Play(_) | .StopSound => return
+        .Chat(_) | .Upgrade(_) | .Organize(_) | .DragFile { .. } | .ClosePreview | .StopPreview | .Play(_) | .StopSound => return
         .Expand(id) => {
             if index_of_cell(s, id).is_none() { return }
             if s.play.live != 0 && s.play.live != id { end_preview(mut s, mut jobs) }
             s.show_reference = false
+            s.chat.drawer = false
             s.play.drawer = id
             return
         }
@@ -527,6 +533,8 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Cl
     defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
     let probes = Vec.new_linear<compiler.Job>()
     defer probes.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+    let answers = Vec.new_linear<std.sys.IoChild>()
+    defer answers.drain_with { move child => std.sys.IoChild.abort(move child) }
     let transfers = Vec.new_linear<std.sys.IoChild>()
     defer transfers.drain_with { move child => std.sys.IoChild.abort(move child) }
     let player = Vec.new_linear<std.sys.IoChild>()
@@ -548,7 +556,7 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Cl
     defer runner.close()
     let first = true
     loop {
-        let brisk = !transfers.is_empty() || !s.deps.resolving.is_empty() || s.active.is_some() || s.play.waiting || !probes.is_empty() || !s.types.queue.is_empty()
+        let brisk = !answers.is_empty() || !transfers.is_empty() || !s.deps.resolving.is_empty() || s.active.is_some() || s.play.waiting || !probes.is_empty() || !s.types.queue.is_empty()
         let wait: u64 = if brisk { 22 } else { 200 }
         runner.set_idle_wait_ms(wait)
         at = step(s.journal, held, "drawing the window or waiting for input")
@@ -572,6 +580,7 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Cl
                 drag_file(mut s, mut runner, file, event)
                 continue
             }
+            if msg is .Chat(action) { chat_action(mut s, action.clone(), mut answers); continue }
             if msg is .Upgrade(choice) {
                 if upgrade(mut s, mut transfers, choice) { quit = true; break }
                 continue
@@ -581,6 +590,7 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Cl
             update(mut s, move msg, mut jobs)
             slow(mut s.journal, name, at, SLOW_MS)
         }
+        if poll_chat(mut s, mut answers) { changed = true }
         if poll_upgrade(mut s.updater, mut transfers) { changed = true }
         if poll_player(mut s, mut player) { changed = true }
         at = step(s.journal, held, "reading results")
@@ -688,6 +698,11 @@ priv fn receive(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         cmds.focus(target)
         return
     }
+    if msg is .Chat(.Draft { id, value }) {
+        if thread_index(s.chat, id) is .Some(k) { s.chat.threads[k].draft = value.clone() }
+        return
+    }
+    if msg is .Chat(.Model(value)) { s.edit_model = value.clone(); return }
     keep_typing(mut s, msg)
     s.messages.push(move msg)
 }

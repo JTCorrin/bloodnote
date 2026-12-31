@@ -100,6 +100,40 @@ ordinary text beside a link to edit the Markdown. Code samples and raw output st
 Bloodnote checks notebook links against your library and leaves other file types and
 unsupported URL schemes inactive.
 
+## Ask the assistant
+
+Select **+ Assistant** below a code or Markdown cell to ask about that cell.
+Choose **Assistant** in the toolbar for a separate conversation about the notebook.
+Try asking “Why does this expression return 42?” or “Which functions are shared
+between these cells?” Press Enter or **Send**. Use **Stop** to interrupt a reply,
+**Close** to hide the conversation or **Clear** to forget it.
+
+Choose **Model** in a chat or **Settings → Assistant** to change the app-wide provider
+and model ID. By default Bloodnote uses Ollama on `127.0.0.1:11434`. Start Ollama and
+install `qwen2.5-coder:7b` or select a model you already have.
+
+For cloud models, set the corresponding environment variable before launching the
+Bloodnote executable from that shell. Choose the provider and enter a model ID
+available to your account.
+
+| Provider | Environment variable |
+| --- | --- |
+| OpenAI | `OPENAI_API_KEY` |
+| Anthropic | `ANTHROPIC_API_KEY` |
+| OpenRouter | `OPENROUTER_API_KEY` |
+
+**Never enter keys into a cell or model field.** Notebook programs inherit the app
+environment. Only run trusted code, especially when using cloud credentials. The
+[SDK uses Blood's experimental networking stack](https://github.com/calionauta/aiconnect.blood/blob/v0.7.2/SECURITY.md).
+
+Each send shares your question, up to six earlier exchanges and a fresh, size-limited
+snapshot of the chosen scope with the provider. This includes source, Markdown and
+current text output, including errors. Review them for sensitive content. Binary
+media and package locks are excluded. There is one active request at a time.
+The last twelve exchanges stay in memory per thread until you clear it, reload the
+notebook from disk, close its tab or quit. Switching tabs stops the current reply.
+Chat does not change the notebook or run code.
+
 ## Use a package in a notebook
 
 1. Open **Packages** in the toolbar. Click in the manifest editor and paste the line below.

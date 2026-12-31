@@ -29,11 +29,12 @@ priv fn drop(mut v: ui.View<Msg>, level: u64) {
     }
 }
 
-priv fn insert_bar(at: u64, mut v: ui.View<Msg>) {
+priv fn insert_bar(at: u64, id: u64, mut v: ui.View<Msg>) {
     v.row("insert-$at", ui.Box { h: .Fixed(25.0), align: .Center, gap: 6.0 }) { mut v =>
         v.space()
         action(mut v, "code", "+ Code", .Insert { at, kind: .Code })
         action(mut v, "md", "+ Markdown", .Insert { at, kind: .Markdown })
+        if id != 0 { action(mut v, "assistant", "+ Assistant", .Chat(.Open(id))) }
         v.space()
     }
 }
@@ -100,7 +101,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, if s.org.panel.is_some() && s.active.is_none() && s.confirm.is_none() { Msg.ClosePanel } else if s.finding && s.active.is_none() && s.confirm.is_none() { Msg.HideFind } else { Msg.Cancel })
     v.stack("app", ui.Box.fill()) { mut v =>
         v.row("window", ui.Box { h: .Fill, style: base }) { mut v =>
-            if s.play.drawer == 0 {
+            if s.play.drawer == 0 && !s.chat.drawer {
                 v.col("sidebar", ui.Box { w: .Fixed(208.0), h: .Fill, style: rail, pad: ui.Insets.xy(16.0, 24.0), gap: 14.0 }) { mut v =>
                     v.row("brand", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                         book_logo(mut v)
@@ -114,7 +115,8 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
             v.col("work", ui.Box { h: .Fill, gap: 15.0, pad: ui.Insets.all(24.0) }) { mut v =>
                 v.row("toolbar", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                     v.field("name-${s.generation}", "Notebook title", s.book.title, ui.FieldSpec { style: title }) { move name => .Title(move name) }
-                    let caption = s.play.drawer == 0 || work_width(s, v.width()) >= 960.0
+                    let caption = (s.play.drawer == 0 && !s.chat.drawer) || work_width(s, v.width()) >= 960.0
+                    if !s.chat.drawer { action(mut v, "assistant", "Assistant", .Chat(.Open(0))) }
                     let packages = if s.book.packages.manifest.is_empty() { "Packages" } else { "Packages ${s.package_count}" }
                     draw_action(mut v, "packages", .Package, packages, caption, .Packages(.Open))
                     draw_action(mut v, "find", .Find, "Find", caption, .Find)
@@ -122,7 +124,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                     if s.book.lesson_number > 0 {
                         action(mut v, "hint", if s.show_hint { "Hide hint" } else { "Hint" }, .ToggleHint)
                     }
-                    if s.play.drawer == 0 { action(mut v, "reference", if s.show_reference { "Close reference" } else { "Reference" }, .Reference) }
+                    if s.play.drawer == 0 && !s.chat.drawer { action(mut v, "reference", if s.show_reference { "Close reference" } else { "Reference" }, .Reference) }
                     draw_action(mut v, "save", .Save, "Save", caption, .Save)
                     let accent = v.style(ui.Style { bg: .Some(ui.Color.srgb(192, 34, 45, 1.0)), radius: 4.0,
                         pad: ui.Insets.xy(14.0, 7.0), ..text(13.0, ui.FACE_SEMIBOLD, grey(255)) })
@@ -157,7 +159,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                 }
                 v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
                     v.col("cells", ui.Box { gap: 4.0 }) { mut v =>
-                        if s.book.cells.is_empty() { insert_bar(0, mut v) }
+                        if s.book.cells.is_empty() { insert_bar(0, 0, mut v) }
                         for i in 0..s.book.cells.len() {
                             cell(s, i, mut v)
                             v.on_input { move ev =>
@@ -167,10 +169,14 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                                 }
                             }
                             if s.selected == i {
-                                insert_bar(i + 1, mut v)
+                                insert_bar(i + 1, s.book.cells[i].id, mut v)
                             } else if i + 1 < s.book.cells.len() {
                                 // Keep pointer targets still as selection moves between cells.
                                 v.spacer("gap-$i", .Fill, .Fixed(25.0))
+                            }
+                            let id = s.book.cells[i].id
+                            if thread_index(s.chat, id) is .Some(k) && s.chat.threads[k].open {
+                                chat_panel(s, s.chat.threads[k], false, mut v)
                             }
                         }
                     }
@@ -191,10 +197,13 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                     }
                 }
             }
-            if s.play.drawer != 0 { preview_drawer(s, mut v) }
+            if s.chat.drawer && thread_index(s.chat, 0) is .Some(k) {
+                chat_panel(s, s.chat.threads[k], true, mut v)
+            } else if s.play.drawer != 0 { preview_drawer(s, mut v) }
         }
         if s.org.menu is .Some(menu) { file_menu(menu, mut v) }
         if s.org.doomed is .Some(file) { delete_warning(file, mut v) }
+        if s.panel == .Some(.Assistant) { assistant_settings(s, mut v) }
         if s.panel == .Some(.Settings) { settings_panel(s, mut v) }
         if s.panel == .Some(.Logs) { logs_panel(s, mut v) }
         if s.deps.open { package_drawer(s, mut v) }

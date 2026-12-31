@@ -7,7 +7,8 @@ priv fn drawer_width(s: State, width: f32) -> f32 {
 /// The inspector replaces the library while open. Use the same wrapping width
 /// for source layout, caret placement and cached cell heights.
 priv fn work_width(s: State, width: f32) -> f32 {
-    if s.play.drawer == 0 { width } else { width + 208.0 - drawer_width(s, width) - 8.0 }
+    if s.chat.drawer { width + 208.0 - drawer_width(s, width) }
+    else if s.play.drawer == 0 { width } else { width + 208.0 - drawer_width(s, width) - 8.0 }
 }
 
 /// Shortcuts such as Save and Find belong to the notebook even while a preview has focus.
