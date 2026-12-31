@@ -19,7 +19,7 @@ test "inline and notebook chat have distinct histories and follow the tab and ce
     open_chat(mut s, 2)
     end_chat(mut s, "")
     assert s.chat.threads[0].turns.is_empty()
-    assert s.tabs[0].chat.threads[0].turns[0].answer == "A private answer."
+    assert s.tabs[0].chat.threads[0].turns[0].turn.answer == "A private answer."
 }
 
 test "assistant surfaces provide separate composers and a model picker" {
@@ -75,7 +75,7 @@ test "the chat pump streams from a child, cancels and preserves the notebook" {
             if s.reply.is_none() { break }
         }
         assert s.reply.is_none() && s.chat.threads[0].error.is_empty()
-        assert s.chat.threads[0].turns.len() == 1 && s.chat.threads[0].turns[0].answer == "answer 🩸"
+        assert s.chat.threads[0].turns.len() == 1 && s.chat.threads[0].turns[0].turn.answer == "answer 🩸"
         cmd.args = ["-c", "cat >/dev/null"]
         children.push_linear(std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?)
         s.reply = .Some(ReplyJob { id: 0, generation: 0, started: std.perf.now_ns(), request: [] })
@@ -92,7 +92,7 @@ test "model settings survive restart and existing history cannot cross providers
         open_chat(mut s, 1)
         s.chat.threads[0].draft = "Private follow-up"
         s.chat.threads[0].provider = "Ollama"
-        s.chat.threads[0].turns.push(assistant.Turn { question: "Private", answer: "Local" })
+        s.chat.threads[0].turns.push(Exchange { turn: assistant.Turn { question: "Private", answer: "Local" } })
         open_model(mut s)
         chat_action(mut s, .Provider("OpenAI"), mut children)
         chat_action(mut s, .Model("gpt-4o-mini"), mut children)
@@ -105,4 +105,62 @@ test "model settings survive restart and existing history cannot cross providers
         chat_action(mut s, .Clear(1), mut children)
         assert s.chat.threads[0].draft.is_empty() && s.chat.threads[0].turns.is_empty()
     } }
+}
+
+test "code and error shortcuts prepare an editable question without sending or losing drafts" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        let failed = notebook.Output { ok: false, elapsed_ms: 2, text: "Cell 2, line 1\n[check] rejected type_mismatch" }
+        s.book.cells[1].output = .Some(failed.clone())
+        let before = std.json.encode(s.book)
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let cell = cell_key(s, 1)
+        let error = cell.child("result-bar").child("explain-error")
+        assert scene.rect_of(cell_key(s, 0).child("top").child("explain")).is_none()
+        click(mut scene, mut s, cell.child("top").child("explain"))
+        assert s.messages[s.messages.len()-1] is .Chat(.Explain { id: 2, error: false })
+        click(mut scene, mut s, error)
+        assert s.messages[s.messages.len()-1] is .Chat(.Explain { id: 2, error: true })
+        explain(mut s, 2, false)
+        assert s.chat.threads[0].draft.contains("Blood syntax")
+        s.chat.threads[0].draft = "New to Blood."
+        explain(mut s, 2, true)
+        explain(mut s, 2, true)
+        assert s.chat.threads[0].draft == "New to Blood. Explain this error and show the smallest fix."
+        assert s.chat.threads[0].epoch == 2 && s.reply.is_none() && s.reveal.is_some()
+        assert before == std.json.encode(s.book) && !s.dirty
+        s.book.cells[1].output = .Some(notebook.Output { stale: true, ..failed })
+        s.chat.threads[0].draft = ""
+        explain(mut s, 2, true)
+        assert s.chat.threads[0].draft.is_empty()
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(error).is_none()
+    }
+}
+
+test "the source viewer shows the original numbered excerpts for a reply" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        open_chat(mut s, 0)
+        s.chat.threads[0].draft = "Explain ownership"
+        let sources: Vec<assistant.Source> = [assistant.Source { title: "Blood guide", text: "A read borrow" }]
+        s.reply = .Some(ReplyJob { id: 0, generation: 0, started: 0, request: [], partial: "A borrow [1]", sources: move sources })
+        end_chat(mut s, "")
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let history = ui.key("app").child("window").child("chat-0-0").child("history-1")
+        click(mut scene, mut s, history.child("answers").child("turn-0").child("answer").child("sources"))
+        assert s.messages[s.messages.len()-1] is .Show(.Sources { id: 0, epoch: 0 })
+        s.panel = .Some(.Sources { id: 0, epoch: 0 })
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let panel = ui.key("app").child("chat-sources").child("place").child("line").child("panel")
+        assert scene.rect_of(panel.child("sources-0-0").child("list").child("source-0")).is_some()
+    }
 }

@@ -329,3 +329,22 @@ generation and cell ID before accepting a reply. Stop, tab switches, reloads and
 deleting the source cell abort the worker. The UI displays only answer text,
 renders completed Markdown without activating links, and keeps the original text
 available for copying. Responses cannot invoke notebook actions.
+
+### Following an explanation
+
+`Explain code` and `Explain error` seed the inline composer. The second action uses
+the same output filter as the request builder. Editing a cell can invalidate
+its result between opening the composer and sending, so Send checks again.
+
+`pkg/assistant/references.blood` searches only the current question and its scoped
+snapshot for whole words. It can select one checker entry, one language chapter
+and one notebook example. Explicit question terms take priority. For a packaged
+app the guide and diagnostic table come from the toolchain beside the executable
+or in the Mac app resources. Each read is limited to 64 KiB. Development builds
+without those files still have the built-in Reference examples.
+
+The controller keeps the exact excerpts with the pending job, then with the
+completed exchange. The worker numbers them in order in the user message.
+The Sources sheet resolves an exchange by thread and epoch and renders those
+excerpts with links disabled. Follow-up requests replay just the questions and
+answers, then look up fresh excerpts for the current question.

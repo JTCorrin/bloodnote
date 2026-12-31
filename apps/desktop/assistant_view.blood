@@ -37,12 +37,16 @@ priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
                     }
                     for j in 0..t.turns.len() {
                         let i = t.turns.len() - 1 - j
-                        let turn = t.turns[i]
+                        let exchange = t.turns[i]
+                        let turn = exchange.turn
                         v.col("turn-$i", ui.Box { gap: 6.0 }) { mut v =>
                             v.text("you", turn.question, small)
                             v.row("answer", ui.Box { align: .Center }) { mut v =>
                                 v.text("name", "Assistant", accent)
                                 v.space()
+                                if !exchange.sources.is_empty() {
+                                    action(mut v, "sources", "Sources (${exchange.sources.len()})", .Show(.Sources { id, epoch: exchange.epoch }))
+                                }
                                 icon_action(mut v, "copy", .Copy, "Copy reply", .Chat(.Copy { id, index: i }))
                             }
                             answer_view(turn.answer, body, mut v)
@@ -110,6 +114,36 @@ priv fn answer_view(answer: str, body: ui.StyleId, mut v: ui.View<Msg>) {
         } else {
             let style = if block.heading > 0 { v.style(text(15.0, ui.FACE_SEMIBOLD, grey(245))) } else { body }
             v.text_box("block-$i", block.value, .Fill, .Hug, style)
+        }
+    }
+}
+
+/// Resolve by the turn's original epoch, even if a new answer arrives
+/// and the history limit evicts the oldest turn while the sheet is open.
+priv fn source_sheet(s: State, id: u64, epoch: u64, mut v: ui.View<Msg>) {
+    let width = std.num.min(660.0, v.width() - 40.0)
+    let height = std.num.min(480.0, std.num.max(140.0, v.height() - 180.0))
+    sheet("chat-sources", "References sent with this question", width, mut v) { mut v =>
+        let title = v.style(text(14.0, ui.FACE_SEMIBOLD, ui.Color.srgb(252, 111, 121, 1.0)))
+        let body = v.style(text(14.0, ui.FACE_REGULAR, grey(223)))
+        v.scroll("sources-$id-$epoch", ui.Box { h: .Fixed(height) }) { mut v =>
+            v.col("list", ui.Box { gap: 12.0 }) { mut v =>
+                let found = false
+                if thread_index(s.chat, id) is .Some(k) {
+                    for exchange in s.chat.threads[k].turns {
+                        if exchange.epoch != epoch { continue }
+                        found = true
+                        for i in 0..exchange.sources.len() {
+                            let item = exchange.sources[i]
+                            v.text_box("title-$i", "[${i + 1}] ${item.title}", .Fill, .Hug, title)
+                            v.col("source-$i", ui.Box { gap: 7.0 }) { mut v =>
+                                answer_view(item.text, body, mut v)
+                            }
+                        }
+                    }
+                }
+                if !found { v.text("gone", "This answer has left the chat history.", body) }
+            }
         }
     }
 }

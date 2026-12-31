@@ -19,10 +19,14 @@ class LocalModel(BaseHTTPRequestHandler):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         prompt = data["messages"][-1]["content"]
         assert "Functions and values" in prompt
+        assert "Local references for this question" in prompt
+        assert "[1] Blood · language.md" in prompt
         cell = "Explain this cell" in prompt
         if cell:
             assert "double(21)" not in prompt and "Explain this example" not in prompt
         else:
+            assert "[2] Bloodnote Reference · Ownership and mut" in prompt
+            assert "A parameter is a read borrow" in prompt
             assert "Explain this example" in prompt and "double(21)" in prompt
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson")
@@ -54,7 +58,7 @@ with HTTPServer(("127.0.0.1", 11434), LocalModel) as server:
             time.sleep(1)
             capture("open")
             xdo("mousemove", "775", "748", "click", "1")
-            xdo("type", "--delay", "65", "Explain this example")
+            xdo("type", "--delay", "65", "Explain this example and ownership")
             time.sleep(0.5)
             capture("draft")
             xdo("mousemove", "1030", "748", "click", "1")
@@ -62,6 +66,11 @@ with HTTPServer(("127.0.0.1", 11434), LocalModel) as server:
             time.sleep(1)
             capture("reply")
             assert success and child.poll() is None
+            xdo("mousemove", "905", "130", "click", "1")
+            time.sleep(0.6)
+            capture("sources")
+            xdo("key", "Escape")
+            time.sleep(0.6)
             xdo("mousemove", "1040", "27", "click", "1")
             time.sleep(0.6)
             xdo("mousemove", "725", "165", "click", "1")

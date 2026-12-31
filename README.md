@@ -108,6 +108,16 @@ Try asking “Why does this expression return 42?” or “Which functions are s
 between these cells?” Press Enter or **Send**. Use **Stop** to interrupt a reply,
 **Close** to hide the conversation or **Clear** to forget it.
 
+Use **Explain code** on a code cell or **Explain error** beside a failed run.
+Both open the cell chat with an editable question. Check the draft, add details
+and press **Send** when ready. If the result is stale, run the cell again first.
+
+Both chats look up relevant passages in the bundled Blood guide, compiler error
+table and Bloodnote Reference. Try asking “What does move do here?” Open
+**Sources** beside a reply to read the numbered excerpts the model received.
+Check the model’s advice against them. A question with no matching references
+still works and has no Sources button.
+
 Choose **Model** in a chat or **Settings → Assistant** to change the app-wide provider
 and model ID. By default Bloodnote uses Ollama on `127.0.0.1:11434`. Start Ollama and
 install `qwen2.5-coder:7b` or select a model you already have.
@@ -126,8 +136,8 @@ available to your account.
 environment. Only run trusted code, especially when using cloud credentials. The
 [SDK uses Blood's experimental networking stack](https://github.com/calionauta/aiconnect.blood/blob/v0.7.2/SECURITY.md).
 
-Each send shares your question, up to six earlier exchanges and a fresh, size-limited
-snapshot of the chosen scope with the provider. This includes source, Markdown and
+Each send shares your question, matching public excerpts, up to six earlier exchanges
+and a size-limited snapshot of the chosen scope with the provider. This includes source, Markdown and
 current text output, including errors. Review them for sensitive content. Binary
 media and package locks are excluded. There is one active request at a time.
 The last twelve exchanges stay in memory per thread until you clear it, reload the

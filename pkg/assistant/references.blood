@@ -23,9 +23,11 @@ priv fn diagnostic(table: str, words: Set<str>) -> Option<Source> {
     for line in table.split("\n") {
         if !line.starts_with("| `") { continue }
         let parts = line.split("`")
-        if parts.len() >= 3 && words.contains(parts[1]) {
-            return .Some(Source { title: "Blood · errors.md · ${parts[1]}", text: excerpt(line, 900) })
-        }
+        if parts.len() < 3 || !words.contains(parts[1]) { continue }
+        let fields = line.split("|")
+        if fields.len() != 5 { continue }
+        let text = "**Cause**  ${fields[2].trim()}\n\n**Suggested fix**  ${fields[3].trim()}"
+        return .Some(Source { title: "Blood · errors.md · ${parts[1]}", text: excerpt(text, 900) })
     }
     .None
 }
@@ -39,9 +41,9 @@ priv struct Topic {
 /// Match complete tokens. An explicit question outranks incidental syntax
 /// from the notebook. Use stable headings and example titles, never paths
 /// or search expressions supplied by notebook text.
-priv fn topic(question: Set<str>, data: Set<str>, context: str) -> Option<Topic> {
+priv fn topic(question: Set<str>, data: Set<str>, app: bool) -> Option<Topic> {
     let choices = [
-        Topic { keys: "ui preview windowhost", chapter: "", example: if context.contains("ui.app.run") { "UI app preview" } else { "UI preview" } }
+        Topic { keys: "ui preview windowhost", chapter: "", example: if app { "UI app preview" } else { "UI preview" } }
         Topic { keys: "ownership borrow borrows borrowing move moved mut clone linear use_after_move cannot_mutate_immutable_borrow", chapter: "Values and ownership", example: "Ownership and mut" }
         Topic { keys: "fails failure failures result option fallback try", chapter: "Failures", example: "Failures and fallback" }
         Topic { keys: "provide needs service services capability capabilities", chapter: "Services", example: "Services" }
@@ -65,22 +67,31 @@ priv fn topic(question: Set<str>, data: Set<str>, context: str) -> Option<Topic>
         let score = 0u64
         for key in t.keys.split(" ") {
             if question.contains(key) { score += 32 }
-            if data.contains(key) { score += 1 }
+            if data.contains(key) { score += if key.contains("_") { 12 } else { 1 } }
         }
         if score > best { best = score; selected = .Some(move t) }
     }
     move selected
 }
 
-priv fn select_sources(question: str, context: str, errors: str, guide: str) -> Vec<Source> {
+priv struct Guide {
+    errors: str = ""
+    language: str = ""
+}
+
+priv fn select_sources(question: str, context: str, guide: Guide) -> Vec<Source> {
     let result: Vec<Source> = []
     let query = terms(question)
     let data = terms(context)
-    if diagnostic(errors, query) is .Some(entry) { result.push(move entry) }
-    else if context.contains("\nError\n") && diagnostic(errors, data) is .Some(entry) { result.push(move entry) }
-    let choice = topic(query, data, "$question\n$context") ?? { return move result }
+    if diagnostic(guide.errors, query) is .Some(entry) { result.push(move entry) }
+    else if (try std.text.find(context, "\nError\n")) is .Ok(at) {
+        let failed = terms(context[at..context.len()])
+        if diagnostic(guide.errors, failed) is .Some(entry) { result.push(move entry) }
+    }
+    let app = question.contains("ui.app.run") || context.contains("ui.app.run")
+    let choice = topic(query, data, app) ?? { return move result }
     if !choice.chapter.is_empty() {
-        for section in guide.split("\n## ") {
+        for section in guide.language.split("\n## ") {
             if !section.starts_with(choice.chapter) { continue }
             let end = std.text.find(section, "\n") ?? { continue }
             let title = section[0..end]
@@ -91,7 +102,7 @@ priv fn select_sources(question: str, context: str, errors: str, guide: str) -> 
     if !choice.example.is_empty() {
         for t in notebook.reference(choice.example) {
             if t.title == choice.example {
-                result.push(Source { title: "Bloodnote Reference · ${t.title}", text: excerpt("${t.note}\n\n${t.example}", 1200) })
+                result.push(Source { title: "Bloodnote Reference · ${t.title}", text: excerpt("${t.note}\n\n```blood\n${t.example}\n```", 1200) })
                 break
             }
         }
@@ -112,15 +123,16 @@ priv fn bundled(executable: str, file: str) -> str needs { std.sys.Fs } {
 }
 
 pub fn references(executable: str, question: str, context: str) -> Vec<Source> needs { std.sys.Fs } {
-    select_sources(question, context, bundled(executable, "errors.md"), bundled(executable, "language.md"))
+    let guide = Guide { errors: bundled(executable, "errors.md"), language: bundled(executable, "language.md") }
+    select_sources(question, context, guide)
 }
 
 test "checker rows, guide sections and local examples are numbered in the actual prompt" {
-    let context = "Code cell [3]\nmove app\n\nError\nCell 3, line 1\n[check] rejected use_after_move: app"
+    let context = "Code cell [3]\nfn f() { move app }\n\nError\nCell 3, line 1\n[check] rejected use_after_move: app"
     let question = "Explain this error."
     let errors = "| `use_after_move` | already moved | move it once |\n| `type_mismatch` | unrelated | change type |"
     let guide = "# Writing Blood\n## Values and ownership (Zero-RC)\n\nMoving values.\n## Types\nPrivate marker"
-    let sources = select_sources(question, context, errors, guide)
+    let sources = select_sources(question, context, Guide { errors, language: guide })
     assert sources.len() == 3 && sources[0].text.contains("move it once")
     let message = user_message(Request { provider: "Ollama", model: "test", context, question: question.clone(), sources: move sources, history: [] })
     assert message.contains("Cell 3, line 1") && message.contains("[1] Blood · errors.md · use_after_move")
@@ -132,11 +144,14 @@ test "checker rows, guide sections and local examples are numbered in the actual
 test "references use whole tokens, prioritize the question and bound unicode excerpts" {
     let errors = "| `type_mismatch` | types disagree | annotate |"
     let guide = "# Writing Blood\n## Closures\n${std.text.repeat("🩸", 3000)}"
-    let chosen = select_sources("Closures?", "fn hello() { let x = 4 }", errors, guide)
+    let docs = Guide { errors, language: guide }
+    let chosen = select_sources("Closures?", "fn hello() { let x = 4 }", docs)
     assert chosen.len() == 1 && chosen[0].text.len() < 1620 && chosen[0].text.ends_with("[truncated]")
-    assert select_sources("my_type_mismatch", "Markdown cell [1]\n# Testsuite", errors, guide).is_empty()
-    assert select_sources("type_mismatch?", "", errors, "")[0].title.contains("errors.md")
-    assert select_sources("How does ui.app.run work?", "", "", "")[0].title.contains("UI app preview")
+    assert select_sources("my_type_mismatch", "Markdown cell [1]\n# Testsuite", docs).is_empty()
+    let mismatch = select_sources("Explain this error", "fn foo() {}\nError\ntype_mismatch", docs)
+    assert mismatch[0].text.contains("Suggested fix") && mismatch[1].title.contains("Variables and types")
+    assert select_sources("type_mismatch?", "", docs)[0].title.contains("errors.md")
+    assert select_sources("How does ui.app.run work?", "", Guide {})[0].title.contains("UI app preview")
 }
 
 test "guide lookup uses the packaged toolchain and falls back to built in examples" {

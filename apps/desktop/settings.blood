@@ -28,7 +28,7 @@ priv fn keep_settings(mut s: State) needs { std.sys.Fs } {
 }
 
 @derive(Copy, Eq)
-priv enum Panel { Settings, Logs, Assistant }
+priv enum Panel { Settings, Logs, Assistant, Sources { id: u64, epoch: u64 } }
 
 /// A titled panel in the middle of the window. Escape or a click outside closes it.
 priv fn sheet(key: str, title: str, width: f32, mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {

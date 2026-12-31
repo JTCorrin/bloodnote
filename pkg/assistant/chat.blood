@@ -25,6 +25,10 @@ priv fn excerpt(value: str, limit: u64) -> str {
     "${value[0..value.floor_char_boundary(limit)]}\n[truncated]"
 }
 
+pub fn shareable(out: notebook.Output) -> bool {
+    !out.stale && !out.encoded() && !out.text.is_empty() && !out.text.starts_with("image/svg+xml\n")
+}
+
 /// Build context only on Send. Never serialize the notebook, package lock,
 /// editor state, or binary outputs into a provider request.
 pub fn context(book: notebook.Notebook, id: u64) -> Option<str> {
@@ -36,7 +40,7 @@ pub fn context(book: notebook.Notebook, id: u64) -> Option<str> {
         if result.len() > 61000 { result.push("[remaining cells omitted]"); break }
         let kind = if c.kind == .Markdown { "Markdown" } else { "Code" }
         result.push("\n$kind cell [${c.id}]\n")
-        if c.output is .Some(out) && !out.stale && !out.encoded() && !out.text.is_empty() && !out.text.starts_with("image/svg+xml\n") {
+        if c.output is .Some(out) && shareable(out) {
             let room = std.num.min(budget / 3, 6000)
             result.push(excerpt(c.source, budget - room))
             result.push(if out.ok { "\nOutput\n" } else { "\nError\n" })
