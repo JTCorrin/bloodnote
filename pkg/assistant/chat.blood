@@ -12,6 +12,7 @@ pub struct Request {
     pub provider: str
     pub model: str
     pub context: str
+    pub sources: Vec<Source> = []
     pub history: Vec<Turn>
     pub question: str
 }
