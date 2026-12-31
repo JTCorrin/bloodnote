@@ -1,0 +1,167 @@
+namespace assistant
+
+pub const CHANGE_LIMIT: u64 = 32
+priv const SOURCE_LIMIT: u64 = 32768
+priv const PLAN_LIMIT: u64 = 262144
+priv const SNAPSHOT_LIMIT: u64 = 2097152
+
+/// Stable cell IDs, never row offsets. after_id = 0 means the beginning.
+/// The only data accepted back from the tool server is this small vocabulary.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Change {
+    pub action: str
+    pub id: u64
+    pub after_id: u64 = 0
+    pub kind: str = ""
+    pub source: str = ""
+}
+
+pub fn locate(book: notebook.Notebook, id: u64) -> Option<u64> {
+    for i in 0..book.cells.len() { if book.cells[i].id == id { return .Some(i) } }
+    .None
+}
+
+priv fn position(book: notebook.Notebook, after: u64) -> Option<u64> {
+    if after == 0 { return .Some(0) }
+    let i = locate(book, after)?
+    .Some(i + 1)
+}
+
+/// Apply only to a private candidate. Reuse Notebook mutation methods to
+/// preserve cell identity and invalidate stale results, including definitions.
+pub fn stage(mut book: notebook.Notebook, change: Change) -> bool {
+    if change.source.len() > SOURCE_LIMIT || change.id == 0 { return false }
+    if change.action == "insert" {
+        if book.next_id != change.id || change.id >= std.i64.MAX.to_u64() { return false }
+        let kind = match change.kind {
+            "code" => notebook.Kind.Code
+            "markdown" => notebook.Kind.Markdown
+            _ => return false
+        }
+        let at = position(book, change.after_id) ?? { return false }
+        book.insert(at, kind)
+        book.edit(at, change.source.clone())
+        return true
+    }
+    if !change.kind.is_empty() { return false }
+    let i = locate(book, change.id) ?? { return false }
+    if change.action == "move" {
+        if !change.source.is_empty() || change.id == change.after_id { return false }
+        let at = position(book, change.after_id) ?? { return false }
+        let dest = if at > i { at - 1 } else { at }
+        if dest == i { return false }
+        let cell = book.cells[i].clone()
+        book.delete(i)
+        book.restore(dest, move cell)
+        return true
+    }
+    if change.after_id != 0 || book.cells[i].source.len() > SOURCE_LIMIT { return false }
+    if change.action == "update" && change.source != book.cells[i].source {
+        book.edit(i, change.source.clone())
+        return true
+    }
+    if change.action == "delete" && change.source.is_empty() {
+        book.delete(i)
+        return true
+    }
+    false
+}
+
+/// Rebuild a selection from the original in order. Even a skipped insertion
+/// reserves its ID so later operations can never silently target another cell.
+pub fn candidate(book: notebook.Notebook, changes: Vec<Change>, skipped: Set<u64>) -> Option<notebook.Notebook> {
+    if changes.is_empty() || changes.len() > CHANGE_LIMIT { return .None }
+    let next = book.clone()
+    let applied = false
+    for i in 0..changes.len() {
+        let c = changes[i]
+        if skipped.contains(i) {
+            if c.action == "insert" { next.next_id += 1 }
+            continue
+        }
+        if !stage(mut next, c) { return .None }
+        applied = true
+    }
+    if !applied || !next.valid() { return .None }
+    .Some(move next)
+}
+
+/// Limit what an Edit turn exposes. Never copy a notebook title, package
+/// manifest or lock, image, audio, stale output or execution permissions.
+priv fn snapshot(book: notebook.Notebook) -> Option<notebook.Notebook> {
+    let copy = notebook.Notebook { title: "", next_id: book.next_id }
+    let total = 0u64
+    for c in book.cells {
+        total += c.source.len() + 64
+        if total > SNAPSHOT_LIMIT { return .None }
+        let cell = notebook.Cell { id: c.id, kind: c.kind, source: c.source.clone() }
+        if c.output is .Some(out) && shareable(out) {
+            let text = excerpt(out.text, 4096)
+            total += text.len()
+            cell.output = .Some(notebook.Output { ok: out.ok, text: move text, elapsed_ms: 0 })
+        }
+        copy.cells.push(move cell)
+    }
+    .Some(move copy)
+}
+
+pub fn prepare_edits(root: str, book: notebook.Notebook) -> Option<str> needs { std.sys.Fs } {
+    let slim = snapshot(book) ?? { return .None }
+    let data = std.bytes.of_str(std.json.encode(slim))
+    if data.len() > SNAPSHOT_LIMIT { return .None }
+    let dir = std.r#test.TempDir.new_in(root, "bloodnote-edits") ?? { return .None }
+    let path = std.path.join(dir.path(), "snapshot.json")
+    std.sys.Fs.write_atomic(path, data.view_of()) ?? { dir.close_quiet(); return .None }
+    .Some(dir.keep())
+}
+
+priv fn read_snapshot(dir: str) -> Option<notebook.Notebook> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(std.path.join(dir, "snapshot.json"), SNAPSHOT_LIMIT) ?? { return .None }
+    let book = std.json.decode_bytes<notebook.Notebook>(bytes.view_of()) ?? { return .None }
+    if !book.valid() { return .None }
+    .Some(move book)
+}
+
+pub fn read_changes(dir: str) -> Option<Vec<Change>> needs { std.sys.Fs } {
+    let file = std.path.join(dir, "changes.json")
+    if !(std.sys.Fs.exists(file) ?? { return .None }) { return .Some([]) }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(file, PLAN_LIMIT) ?? { return .None }
+    let edits = std.json.decode_bytes<Vec<Change>>(bytes.view_of()) ?? { return .None }
+    if edits.len() > CHANGE_LIMIT { return .None }
+    .Some(move edits)
+}
+
+test "staged edits preserve identity, invalidate dependents and never mutate the original" {
+    let book = notebook.starter()
+    book.cells[2].output = .Some(notebook.Output { ok: true, elapsed_ms: 1, text: "42" })
+    let changes: Vec<Change> = [
+        Change { action: "insert", id: 5, after_id: 1, kind: "markdown", source: "New" }
+        Change { action: "update", id: 2, source: "fn double(n: u64) -> u64 { n + n }" }
+        Change { action: "move", id: 4, after_id: 5 }
+        Change { action: "delete", id: 1 }
+    ]
+    let skipped: Set<u64> = Set.new()
+    let next = candidate(book, changes, skipped) ?? { assert false; return }
+    assert next.valid() && next.cells.len() == 4 && next.cells[0].id == 5 && next.cells[1].id == 4
+    assert next.cells[3].id == 3 && next.cells[3].output is .Some(out) && out.stale
+    assert book.next_id == 5 && book.cells[2].output is .Some(out) && !out.stale
+    let _ = skipped.insert(0)
+    assert candidate(book, changes, skipped).is_none()
+    let _ = skipped.insert(2)
+    assert candidate(book, changes, skipped) is .Some(subset) && subset.cells.len() == 3 && subset.next_id == 6
+}
+
+test "untrusted edits cannot run, set metadata, invent IDs or refer to invalid anchors" {
+    let book = notebook.starter()
+    let before = std.json.encode(book)
+    assert !stage(mut book, Change { action: "execute", id: 2 })
+    assert !stage(mut book, Change { action: "update", id: 90, source: "oops" })
+    assert !stage(mut book, Change { action: "insert", id: 50, kind: "code" })
+    assert !stage(mut book, Change { action: "insert", id: 5, kind: "shell" })
+    assert !stage(mut book, Change { action: "move", id: 2, after_id: 2 })
+    assert !stage(mut book, Change { action: "move", id: 2, after_id: 666 })
+    assert !stage(mut book, Change { action: "delete", id: 1, source: "hidden" })
+    assert !stage(mut book, Change { action: "update", id: 1, source: std.text.repeat("x", 32769) })
+    assert before == std.json.encode(book)
+}

@@ -5,6 +5,10 @@ namespace desktop
 priv struct Chat {
     threads: Vec<Thread> = []
     drawer: bool = false
+    editing: bool = false
+    revision: u64 = 0
+    review: Option<Review> = .None
+    undo: Option<UndoReview> = .None
 }
 
 priv struct Thread {
@@ -24,6 +28,8 @@ priv struct Exchange {
 }
 
 priv struct ReplyJob {
+    edit_dir: str = ""
+    revision: u64 = 0
     sources: Vec<assistant.Source> = []
     id: u64
     generation: u64
@@ -35,6 +41,7 @@ priv struct ReplyJob {
 }
 
 priv enum ChatAction {
+    Mode { edit: bool }, ToggleChange { index: u64 }, Accept, Reject, Undo,
     Explain { id: u64, error: bool }, Open { id: u64 }, Hide { id: u64 }, Clear { id: u64 }, Setup { id: u64 },
     Draft { id: u64, value: str }, Send { id: u64 }, Stop,
     Provider { name: str }, Model { value: str }, SaveModel,
@@ -117,17 +124,25 @@ priv fn begin_chat(mut s: State, id: u64, mut children: Vec<std.sys.IoChild>) ne
     for i in (turns.len() - std.num.min(turns.len(), 6))..turns.len() {
         history.push(turns[i].turn.clone())
     }
-    let data = std.json.encode(assistant.Request { provider: s.settings.provider.clone(), model: s.settings.model.clone(), context: move context, sources: sources.clone(), history: move history, question: q.clone() })
-    if data.len() > assistant.MAX_INPUT { s.chat.threads[k].error = "Request too large. Clear the chat or use a shorter question."; return }
+    let dir = ""
+    if id == 0 && s.chat.review.is_some() { return }
+    if id == 0 && s.chat.drawer && s.chat.editing && assistant.agent(s.settings.provider) {
+        dir = assistant.prepare_edits(s.scratch, s.book) ?? {
+            s.chat.threads[k].error = "Cannot prepare edit snapshot (2 MiB limit)."
+            return
+        }
+    }
+    let data = std.json.encode(assistant.Request { edit_dir: dir.clone(), provider: s.settings.provider.clone(), model: s.settings.model.clone(), context: move context, sources: sources.clone(), history: move history, question: q.clone() })
+    if data.len() > assistant.MAX_INPUT { remove_edits(dir); s.chat.threads[k].error = "Request too large. Clear the chat or use a shorter question."; return }
     let cmd = std.sys.command(s.painter)
     cmd.args = ["--assistant"]
     cmd.args.push(if assistant.agent(s.settings.provider) { "--acp" } else { "--local" })
     let opts = std.sys.SpawnOptions.piped()
     opts.stderr = .Null
-    let child = std.sys.spawn_io(cmd, opts) ?? { s.chat.threads[k].error = "Cannot start the assistant."; return }
+    let child = std.sys.spawn_io(cmd, opts) ?? { remove_edits(dir); s.chat.threads[k].error = "Cannot start the assistant."; return }
     children.push_linear(move child)
     s.chat.threads[k].provider = s.settings.provider.clone()
-    s.reply = .Some(ReplyJob { id, sources: move sources, generation: s.generation, started: std.perf.now_ns(), request: std.bytes.of_str(data) })
+    s.reply = .Some(ReplyJob { id, edit_dir: move dir, revision: s.chat.revision, sources: move sources, generation: s.generation, started: std.perf.now_ns(), request: std.bytes.of_str(data) })
     s.chat.threads[k].error = ""
 }
 
@@ -145,19 +160,20 @@ priv fn end_chat(mut s: State, error: str) {
     s.chat.threads[k].epoch += 1
 }
 
-priv fn stop_chat(mut s: State, mut children: Vec<std.sys.IoChild>, reason: str) needs { std.sys.Process } {
+priv fn stop_chat(mut s: State, mut children: Vec<std.sys.IoChild>, reason: str) needs { std.sys.Process, std.sys.Fs } {
     if (try children.pop_linear()) is .Ok(child) { std.sys.IoChild.abort(move child) }
-    end_chat(mut s, reason)
+    finish_chat(mut s, reason, false)
 }
 
 /// Only nonblocking pipe operations run in the event loop. Keep incomplete
 /// UTF-8 bytes between polls so split characters are never displayed as errors.
-priv fn poll_chat(mut s: State, mut children: Vec<std.sys.IoChild>) -> bool needs { std.sys.Process } {
+priv fn poll_chat(mut s: State, mut children: Vec<std.sys.IoChild>) -> bool needs { std.sys.Process, std.sys.Fs } {
     if !s.connection.operation.is_empty() { return poll_connection(mut s.connection, mut children) }
     let child = children.pop_linear() ?? { return false }
     let .Some(job) = std.mem.replace(mut s.reply, .None) else { std.sys.IoChild.abort(move child); return false }
     if job.generation != s.generation || (job.id != 0 && index_of_cell(s, job.id).is_none()) {
         std.sys.IoChild.abort(move child)
+        remove_edits(job.edit_dir)
         return true
     }
     let error = ""
@@ -187,14 +203,14 @@ priv fn poll_chat(mut s: State, mut children: Vec<std.sys.IoChild>) -> bool need
     s.reply = .Some(move job)
     if !error.is_empty() {
         std.sys.IoChild.abort(move child)
-        end_chat(mut s, error)
+        finish_chat(mut s, error, false)
         return true
     }
     if eof && (child.try_wait() ?? .None).is_some() {
         let result = std.sys.IoChild.wait(move child) ?? .Unknown
         let status = if result is .Code(n) { n } else { 1u8 }
         let message = if status == 0 && !empty { "" } else { reply_error(status, s.settings.provider) }
-        end_chat(mut s, message)
+        finish_chat(mut s, message, true)
         return true
     }
     children.push_linear(move child)
@@ -214,6 +230,16 @@ priv fn open_model(mut s: State) {
 priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std.sys.IoChild>)
     needs { std.sys.Process, std.sys.Fs, ui.WindowHost } {
     match move action {
+        .Mode(edit) => {
+            if s.chat.drawer && s.reply.is_none() && s.chat.review.is_none() && assistant.agent(s.settings.provider) {
+                s.chat.editing = edit
+                review_message(mut s, "")
+            }
+        }
+        .ToggleChange(index) => toggle_change(mut s, index)
+        .Accept => accept_changes(mut s)
+        .Reject => { s.chat.review = .None; review_message(mut s, "") }
+        .Undo => undo_changes(mut s)
         .Open(id) => prepare_chat(mut s, id, "")
         .Explain { id, error } => explain(mut s, id, error)
         .Hide(id) => {
@@ -222,6 +248,7 @@ priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std
             if thread_index(s.chat, id) is .Some(k) { s.chat.threads[k].open = false }
         }
         .Clear(id) => {
+            if id == 0 { s.chat.review = .None; s.chat.editing = false }
             if s.reply is .Some(job) && job.id == id { stop_chat(mut s, mut children, "") }
             if thread_index(s.chat, id) is .Some(k) {
                 let epoch = s.chat.threads[k].epoch + 1
@@ -256,6 +283,7 @@ priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std
         .Model(value) => s.edit_model = move value
         .SaveModel => {
             if s.reply.is_some() || !s.connection.operation.is_empty() || !assistant.valid(s.edit_provider, s.edit_model.trim()) { return }
+            s.chat.editing = false
             s.settings.provider = s.edit_provider.clone()
             s.settings.model = s.edit_model.trim().clone()
             keep_settings(mut s)

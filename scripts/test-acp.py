@@ -29,7 +29,16 @@ init = read("initialize")
 assert init["params"]["clientCapabilities"] == {} and init["params"]["protocolVersion"] == 1
 send(id=init["id"], result=dict(protocolVersion=1, agentCapabilities={}))
 new = read("session/new")
-assert new["params"]["mcpServers"] == []
+servers = new["params"]["mcpServers"]
+editing = os.getenv("EDIT")
+if editing:
+    assert len(servers) == 1
+    server = servers[0]
+    assert server["env"] == [] and server["name"] == "bloodnote"
+    assert Path(server["command"]).samefile(os.environ["BINARY"])
+    assert server["args"] == ["--notebook-mcp", editing]
+else:
+    assert not servers
 assert Path(new["params"]["cwd"]).samefile(Path.cwd()) and not list(Path.cwd().iterdir())
 if os.getenv("AUTH_ERROR"):
     send(id=new["id"], error=dict(code=-32000, message="never expose this"))
@@ -54,7 +63,7 @@ if name in ["codex-acp", "opencode"]:
 prompt = read("session/prompt")
 assert prompt["params"]["sessionId"] == sid
 text = prompt["params"]["prompt"][0]["text"]
-assert all(s in text for s in ["hello\\world", "Earlier reply", "[1] Blood", "Explain this", "read-only"])
+assert all(s in text for s in ["hello\\world", "Earlier reply", "[1] Blood", "Explain this", "update_cell" if editing else "read-only"])
 send(id="ask", method="session/request_permission", params=dict(sessionId=sid))
 reply = json.loads(input())
 assert reply["id"] == "ask" and reply["result"]["outcome"]["outcome"] == "cancelled"
@@ -65,6 +74,35 @@ for method in ("fs/read_text_file", "fs/write_text_file", "terminal/create"):
 def update(value, session=sid, kind="agent_message_chunk"):
     send(method="session/update", params=dict(sessionId=session, update=dict(
         sessionUpdate=kind, content=dict(type="text", text=value))))
+if editing:
+    import subprocess
+    with subprocess.Popen([server["command"], *server["args"]], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        def rpc(method, **params):
+            packet = dict(jsonrpc="2.0", method=method, params=params)
+            if not method.startswith("notifications/"):
+                packet["id"] = 1
+            print(json.dumps(packet), file=proc.stdin, flush=True)
+            if "id" in packet:
+                return json.loads(proc.stdout.readline())["result"]
+        rpc("initialize", protocolVersion="2025-11-25", capabilities={}, clientInfo=dict(name="test", version="1"))
+        rpc("notifications/initialized")
+        tools = rpc("tools/list")["tools"]
+        assert {t["name"] for t in tools} == {"read_cell", "update_cell", "insert_cell", "move_cell", "delete_cell"}
+        def call(name, error=False, **args):
+            result = rpc("tools/call", name=name, arguments=args)
+            assert result.get("isError", False) == error
+            return result["content"][0]["text"]
+        assert json.loads(call("read_cell", id=1))["source"] == "42"
+        call("update_cell", error=True, id=1, source="oops", path="/other")
+        call("move_cell", error=True, id=1, after_id=99)
+        call("update_cell", id=1, source="43")
+        assert json.loads(call("read_cell", id=1))["source"] == "43"
+        assert "cell 3" in call("insert_cell", after_id=1, kind="markdown", source="# New 🩸")
+        call("move_cell", id=3, after_id=0)
+        call("delete_cell", id=2)
+        call("read_cell", error=True, id=2)
+        proc.stdin.close()
+        assert proc.wait(timeout=5) == 0
 update("private thought", kind="agent_thought_chunk")
 update("unrelated", session="other")
 update("First 🩸")
@@ -89,6 +127,19 @@ with tempfile.TemporaryDirectory() as root:
         chat = subprocess.run([worker, "--assistant", "--acp"], input=json.dumps(request).encode(),
                               env=env, capture_output=True, timeout=15, check=True)
         assert chat.stdout.decode() == "First 🩸 second"
+        if provider == "OpenCode":
+            folder = Path(root) / 'edits "test"'
+            folder.mkdir()
+            snapshot = json.dumps(dict(title="", next_id=3, cells=[
+                dict(id=1, kind="Code", source="42"), dict(id=2, kind="Markdown", source="old")]))
+            (folder / "snapshot.json").write_text(snapshot)
+            edit = subprocess.run([worker, "--assistant", "--acp"], input=json.dumps(dict(request, edit_dir=str(folder))).encode(),
+                                  env=dict(env, EDIT=str(folder), BINARY=worker), capture_output=True, timeout=15, check=True)
+            assert edit.stdout.decode() == "First 🩸 second"
+            assert (folder / "snapshot.json").read_text() == snapshot
+            plan = json.loads((folder / "changes.json").read_text())
+            assert [(e["action"], e["id"]) for e in plan] == [("update", 1), ("insert", 3), ("move", 3), ("delete", 2)]
+            assert plan[1]["source"] == "# New 🩸"
     failed = subprocess.run(settings + ["Codex"], env=dict(env, AUTH_ERROR="1"), capture_output=True, timeout=15)
     assert failed.returncode == 14 and not failed.stdout
     assert not list(Path(root).glob("bloodnote-acp-*"))
