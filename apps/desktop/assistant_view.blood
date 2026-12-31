@@ -63,7 +63,8 @@ priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
                         v.col("turn-$i", ui.Box { gap: 6.0 }) { mut v =>
                             v.text("you", turn.question, small)
                             v.row("answer", ui.Box { align: .Center }) { mut v =>
-                                v.text("name", "Assistant", accent)
+                                let label = if !drawer || !assistant.agent(t.provider) { "Assistant" } else if exchange.editing { "Edit" } else { "Ask" }
+                                v.text("name", label, accent)
                                 v.space()
                                 if !drawer && exchange.complete && s.reply.is_none() && s.chat.review.is_none() &&
                                     assistant.agent(s.settings.provider) && t.provider == s.settings.provider {
@@ -73,6 +74,13 @@ priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
                                     action(mut v, "sources", "Sources (${exchange.sources.len()})", .Show(.Sources { id, epoch: exchange.epoch }))
                                 }
                                 icon_action(mut v, "copy", .Copy, "Copy reply", .Chat(.Copy { id, index: i }))
+                            }
+                            if drawer && j == 0 && (!exchange.editing || !exchange.complete) && s.reply.is_none() &&
+                                s.chat.review.is_none() && s.chat.target.is_none() && t.draft.trim().is_empty() &&
+                                assistant.agent(s.settings.provider) && t.provider == s.settings.provider {
+                                v.row("retry", ui.Box {}) { mut v =>
+                                    action(mut v, "edit", "Retry in Edit", .Chat(.RetryEdit(exchange.epoch)))
+                                }
                             }
                             answer_view(turn.answer, body, mut v)
                         }
@@ -94,7 +102,7 @@ priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
                     v.on_key(.Enter, ui.Mods {}, .Chat(.Send(id)))
                     let send = v.style(ui.Style { bg: .Some(ui.Color.srgb(187, 32, 45, 1.0)), radius: 4.0,
                         pad: ui.Insets.xy(12.0, 7.0), ..text(13.0, ui.FACE_SEMIBOLD, grey(255)) })
-                    v.button_styled("send", "Send", send, .Chat(.Send(id)))
+                    v.button_styled("send", if editing { "Send edit" } else if drawer && assistant.agent(s.settings.provider) { "Ask" } else { "Send" }, send, .Chat(.Send(id)))
                 } else { v.text("busy", "Chat busy", small) }
             }
         }

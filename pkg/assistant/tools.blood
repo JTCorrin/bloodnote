@@ -85,6 +85,7 @@ pub fn notebook_tools(dir: str) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
         let runner = mcp.stdio.Runner.new()
         while runner.next(mut session)? is .Some(event) {
             match move event {
+                .Initialized { .. } => { std.sys.write_text(std.path.join(dir, "connected"), "1") ?? () }
                 .CallTool(call) => {
                     let out = handle_tool(dir, mut book, mut edits, call)
                     let _ = session.reply_tool(call.id, move out)

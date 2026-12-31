@@ -103,6 +103,7 @@ jobs:
         run: |
           xvfb-run -a bash scripts/editor.sh
           xvfb-run -a python3 scripts/assistant-ui.py
+          xvfb-run -a python3 scripts/assistant-edits-ui.py
           xvfb-run -a bash scripts/packages.sh
           xvfb-run -a bash scripts/preview.sh
           xvfb-run -a bash scripts/playground.sh

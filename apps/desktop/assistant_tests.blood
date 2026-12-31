@@ -340,3 +340,70 @@ test "only a completed edit against the same revision can open review and every 
         assert s.chat.review.is_none()
     }
 }
+
+test "the drawer sends the tokenizer request in Edit without any Ask refusal or failed edit history" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let root = std.r#test.TempDir.with_prefix("bloodnote-mode")?
+        defer root.close_quiet()
+        let children = Vec.new_linear<std.sys.IoChild>()
+        defer children.drain_with { move child => std.sys.IoChild.abort(move child) }
+        let s = State { book: notebook.Notebook { title: "Test" }, folder: ".", file: "demo.bnotes", scratch: root.path().clone(), painter: "/bin/echo" }
+        s.settings = Settings { provider: "OpenCode", model: "" }
+        open_chat(mut s, 0)
+        s.chat.threads[0].provider = "OpenCode"
+        let question = "Teach me to build a BPE tokenizer in short cells"
+        let t = assistant.Turn { question, answer: "I am a read-only tutor in chat." }
+        s.chat.threads[0].turns = [
+            Exchange { epoch: 0, editing: true, turn: assistant.Turn { question: "Previous edit", answer: "Proposed" } }
+            Exchange { epoch: 1, editing: true, complete: false, turn: t.clone() }
+            Exchange { epoch: 2, turn: t.clone() }
+        ]
+        s.chat.threads[0].epoch = 3
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let drawer = ui.key("app").child("window").child("chat-0-0")
+        click(mut scene, mut s, drawer.child("history-3").child("answers").child("turn-2").child("retry").child("edit"))
+        assert s.messages[s.messages.len()-1] is .Chat(.RetryEdit(2))
+        chat_action(mut s, .RetryEdit(2), mut children)
+        assert s.chat.editing && s.chat.threads[0].draft == t.question && children.is_empty()
+        chat_action(mut s, .Send(0), mut children)
+        let .Some(job) = s.reply else { assert false; return }
+        let request = std.json.decode_bytes<assistant.Request>(job.request.view_of())?
+        assert !job.edit_dir.is_empty() && request.edit_dir == job.edit_dir
+        assert request.history.len() == 1 && request.history[0].question == "Previous edit"
+        assert request.question == t.question && request.sources.len() == 5
+        assert !std.json.encode(request).contains("read-only tutor")
+        stop_chat(mut s, mut children, "Stopped.")
+        let ask = recent_turns(s.chat.threads[0], false)
+        assert ask.len() == 1 && ask[0].answer == t.answer
+        s.settings.provider = "Ollama"
+        s.settings.model = "example"
+        s.chat.threads[0].turns = []
+        chat_action(mut s, .Send(0), mut children)
+        assert children.is_empty() && s.chat.threads[0].error.contains("requires an ACP agent")
+    }
+}
+
+test "Edit diagnostics distinguish failed MCP setup, no writes and ACP permission requests" {
+    provide { std.sys.Host } {
+        let root = std.r#test.TempDir.with_prefix("bloodnote-tools")?
+        defer root.close_quiet()
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        open_chat(mut s, 0)
+        for i in 0..3 {
+            let dir = assistant.prepare_edits(root.path(), s.book) ?? { assert false; return }
+            if i >= 1 { std.sys.write_text(std.path.join(dir, "connected"), "1")? }
+            if i >= 2 { std.sys.write_text(std.path.join(dir, "declined"), "1")? }
+            s.reply = .Some(ReplyJob { id: 0, generation: 0, request: [], edit_dir: dir.clone(), started: 0, partial: "Cannot edit" })
+            finish_chat(mut s, "", true)
+            let message = s.chat.threads[0].error
+            if i == 0 { assert message.contains("did not connect") }
+            if i == 1 { assert message.contains("tools connected") }
+            if i == 2 { assert message.contains("declined") }
+            assert s.chat.review.is_none() && !s.dirty && !std.sys.Fs.exists(dir)?
+            assert recent_turns(s.chat.threads[0], true).is_empty()
+        }
+    }
+}

@@ -115,8 +115,9 @@ and press **Send** when ready. If the result is stale, run the cell again first.
 Both chats look up relevant passages in the bundled Blood guide, compiler error
 table and Bloodnote Reference. Try asking “What does move do here?” Open
 **Sources** beside a reply to read the numbered excerpts the model received.
-Check the model’s advice against them. A question with no matching references
-still works and has no Sources button.
+Check the model’s advice against them. Ask can answer without a matching
+reference. Edit always includes tested examples for functions, structs, loops,
+UTF-8 bytes, vectors and maps.
 
 Choose **Model** in a chat or **Settings → Assistant** to configure the app-wide provider.
 
@@ -149,8 +150,8 @@ The agent runs as your OS user. Local pipes alone do not sandbox it. Never paste
 a key into a cell, chat or model field. Agent processes and notebook programs
 can inherit environment variables.
 
-Each send shares your question, matching public excerpts, up to six earlier exchanges
-and a size-limited snapshot of the chosen scope with the provider. This includes source, Markdown and
+Each send shares your question, matching public excerpts, up to six completed
+exchanges in the same mode and a size-limited snapshot of the chosen scope with the provider. This includes source, Markdown and
 current text output, including errors. Review them for sensitive content. Binary
 media and package locks are excluded. There is one active request at a time.
 The last twelve exchanges stay in memory per thread until you clear it, reload the
@@ -160,7 +161,8 @@ Clearing a chat in Bloodnote does not delete the agent’s own records.
 ### Review edits from an agent
 
 In the notebook **Assistant** drawer, **Ask** is the default. Choose **Edit**
-with an ACP agent that supports MCP tools. Try “Add a Markdown explanation above
+with an ACP agent that supports MCP tools. Check that the button says
+**Send edit**. Try “Add a Markdown explanation above
 the function and change the example to call it with 14.” Press **Send**.
 
 * Review each proposal in the notebook area. Red lines are removed, green lines
@@ -176,6 +178,15 @@ insert, update, move and delete cells in that copy. Only you can run cells.
 If the agent only replies in text, there is nothing to apply.
 Inline chats and Ollama always use Ask. **Clear** discards pending proposals
 and returns the drawer to Ask. Closing the drawer hides a pending review.
+
+If the agent gives you an outline or says it cannot edit, check the label on
+the reply. **Retry in Edit** puts your last question back in the composer.
+Review it and press **Send edit**. Earlier Ask answers and unsuccessful edits
+stay visible in the drawer and are excluded from the new Edit request.
+
+If no changes arrive, the drawer reports whether the agent connected to
+the MCP tools or asked for an ACP permission that Bloodnote declined.
+**Test connection** checks the agent session and model list only.
 
 ### Start an edit from a cell
 
