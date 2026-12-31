@@ -359,7 +359,9 @@ The worker starts a fresh process in a private temporary directory and exchanges
 ACP v1 JSON-RPC messages over pipes. Each request initializes the agent and opens
 a fresh session. A test ends there and returns only model IDs. A chat may set
 a model via config options or the older session model API, then sends one text
-prompt including the scoped context, sources and recent history.
+prompt including the scoped context, sources and up to six completed turns
+from the same mode. Ask and Edit share the visible thread. A retry copies the
+question into an unsent draft and leaves the previous reply behind.
 
 Only text chunks from the matching session flow back to the desktop. The client
 rejects permission requests, filesystem and terminal operations. The agent may
@@ -383,6 +385,10 @@ the provider permits inference with the selected model.
    [ACP session setup](https://agentclientprotocol.com/protocol/v1/session-setup).
    It launches the same Bloodnote binary with `--notebook-mcp` and the turn
    directory. Ask and provider tests advertise an empty server list.
+   Edit includes a small set of compiler-tested notebook examples in addition
+   to matched references. The MCP server marks initialization in the turn
+   directory. The ACP worker separately records whether it refused a permission
+   request. Both markers are temporary and contain no prompt or response text.
 3. `pkg/assistant/tools.blood` maps five typed calls to a working copy.
    `read_cell` sees staged changes. The other tools append validated changes
    to an atomic JSON file in that directory. There is no tool for executing

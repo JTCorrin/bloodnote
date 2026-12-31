@@ -12,23 +12,23 @@ export BEFORE GITHUB_SHA
 BEFORE=$(git rev-parse HEAD)
 mkdir -p docs/releases
 # The previous notes or a manual dispatch must never select the new beta.
-touch docs/releases/v0.1.1-beta.9.md
+touch docs/releases/v0.1.1-beta.10.md
 git add docs
 git commit -qm previous
 GITHUB_SHA=$(git rev-parse HEAD)
 export GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main
 [[ -z $(bash "$script") ]]
 BEFORE=$GITHUB_SHA
-touch docs/releases/v0.1.1-beta.10.md
+touch docs/releases/v0.1.1-beta.11.md
 git add docs
 git commit -qm beta
 GITHUB_SHA=$(git rev-parse HEAD)
-[[ $(bash "$script") == v0.1.1-beta.10 ]]
+[[ $(bash "$script") == v0.1.1-beta.11 ]]
 [[ -z $(GITHUB_EVENT_NAME=pull_request bash "$script") ]]
 [[ -z $(GITHUB_EVENT_NAME=workflow_dispatch bash "$script") ]]
 [[ -z $(GITHUB_REF=refs/heads/topic bash "$script") ]]
 BEFORE=$GITHUB_SHA
-echo changed > docs/releases/v0.1.1-beta.10.md
+echo changed > docs/releases/v0.1.1-beta.11.md
 git commit -qam later
 GITHUB_SHA=$(git rev-parse HEAD)
 [[ -z $(bash "$script") ]]

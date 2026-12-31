@@ -103,6 +103,7 @@ jobs:
         run: |
           xvfb-run -a bash scripts/editor.sh
           xvfb-run -a python3 scripts/assistant-ui.py
+          xvfb-run -a python3 scripts/assistant-edits-ui.py
           xvfb-run -a bash scripts/packages.sh
           xvfb-run -a bash scripts/preview.sh
           xvfb-run -a bash scripts/playground.sh
@@ -161,7 +162,7 @@ jobs:
           if [[ -f $notes ]]; then cp "$notes" notes.md; else echo "Bloodnote $BLOODNOTE_TAG" > notes.md; fi
           printf "\n%s\n" "Apple Silicon requires macOS 15+ and Xcode Command Line Tools 16.3+. $signing Linux needs Clang, LLD and a Vulkan driver." >> notes.md
           if [[ $GITHUB_REF == refs/heads/main ]]; then
-            [[ $BLOODNOTE_TAG == v0.1.1-beta.10 ]]
+            [[ $BLOODNOTE_TAG == v0.1.1-beta.11 ]]
             gh api "repos/$GITHUB_REPOSITORY/git/refs" -X POST -f ref="refs/tags/$BLOODNOTE_TAG" -f sha="$GITHUB_SHA"
           fi
           gh release create "$BLOODNOTE_TAG" Bloodnote-* SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file notes.md --generate-notes --prerelease

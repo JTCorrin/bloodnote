@@ -52,7 +52,9 @@ priv fn topic(question: Set<str>, data: Set<str>, app: bool) -> Option<Topic> {
         Topic { keys: "closure closures capture captures", chapter: "Closures" }
         Topic { keys: "derive derives trait traits", chapter: "Derives" }
         Topic { keys: "namespace namespaces imports import unbound_name", chapter: "A file" }
-        Topic { keys: "str string strings interpolation bytes", chapter: "Text and bytes", example: "Strings and interpolation" }
+        Topic { keys: "map maps hashmap histogram", chapter: "Types", example: "Counting with maps" }
+        Topic { keys: "tokenizer tokenization tokenise tokenize bpe utf8 byte bytes vec vector vectors arrays", chapter: "Text and bytes", example: "Bytes and vectors" }
+        Topic { keys: "str string strings interpolation", chapter: "Text and bytes", example: "Strings and interpolation" }
         Topic { keys: "loop loops while ranges continue break for", chapter: "Control flow", example: "Loops and ranges" }
         Topic { keys: "if else branches", chapter: "Control flow", example: "If expressions" }
         Topic { keys: "test tests assert", chapter: "Tests", example: "Tests" }
@@ -99,15 +101,21 @@ priv fn select_sources(question: str, context: str, guide: Guide) -> Vec<Source>
             break
         }
     }
-    if !choice.example.is_empty() {
-        for t in notebook.reference(choice.example) {
-            if t.title == choice.example {
-                result.push(Source { title: "Bloodnote Reference · ${t.title}", text: excerpt("${t.note}\n\n```blood\n${t.example}\n```", 1200) })
-                break
-            }
+    if !choice.example.is_empty() { add_examples(mut result, [choice.example.clone()]) }
+    move result
+}
+
+/// These are the same examples the compiler tests execute as standalone
+/// notebook cells. Retain the most relevant chapter and avoid duplicate hits.
+priv fn add_examples(mut result: Vec<Source>, titles: Vec<str>) {
+    for t in notebook.reference("") {
+        if !titles.contains(t.title) { continue }
+        let title = "Bloodnote Reference · ${t.title}"
+        let duplicate = for item in result { if item.title == title { break true } } else { false }
+        if !duplicate {
+            result.push(Source { title: move title, text: excerpt("${t.note}\n\n```blood\n${t.example}\n```", 1200) })
         }
     }
-    move result
 }
 
 priv fn bundled(executable: str, file: str) -> str needs { std.sys.Fs } {
@@ -122,9 +130,13 @@ priv fn bundled(executable: str, file: str) -> str needs { std.sys.Fs } {
     ""
 }
 
-pub fn references(executable: str, question: str, context: str) -> Vec<Source> needs { std.sys.Fs } {
+pub fn references(executable: str, question: str, context: str, editing: bool = false) -> Vec<Source> needs { std.sys.Fs } {
     let guide = Guide { errors: bundled(executable, "errors.md"), language: bundled(executable, "language.md") }
-    select_sources(question, context, guide)
+    let result = select_sources(question, context, guide)
+    if editing {
+        add_examples(mut result, ["Functions", "Structs", "Loops and ranges", "Bytes and vectors", "Counting with maps"])
+    }
+    move result
 }
 
 test "checker rows, guide sections and local examples are numbered in the actual prompt" {
@@ -173,4 +185,17 @@ test "explanations match the starter function, loops and the app entry point" {
     assert select_sources(ask, code, Guide {})[0].title.ends_with("Functions")
     assert select_sources(ask, "for i in 0..3 { let x = i }", Guide {})[0].title.ends_with("Loops and ranges")
     assert select_sources(ask, "provide { ui.WindowHost } { ui.app.run(move app) }", Guide {})[0].title.ends_with("UI app preview")
+}
+
+test "edit references include runnable Blood basics for open-ended requests and tokenizer lessons" {
+    provide { std.sys.MemFs } {
+        let q = "Create a bite-sized BPE tokenizer notebook"
+        let found = references("", q, "Notebook\n", true)
+        assert found.len() == 5 && found[0].title.ends_with("Bytes and vectors")
+        let info = user_message(Request { model: "", provider: "OpenCode", history: [], question: q, context: "", sources: move found })
+        assert info.contains("fn byte_ids") && info.contains("text.byte(i)") && info.contains("Vec<u64>")
+        assert info.contains("Map.new()") && info.contains("struct Point") && info.contains("for i in") && info.contains("fn twice")
+        assert references("", "Create a new lesson", "", true).len() == 5
+        assert references("", "Create a new lesson", "").is_empty()
+    }
 }

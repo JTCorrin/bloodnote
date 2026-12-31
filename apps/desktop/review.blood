@@ -70,7 +70,13 @@ priv fn finish_chat(mut s: State, error: str, completed: bool) needs { std.sys.F
                     preview_selection(s.book, mut review)
                     if review.valid { s.chat.review = .Some(move review) }
                     else { message = "Invalid proposals. Nothing applied." }
-                } else { message = "No notebook changes were proposed." }
+                } else if std.sys.Fs.exists(std.path.join(job.edit_dir, "declined")) ?? false {
+                    message = "Bloodnote declined an ACP permission request. No changes were staged."
+                } else if std.sys.Fs.exists(std.path.join(job.edit_dir, "connected")) ?? false {
+                    message = "Notebook tools connected. The agent staged no changes."
+                } else {
+                    message = "The agent did not connect to Bloodnote’s MCP tools. Check your agent’s MCP support."
+                }
             } else { message = "Could not read proposals. Nothing applied." }
         }
         remove_edits(job.edit_dir)

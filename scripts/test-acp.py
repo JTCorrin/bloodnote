@@ -64,6 +64,8 @@ prompt = read("session/prompt")
 assert prompt["params"]["sessionId"] == sid
 text = prompt["params"]["prompt"][0]["text"]
 assert all(s in text for s in ["hello\\world", "Earlier reply", "[1] Blood", "Explain this", "update_cell" if editing else "read-only"])
+if editing:
+    assert "read-only tutor" not in text and "EDIT mode" in text and "insert_cell" in text
 send(id="ask", method="session/request_permission", params=dict(sessionId=sid))
 reply = json.loads(input())
 assert reply["id"] == "ask" and reply["result"]["outcome"]["outcome"] == "cancelled"
@@ -137,6 +139,7 @@ with tempfile.TemporaryDirectory() as root:
                                   env=dict(env, EDIT=str(folder), BINARY=worker), capture_output=True, timeout=15, check=True)
             assert edit.stdout.decode() == "First 🩸 second"
             assert (folder / "snapshot.json").read_text() == snapshot
+            assert (folder / "connected").exists() and (folder / "declined").exists()
             plan = json.loads((folder / "changes.json").read_text())
             assert [(e["action"], e["id"]) for e in plan] == [("update", 1), ("insert", 3), ("move", 3), ("delete", 2)]
             assert plan[1]["source"] == "# New 🩸"
