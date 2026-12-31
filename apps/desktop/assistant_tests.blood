@@ -246,6 +246,8 @@ test "Edit is confined to the ACP drawer and offers review controls instead of a
         scene.invalidate()
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
         assert scene.rect_of(scroll_key().child("cells").child("chat-0-1").child("mode")).is_none()
+        click(mut scene, mut s, drawer.child("mode").child("agent"))
+        assert s.messages[s.messages.len()-1] is .Chat(.AgentMode)
         click(mut scene, mut s, mode)
         assert s.messages[s.messages.len()-1] is .Chat(.Mode(true))
         offer_review(mut s)

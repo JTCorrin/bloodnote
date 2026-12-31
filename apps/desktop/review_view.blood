@@ -16,6 +16,7 @@ priv fn mode_row(s: State, mut v: ui.View<Msg>) {
             if s.reply.is_none() { action(mut v, "limit", "Limit ${s.chat.limit}", .Chat(.Limit)) }
             if s.chat.granted { action(mut v, "revoke", "Revoke", .Chat(.Revoke)) }
         } else {
+            if s.reply.is_none() { action(mut v, "agent", "Agent", .Chat(.AgentMode)) }
             v.text("note", if s.chat.editing { "Review before applying" } else { "Read only" }, soft)
         }
     }
