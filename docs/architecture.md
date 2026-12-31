@@ -398,3 +398,17 @@ the provider permits inference with the selected model.
    Autosave follows the usual path. Execution trust resets. The previous
    book and displaced editor buffers support one grouped undo until the
    next mutation. The ID counter stays monotonic across undo.
+
+### From a cell to the Edit drawer
+
+The inline view sends a cell ID and the selected answer's epoch to
+`apps/desktop/cell_request.blood`. A failed run uses the same path with no
+answer epoch. The controller checks the provider, cell, reply or fresh error
+and opens an editable draft. A pending review or draft takes precedence.
+
+The tab keeps a reference to the exchange. The view and Send resolve that
+reference against the notebook revision and current history. This prevents
+a removed answer or a shifted history index from silently selecting another
+answer. Send includes the attachment as untrusted context for that request.
+It keeps the typed instruction in the drawer history. The reply returns
+through the standard review and undo path.

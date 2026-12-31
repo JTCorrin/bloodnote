@@ -82,6 +82,9 @@ priv fn output_view(s: State, i: u64, out: notebook.Output, small: ui.StyleId, m
             action(mut v, "raw", if raw { "Preview" } else { "Raw text" }, .Raw(id))
         }
         if !out.ok && assistant.shareable(out) {
+            if assistant.agent(s.settings.provider) && s.reply.is_none() && s.chat.review.is_none() {
+                action(mut v, "propose-fix", "Propose fix", .Chat(.Propose { id, epoch: .None }))
+            }
             action(mut v, "explain-error", "Explain error", .Chat(.Explain { id, error: true }))
         }
         if !out.text.is_empty() {

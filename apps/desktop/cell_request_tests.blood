@@ -1,0 +1,131 @@
+namespace desktop
+
+priv fn answered_cell() -> State {
+    let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+    s.settings = Settings { provider: "OpenCode", model: "" }
+    open_chat(mut s, 2)
+    s.chat.threads[0].provider = "OpenCode"
+    s.chat.threads[0].turns = [
+        Exchange { epoch: 3, turn: assistant.Turn { question: "Private topic", answer: "Unrelated answer" } }
+        Exchange { epoch: 7, turn: assistant.Turn { question: "What is wrong?", answer: "Use a wider integer here." } }
+    ]
+    s.chat.threads[0].epoch = 8
+    move s
+}
+
+test "Propose edit uses a single selected exchange and a separate, unsent notebook draft" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = answered_cell()
+        let children = Vec.new_linear<std.sys.IoChild>()
+        defer children.drain_with { move child => std.sys.IoChild.abort(move child) }
+        let before = std.json.encode(s.book)
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let inline = scroll_key().child("cells").child("chat-0-2")
+        let answer = inline.child("history-8").child("answers").child("turn-1").child("answer")
+        click(mut scene, mut s, answer.child("propose"))
+        assert s.messages[s.messages.len()-1] is .Chat(.Propose { id: 2, epoch: .Some(7) })
+        chat_action(mut s, .Propose { id: 2, epoch: .Some(7) }, mut children)
+        assert s.chat.drawer && s.chat.editing && children.is_empty() && s.reply.is_none()
+        assert s.chat.threads[1].draft.contains("[2]") && !s.dirty && std.json.encode(s.book) == before
+        let prompt = request_context(s, 0) ?? ""
+        assert prompt.contains("What is wrong?") && prompt.contains("wider integer") && prompt.contains("double(21)")
+        assert !prompt.contains("Private topic") && !prompt.contains("Unrelated answer")
+        assert !(request_context(s, 2) ?? "").contains("wider integer")
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let drawer = ui.key("app").child("window").child("chat-0-0")
+        assert scene.rect_of(drawer.child("history-1").child("answers").child("reference")).is_some()
+        click(mut scene, mut s, drawer.child("attachment").child("remove"))
+        assert s.messages[s.messages.len()-1] is .Chat(.Detach)
+        chat_action(mut s, .Detach, mut children)
+        assert s.chat.target.is_none() && s.chat.threads[1].draft.is_empty()
+        assert !(request_context(s, 0) ?? "").contains("wider integer")
+    }
+}
+
+test "an attachment cannot leak to a different provider, a later turn or a stale request" {
+    let s = answered_cell()
+    prepare_cell_edit(mut s, 2, .Some(7))
+    s.settings.provider = "Codex"
+    assert request_context(s, 0).is_none()
+    s.settings.provider = "Ollama"
+    assert request_context(s, 0).is_none()
+    s.settings.provider = "OpenCode"
+    let _ = s.chat.threads[0].turns.remove(0)?
+    assert (request_context(s, 0) ?? "").contains("wider integer")
+    let _ = s.chat.threads[0].turns.remove(0)?
+    assert request_context(s, 0).is_none()
+    let other = answered_cell()
+    prepare_cell_edit(mut other, 2, .Some(7))
+    other.chat.threads[1].provider = "OpenCode"
+    other.reply = .Some(ReplyJob { id: 0, generation: 0, request: [], started: 0, partial: "A proposal" })
+    end_chat(mut other, "")
+    assert other.chat.target.is_none() && !(request_context(other, 0) ?? "").contains("wider integer")
+    assert !other.chat.threads[1].turns[0].turn.question.contains("wider integer")
+    prepare_cell_edit(mut other, 2, .Some(7))
+    assert other.chat.target.is_some()
+    edited(mut other)
+    assert request_context(other, 0).is_none()
+}
+
+test "cell proposals protect pending drafts, stopped answers and review state" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = answered_cell()
+        let children = Vec.new_linear<std.sys.IoChild>()
+        defer children.drain_with { move child => std.sys.IoChild.abort(move child) }
+        s.chat.threads[0].turns[1].complete = false
+        prepare_cell_edit(mut s, 2, .Some(7))
+        assert !s.chat.drawer
+        open_chat(mut s, 0)
+        s.chat.threads[1].draft = "Keep this"
+        prepare_cell_edit(mut s, 2, .Some(3))
+        assert s.chat.threads[1].draft == "Keep this" && !s.chat.editing && s.chat.target.is_none()
+        s.chat.threads[1].draft = ""
+        prepare_cell_edit(mut s, 2, .Some(3))
+        s.chat.threads[1].draft = "My custom instruction"
+        chat_action(mut s, .Mode(false), mut children)
+        assert s.chat.target.is_none() && s.chat.threads[1].draft == "My custom instruction"
+        s.chat.threads[1].draft = ""
+        prepare_cell_edit(mut s, 2, .Some(3))
+        chat_action(mut s, .Clear(2), mut children)
+        assert s.chat.target.is_none() && s.chat.threads[1].draft.is_empty()
+        let other = answered_cell()
+        offer_review(mut other)
+        prepare_cell_edit(mut other, 2, .Some(3))
+        assert other.chat.review.is_some() && other.chat.target.is_none()
+    }
+}
+
+test "Propose fix requires a fresh text error and an ACP provider" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        let failure = notebook.Output { ok: false, elapsed_ms: 2, text: "invalid expression" }
+        s.book.cells[1].output = .Some(failure.clone())
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        let host = ui.FakeShell {}
+        scene.prefer(.Instant)
+        let fix = cell_key(s, 1).child("result-bar").child("propose-fix")
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(fix).is_none()
+        prepare_cell_edit(mut s, 2, .None)
+        assert !s.chat.drawer
+        s.settings.provider = "OpenCode"
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        click(mut scene, mut s, fix)
+        assert s.messages[s.messages.len()-1] is .Chat(.Propose { id: 2, epoch: .None })
+        prepare_cell_edit(mut s, 2, .None)
+        assert s.chat.editing && s.reply.is_none() && s.chat.threads[0].draft.contains("smallest fix")
+        s.settings.provider = "Codex"
+        assert request_context(s, 0).is_none()
+        s.settings.provider = "OpenCode"
+        s.book.cells[1].output = .Some(notebook.Output { stale: true, ..failure })
+        assert request_context(s, 0).is_none()
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(fix).is_none()
+    }
+}

@@ -21,7 +21,7 @@ pub struct Request {
 pub const MAX_INPUT: u64 = 524288
 pub const MAX_OUTPUT: u64 = 32768
 
-priv fn excerpt(value: str, limit: u64) -> str {
+pub fn excerpt(value: str, limit: u64) -> str {
     if value.len() <= limit { return value.clone() }
     "${value[0..value.floor_char_boundary(limit)]}\n[truncated]"
 }

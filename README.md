@@ -172,10 +172,23 @@ the function and change the example to call it with 14.” Press **Send**.
   next notebook change, including a new result. Running still requires your approval.
 
 Edit gives the agent a temporary snapshot of the notebook and tools to read,
-insert, update, move and delete cells in that copy. Bloodnote never runs code
-from the agent. If the agent only replies in text, there is nothing to apply.
+insert, update, move and delete cells in that copy. Only you can run cells.
+If the agent only replies in text, there is nothing to apply.
 Inline chats and Ollama always use Ask. **Clear** discards pending proposals
 and returns the drawer to Ask. Closing the drawer hides a pending review.
+
+### Start an edit from a cell
+
+With an ACP agent selected, choose **Propose edit** beside a completed inline
+answer, or **Propose fix** beside a current error. This opens a draft in the
+notebook drawer. Review the attached question and answer or error, adjust the
+request and press **Send**. Sending from the drawer shares notebook context
+with the agent. Only the selected exchange is attached from the cell chat.
+The rest stays in the cell.
+
+**Remove** detaches the reference. If you have typed your own instructions,
+they stay in the draft. If you already have an unsent drawer draft, finish
+or clear it before starting a proposal from a cell.
 
 ## Use a package in a notebook
 

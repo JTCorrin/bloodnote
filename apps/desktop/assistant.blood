@@ -6,6 +6,7 @@ priv struct Chat {
     threads: Vec<Thread> = []
     drawer: bool = false
     editing: bool = false
+    target: Option<CellRequest> = .None
     revision: u64 = 0
     review: Option<Review> = .None
     undo: Option<UndoReview> = .None
@@ -22,6 +23,7 @@ priv struct Thread {
 }
 
 priv struct Exchange {
+    complete: bool = true
     turn: assistant.Turn
     sources: Vec<assistant.Source> = []
     epoch: u64 = 0
@@ -41,6 +43,7 @@ priv struct ReplyJob {
 }
 
 priv enum ChatAction {
+    Propose { id: u64, epoch: Option<u64> }, Detach,
     Mode { edit: bool }, ToggleChange { index: u64 }, Accept, Reject, Undo,
     Explain { id: u64, error: bool }, Open { id: u64 }, Hide { id: u64 }, Clear { id: u64 }, Setup { id: u64 },
     Draft { id: u64, value: str }, Send { id: u64 }, Stop,
@@ -117,7 +120,10 @@ priv fn begin_chat(mut s: State, id: u64, mut children: Vec<std.sys.IoChild>) ne
         s.chat.threads[k].error = "Clear this chat before sending it to a different provider."
         return
     }
-    let context = assistant.context(s.book, id) ?? { return }
+    let context = request_context(s, id) ?? {
+        s.chat.threads[k].error = "Cell reference changed. Remove it or choose a fresh one."
+        return
+    }
     let sources = assistant.references(s.painter, q, context)
     let history: Vec<assistant.Turn> = []
     let turns = s.chat.threads[k].turns
@@ -152,10 +158,11 @@ priv fn end_chat(mut s: State, error: str) {
     let k = thread_index(s.chat, job.id) ?? { return }
     s.chat.threads[k].error = error.clone()
     if job.partial.is_empty() { return }
+    if job.id == 0 { s.chat.target = .None }
     let question = std.mem.replace(mut s.chat.threads[k].draft, "")
     let turn = assistant.Turn { question: move question, answer: move job.partial }
     let epoch = s.chat.threads[k].epoch
-    s.chat.threads[k].turns.push(Exchange { turn: move turn, sources: move job.sources, epoch })
+    s.chat.threads[k].turns.push(Exchange { complete: error.is_empty(), turn: move turn, sources: move job.sources, epoch })
     if s.chat.threads[k].turns.len() > 12 { s.chat.threads[k].turns.drop_front(1) }
     s.chat.threads[k].epoch += 1
 }
@@ -230,8 +237,11 @@ priv fn open_model(mut s: State) {
 priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std.sys.IoChild>)
     needs { std.sys.Process, std.sys.Fs, ui.WindowHost } {
     match move action {
+        .Propose { id, epoch } => prepare_cell_edit(mut s, id, epoch)
+        .Detach => if s.reply.is_none() { detach_cell(mut s) }
         .Mode(edit) => {
             if s.chat.drawer && s.reply.is_none() && s.chat.review.is_none() && assistant.agent(s.settings.provider) {
+                if !edit { detach_cell(mut s) }
                 s.chat.editing = edit
                 review_message(mut s, "")
             }
@@ -248,7 +258,8 @@ priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std
             if thread_index(s.chat, id) is .Some(k) { s.chat.threads[k].open = false }
         }
         .Clear(id) => {
-            if id == 0 { s.chat.review = .None; s.chat.editing = false }
+            if id == 0 { s.chat.review = .None; s.chat.editing = false; s.chat.target = .None }
+            else if s.chat.target is .Some(target) && target.id == id { detach_cell(mut s) }
             if s.reply is .Some(job) && job.id == id { stop_chat(mut s, mut children, "") }
             if thread_index(s.chat, id) is .Some(k) {
                 let epoch = s.chat.threads[k].epoch + 1
@@ -283,6 +294,7 @@ priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std
         .Model(value) => s.edit_model = move value
         .SaveModel => {
             if s.reply.is_some() || !s.connection.operation.is_empty() || !assistant.valid(s.edit_provider, s.edit_model.trim()) { return }
+            detach_cell(mut s)
             s.chat.editing = false
             s.settings.provider = s.edit_provider.clone()
             s.settings.model = s.edit_model.trim().clone()

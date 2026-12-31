@@ -14,6 +14,7 @@ test "beta releases compare numerically, stable releases skip previews, and both
     let ten = fixture("0.1.1-beta.10", true)
     let feed = "[$ten,$nine,$stable]"
     assert select(feed, "v0.1.1-beta.9", false) is .Available(o) && o.tag == "v0.1.1-beta.10" && o.bytes == 222 && o.checksum == HASH
+    assert select(feed, "v0.1.1-beta.9", true) is .Available(o) && o.tag == "v0.1.1-beta.10" && o.bytes == 333 && o.checksum == HASH
     assert select(feed, "v0.1.1-beta.10", true) is .Current
     assert select(feed, "v0.1.0", false) is .Current
     assert select(feed, "v0.0.9", true) is .Available(o) && o.tag == "v0.1.0" && o.bytes == 333
