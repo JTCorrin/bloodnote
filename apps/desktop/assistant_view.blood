@@ -1,0 +1,92 @@
+namespace desktop
+
+priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
+    let id = t.id
+    let asking = s.reply is .Some(job) && job.id == id && job.generation == s.generation
+    let heading = v.style(text(14.0, ui.FACE_SEMIBOLD, grey(241)))
+    let small = v.style(text(12.0, ui.FACE_REGULAR, grey(182)))
+    let body = v.style(text(14.0, ui.FACE_REGULAR, grey(223)))
+    let accent = v.style(text(13.0, ui.FACE_SEMIBOLD, ui.Color.srgb(252, 111, 121, 1.0)))
+    let size = if drawer { ui.Sizing.Fixed(drawer_width(s, v.width())) } else { ui.Sizing.Fill }
+    let h = if drawer { ui.Sizing.Fill } else { ui.Sizing.Hug }
+    let frame = panel_style(mut v, 14.0)
+    v.col("chat-${s.generation}-$id", ui.Box { style: frame, w: size, h, gap: 9.0 }) { mut v =>
+        v.row("head", ui.Box { gap: 5.0, align: .Center }) { mut v =>
+            v.text("scope", if drawer { "Notebook assistant" } else { "Assistant  ·  Cell [$id]" }, heading)
+            v.space()
+            action(mut v, "model", "Model", .Chat(.Setup(id)))
+            action(mut v, "clear", "Clear", .Chat(.Clear(id)))
+            action(mut v, "hide", "Close", .Chat(.Hide(id)))
+        }
+        let scope = if drawer { "all cells" } else { "this cell" }
+        let model = s.settings.model
+        let short = if model.len() > 25 { "${model[0..model.floor_char_boundary(24)]}…" } else { model.clone() }
+        v.text("provider", "${s.settings.provider}  /  $short", small)
+        v.text_box("notice", "Send shares $scope, current text output and recent chat.", .Fill, .Hug, small)
+        if !t.error.is_empty() { v.text("error", t.error, accent) }
+        if drawer || asking || !t.turns.is_empty() {
+            let height = if drawer { ui.Sizing.Fill } else { ui.Sizing.Fixed(194.0) }
+            v.scroll("history-${t.epoch}", ui.Box { h: height }) { mut v =>
+                v.col("answers", ui.Box { gap: 10.0 }) { mut v =>
+                    if asking && s.reply is .Some(job) {
+                        v.text("pending", t.draft, small)
+                        v.text_box("stream", if job.partial.is_empty() { "Waiting for a reply…" } else { job.partial.clone() }, .Fill, .Hug, body)
+                    }
+                    if drawer && !asking && t.turns.is_empty() {
+                        v.text("intro", "Ask about the notebook, its definitions or a compiler error. Chats stay in this tab.", body)
+                    }
+                    for j in 0..t.turns.len() {
+                        let i = t.turns.len() - 1 - j
+                        let turn = t.turns[i]
+                        v.col("turn-$i", ui.Box { gap: 6.0 }) { mut v =>
+                            v.text("you", turn.question, small)
+                            v.row("answer", ui.Box { align: .Center }) { mut v =>
+                                v.text("name", "Assistant", accent)
+                                v.space()
+                                icon_action(mut v, "copy", .Copy, "Copy reply", .Chat(.Copy { id, index: i }))
+                            }
+                            v.text_box("reply", turn.answer, .Fill, .Hug, body)
+                        }
+                    }
+                }
+            }
+        }
+        v.row("compose", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            if asking {
+                v.text("working", "Responding…", small)
+                v.space()
+                action(mut v, "stop", "Stop", .Chat(.Stop))
+            } else {
+                v.field("question-${t.epoch}", "Ask about $scope", t.draft, ui.FieldSpec {}) { move value =>
+                    .Chat(.Draft { id, value: move value })
+                }
+                if s.reply.is_none() {
+                    v.on_key(.Enter, ui.Mods {}, .Chat(.Send(id)))
+                    let send = v.style(ui.Style { bg: .Some(ui.Color.srgb(187, 32, 45, 1.0)), radius: 4.0,
+                        pad: ui.Insets.xy(12.0, 7.0), ..text(13.0, ui.FACE_SEMIBOLD, grey(255)) })
+                    v.button_styled("send", "Send", send, .Chat(.Send(id)))
+                } else { v.text("busy", "Chat busy", small) }
+            }
+        }
+    }
+}
+
+priv fn assistant_settings(s: State, mut v: ui.View<Msg>) {
+    sheet("assistant-settings", "Assistant model", 480.0, mut v) { mut v =>
+        let hint = v.style(text(13.0, ui.FACE_REGULAR, grey(190)))
+        v.row("providers", ui.Box { gap: 6.0 }) { mut v =>
+            for name in ["Ollama", "OpenAI", "Anthropic", "OpenRouter"] {
+                if name == s.edit_provider { v.text("current", name, v.style(text(14.0, ui.FACE_SEMIBOLD, red()))) }
+                else { action(mut v, name, name, .Chat(.Provider(name.clone()))) }
+            }
+        }
+        v.field("model-${s.edit_provider}", "Model ID", s.edit_model, ui.FieldSpec {}) { move value => .Chat(.Model(move value)) }
+        let tip = if s.edit_provider == "Ollama" { "Use an installed model from Ollama on 127.0.0.1:11434. For example, qwen2.5-coder:7b." }
+            else { "Set ${assistant.key_name(s.edit_provider)} before launching Bloodnote. Never paste keys here. Notebook programs can also access inherited environment variables." }
+        v.text_box("tip", tip, .Fill, .Hug, hint)
+        if s.reply.is_some() { v.text("busy", "Stop the current reply to change models.", hint) }
+        else if assistant.valid(s.edit_provider, s.edit_model.trim()) {
+            action(mut v, "apply", "Save model", .Chat(.SaveModel))
+        } else { v.text("required", "Enter a valid model ID.", hint) }
+    }
+}

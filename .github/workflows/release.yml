@@ -83,6 +83,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           xvfb-run -a bash scripts/editor.sh
+          xvfb-run -a python3 scripts/assistant-ui.py
           xvfb-run -a bash scripts/packages.sh
           xvfb-run -a bash scripts/preview.sh
           xvfb-run -a bash scripts/playground.sh
@@ -96,6 +97,7 @@ jobs:
             ${{ runner.temp }}/refresh.png
             ${{ runner.temp }}/markdown-links.png
             ${{ runner.temp }}/editor-*.png
+            ${{ runner.temp }}/assistant-*.png
             ${{ runner.temp }}/delete-menu.png
             ${{ runner.temp }}/delete-warning.png
             ${{ runner.temp }}/deleted.png
