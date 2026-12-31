@@ -50,7 +50,7 @@ with HTTPServer(("127.0.0.1", 11434), LocalModel) as server:
             window = subprocess.check_output(["xdotool", "search", "--name", "Bloodnote"]).splitlines()[0]
             xdo("windowfocus", window)
             capture("start")
-            xdo("mousemove", "490", "40", "click", "1")
+            xdo("mousemove", "465", "40", "click", "1")
             time.sleep(1)
             capture("open")
             xdo("mousemove", "775", "748", "click", "1")

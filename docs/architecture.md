@@ -309,3 +309,23 @@ The playground references UI directly. For a pinned transitive UI, the temporary
 manifest reuses its approved permissions on that direct dependency. A sibling package
 with no separate tag uses its locked commit. The scratch workspace excludes the bundled
 UI members to avoid name collisions. Ordinary cells keep the original grant list.
+
+## Following an assistant request
+
+The inline chat and drawer call one controller. Each open tab owns its threads.
+A positive cell ID follows a cell as it moves. ID zero identifies the notebook
+conversation. The model stores neither chats nor credentials in the notebook.
+
+On Send the controller snapshots the current source, Markdown and fresh text
+results for the chosen scope. It excludes package pins, encoded media and stale
+output. The assistant package limits context and history and creates a typed
+request. The desktop pumps it through a nonblocking pipe to a child copy of
+Bloodnote. Only the worker constructs the AIConnect model and calls the network.
+The local client permits cleartext only for the fixed Ollama endpoint. Cloud
+providers use the default HTTPS policy and look up their own environment keys.
+
+One request can run alongside a compiler job. The host checks the active notebook
+generation and cell ID before accepting a reply. Stop, tab switches, reloads and
+deleting the source cell abort the worker. The UI displays only answer text,
+renders completed Markdown without activating links, and keeps the original text
+available for copying. Responses cannot invoke notebook actions.
