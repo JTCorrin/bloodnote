@@ -1,6 +1,5 @@
 """Exercise the real packaged assistant worker against a loopback Ollama fixture."""
 import json
-import os
 import selectors
 import subprocess
 import sys
@@ -11,6 +10,14 @@ first = threading.Event()
 
 
 class Ollama(BaseHTTPRequestHandler):
+    def do_GET(self):
+        assert self.path == "/api/tags"
+        assert not self.headers.get("Authorization")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{"models":[{"name":"test:7b"},{"name":"demo"}]}')
+
     def do_POST(self):
         assert self.path == "/api/chat"
         assert not self.headers.get("Authorization")
@@ -56,7 +63,10 @@ with HTTPServer(("127.0.0.1", 11434), Ollama) as server:
             if child.poll() is None:
                 child.kill()
 
-request["provider"] = "OpenAI"
-env = dict(os.environ, OPENAI_API_KEY="")
-result = subprocess.run(worker, input=json.dumps(request).encode(), capture_output=True, env=env, timeout=10)
-assert result.returncode == 2 and not result.stdout
+settings = [sys.argv[1], "--assistant-settings"]
+with HTTPServer(("127.0.0.1", 11434), Ollama) as server:
+    threading.Thread(target=server.handle_request, daemon=True).start()
+    result = subprocess.run(settings + ["test", "Ollama"], capture_output=True, timeout=15, check=True)
+    assert json.loads(result.stdout)["models"] == ["demo", "test:7b"]
+result = subprocess.run(settings + ["save", "OpenAI"], input=b"bad token\n", capture_output=True, timeout=10)
+assert result.returncode == 8 and not result.stdout
