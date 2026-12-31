@@ -132,7 +132,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                     let accent = v.style(ui.Style { bg: .Some(ui.Color.srgb(192, 34, 45, 1.0)), radius: 4.0,
                         pad: ui.Insets.xy(14.0, 7.0), ..text(13.0, ui.FACE_SEMIBOLD, grey(255)) })
                     if s.active.is_some() { v.button_styled("stop", "Stop", accent, .Cancel) }
-                    else if !s.chat.drawer || s.chat.review.is_none() { icon_action(mut v, "all", .RunAll, "Run all", .All) }
+                    else if !s.chat.drawer || (s.chat.review.is_none() && !(s.reply is .Some(run) && run.task.limit > 0)) { icon_action(mut v, "all", .RunAll, "Run all", .All) }
                 }
                 if s.org.panel is .Some(panel) { organizer_panel(s, panel, mut v) }
                 if s.finding { find_panel(s, mut v) }
@@ -160,7 +160,11 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                         action(mut v, "no", "Cancel", .Dismiss)
                     }
                 }
-                if s.chat.drawer && s.chat.review is .Some(review) {
+                if s.chat.drawer && s.reply is .Some(work) && work.permission is .Some(ask) {
+                    tool_prompt(s.settings.provider, work.started, ask, mut v)
+                } else if s.chat.drawer && s.reply is .Some(job) && job.task.batch is .Some(batch) && !batch.approved {
+                    permission_view(batch, mut v)
+                } else if s.chat.drawer && s.chat.review is .Some(review) {
                     review_view(review, mut v)
                 } else {
                     v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>

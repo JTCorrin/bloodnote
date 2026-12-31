@@ -105,7 +105,9 @@ unsupported URL schemes inactive.
 Select **+ Assistant** below a code or Markdown cell to ask about that cell.
 Choose **Assistant** in the toolbar for a separate conversation about the notebook.
 Try asking “Why does this expression return 42?” or “Which functions are shared
-between these cells?” Press Enter or **Send**. Use **Stop** to interrupt a reply,
+between these cells?” In the drawer, Enter adds a line. Ctrl+Enter on Linux
+or Cmd+Enter on macOS sends the prompt. Inline chats still send with Enter.
+Use **Stop** to interrupt a reply,
 **Close** to hide the conversation or **Clear** to forget it.
 
 Use **Explain code** on a code cell or **Explain error** beside a failed run.
@@ -145,7 +147,7 @@ The agent handles sign-in and any remote connections. You can also use Ollama.
 
 **Use a trusted agent and trusted notebooks.** An agent may send content to its
 provider, save logs or transcripts, and use tools independently. Bloodnote
-declines ACP permission requests and exposes no file or terminal operations.
+exposes no ACP file or terminal operations. Ask and inline chats decline tool permission requests.
 The agent runs as your OS user. Local pipes alone do not sandbox it. Never paste
 a key into a cell, chat or model field. Agent processes and notebook programs
 can inherit environment variables.
@@ -184,9 +186,45 @@ the reply. **Retry in Edit** puts your last question back in the composer.
 Review it and press **Send edit**. Earlier Ask answers and unsuccessful edits
 stay visible in the drawer and are excluded from the new Edit request.
 
-If no changes arrive, the drawer reports whether the agent connected to
-the MCP tools or asked for an ACP permission that Bloodnote declined.
+In **Edit** and **Agent**, providers such as Antigravity can ask permission
+to call a tool. Check the tool name and details supplied by the agent in the
+main pane. Choose **Allow once** for that call, **Decline** to refuse it, or
+**Stop** to end the task. If you expect a notebook edit and see an unrelated
+command, decline it. These prompts are independent of notebook execution
+permissions. A tool can have effects outside the notebook.
+
+Bloodnote declines requests without a clear, single-use option. If no changes
+arrive, the drawer reports whether the agent connected to the notebook tools
+or encountered a declined request.
 **Test connection** checks the agent session and model list only.
+
+### Run and debug with Agent
+
+Choose **Agent** in the notebook drawer with an ACP provider. Try “Check the
+last example. Fix the mistake, run the corrected cell and explain the result.”
+Click **Limit** to choose 3, 6 (default) or 12 checks and runs per task.
+Press **Start agent**. A batch can include up to eight code cells and stops
+at the first failure. The overall task timeout is ten minutes.
+
+**Review before running.** The permission screen shows exactly what Blood
+will compile, including earlier shared definitions. A check asks the compiler
+to validate the source. A run can execute native code with your account’s
+permissions. The agent receives text results and diagnostics, up to 8 KiB per
+cell. Never run untrusted code. A scratch directory does not isolate your
+files or network. Rejecting changes or restoring a notebook cannot undo
+external effects.
+
+* **Allow once** authorizes just the displayed request.
+* **Allow for session** allows future checks and runs in this notebook,
+  including new code from the agent. Use **Revoke** to require approval again.
+  Stop, closing the drawer, changing tabs, switching modes or changing provider
+  also end session access.
+* **Cancel** or **Stop** interrupts the agent and its current compiler job.
+
+Use **Show results** on the reply to inspect the attempts. Approve the final
+changes in the usual review. Text results can accompany accepted cells when
+the generated code still matches what ran. Runs with no proposals leave the
+notebook unchanged. Restore packages and run live UI previews manually.
 
 ### Start an edit from a cell
 

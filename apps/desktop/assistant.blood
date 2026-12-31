@@ -3,9 +3,13 @@ namespace desktop
 /// Session state lives with the tab. A running process belongs to the window
 /// and is cancelled on generation changes, even when two books share IDs.
 priv struct Chat {
+    composer: Composer = Composer {}
     threads: Vec<Thread> = []
     drawer: bool = false
     editing: bool = false
+    agent_mode: bool = false
+    granted: bool = false
+    limit: u64 = 6
     target: Option<CellRequest> = .None
     revision: u64 = 0
     review: Option<Review> = .None
@@ -23,6 +27,9 @@ priv struct Thread {
 }
 
 priv struct Exchange {
+    details: bool = false
+    agent_mode: bool = false
+    activity: Vec<RunEntry> = []
     editing: bool = false
     complete: bool = true
     turn: assistant.Turn
@@ -31,6 +38,9 @@ priv struct Exchange {
 }
 
 priv struct ReplyJob {
+    permission: Option<assistant.Permission> = .None
+    last_prompt: u64 = 0
+    task: AgentTask = AgentTask {}
     edit_dir: str = ""
     revision: u64 = 0
     sources: Vec<assistant.Source> = []
@@ -44,6 +54,9 @@ priv struct ReplyJob {
 }
 
 priv enum ChatAction {
+    Permit { started: u64, nonce: u64, allow: bool },
+    Compose { ev: ui.InputEvent, advance: f32, width: u64, height: u64 },
+    Details { epoch: u64 }, AgentMode, Limit, Revoke, Approve { nonce: u64, session: bool },
     Propose { id: u64, epoch: Option<u64> }, Detach,
     RetryEdit { epoch: u64 }, Mode { edit: bool }, ToggleChange { index: u64 }, Accept, Reject, Undo,
     Explain { id: u64, error: bool }, Open { id: u64 }, Hide { id: u64 }, Clear { id: u64 }, Setup { id: u64 },
@@ -108,10 +121,10 @@ priv fn reply_error(code: u8, provider: str) -> str {
 
 /// Keep the visible thread intact but do not replay a tutor refusal into an
 /// editing session, or a stale tool result into a read-only conversation.
-priv fn recent_turns(t: Thread, editing: bool) -> Vec<assistant.Turn> {
+priv fn recent_turns(t: Thread, editing: bool, agent_mode: bool = false) -> Vec<assistant.Turn> {
     let history: Vec<assistant.Turn> = []
     for exchange in t.turns {
-        if exchange.editing != editing || !exchange.complete { continue }
+        if exchange.editing != editing || exchange.agent_mode != agent_mode || !exchange.complete { continue }
         history.push(exchange.turn.clone())
         if history.len() > 6 { history.drop_front(1) }
     }
@@ -131,6 +144,8 @@ priv fn retry_edit(mut s: State, epoch: u64) {
         s.chat.threads[k].draft = move question
         s.chat.threads[k].epoch += 1
         s.chat.editing = true
+        s.chat.agent_mode = false
+        s.chat.granted = false
         review_message(mut s, "")
         return
     }
@@ -162,7 +177,13 @@ priv fn begin_chat(mut s: State, id: u64, mut children: Vec<std.sys.IoChild>) ne
         return
     }
     let sources = assistant.references(s.painter, q, context, editing)
-    let history = recent_turns(s.chat.threads[k], editing)
+    let agent_mode = editing && s.chat.agent_mode
+    if agent_mode && (s.active.is_some() || s.confirm.is_some() || s.play.live != 0 || s.deps.open || needs_restore(s)) {
+        s.chat.threads[k].error = "Finish any active run or restore notebook packages before using Agent."
+        return
+    }
+    let limit = if agent_mode { s.chat.limit } else { 0u64 }
+    let history = recent_turns(s.chat.threads[k], editing, agent_mode)
     let dir = ""
     if editing {
         dir = assistant.prepare_edits(s.scratch, s.book) ?? {
@@ -170,17 +191,18 @@ priv fn begin_chat(mut s: State, id: u64, mut children: Vec<std.sys.IoChild>) ne
             return
         }
     }
-    let data = std.json.encode(assistant.Request { edit_dir: dir.clone(), provider: s.settings.provider.clone(), model: s.settings.model.clone(), context: move context, sources: sources.clone(), history: move history, question: q.clone() })
+    let data = std.json.encode(assistant.Request { agent_limit: limit, edit_dir: dir.clone(), provider: s.settings.provider.clone(), model: s.settings.model.clone(), context: move context, sources: sources.clone(), history: move history, question: q.clone() })
     if data.len() > assistant.MAX_INPUT { remove_edits(dir); s.chat.threads[k].error = "Request too large. Clear the chat or use a shorter question."; return }
     let cmd = std.sys.command(s.painter)
     cmd.args = ["--assistant"]
     cmd.args.push(if assistant.agent(s.settings.provider) { "--acp" } else { "--local" })
+    if editing { cmd.args.push("--interactive"); data.push("\n") }
     let opts = std.sys.SpawnOptions.piped()
     opts.stderr = .Null
     let child = std.sys.spawn_io(cmd, opts) ?? { remove_edits(dir); s.chat.threads[k].error = "Cannot start the assistant."; return }
     children.push_linear(move child)
     s.chat.threads[k].provider = s.settings.provider.clone()
-    s.reply = .Some(ReplyJob { id, edit_dir: move dir, revision: s.chat.revision, sources: move sources, generation: s.generation, started: std.perf.now_ns(), request: std.bytes.of_str(data) })
+    s.reply = .Some(ReplyJob { id, task: AgentTask { limit }, edit_dir: move dir, revision: s.chat.revision, sources: move sources, generation: s.generation, started: std.perf.now_ns(), request: std.bytes.of_str(data) })
     s.chat.threads[k].error = ""
 }
 
@@ -190,17 +212,18 @@ priv fn end_chat(mut s: State, error: str) {
     let k = thread_index(s.chat, job.id) ?? { return }
     s.chat.threads[k].error = error.clone()
     if job.partial.is_empty() { return }
-    if job.id == 0 { s.chat.target = .None }
+    if job.id == 0 { s.chat.target = .None; s.chat.composer = Composer {} }
     let question = std.mem.replace(mut s.chat.threads[k].draft, "")
     let turn = assistant.Turn { question: move question, answer: move job.partial }
     let epoch = s.chat.threads[k].epoch
-    s.chat.threads[k].turns.push(Exchange { editing: !job.edit_dir.is_empty(), complete: error.is_empty(), turn: move turn, sources: move job.sources, epoch })
+    s.chat.threads[k].turns.push(Exchange { agent_mode: job.task.limit > 0, activity: move job.task.activity, editing: !job.edit_dir.is_empty(), complete: error.is_empty(), turn: move turn, sources: move job.sources, epoch })
     if s.chat.threads[k].turns.len() > 12 { s.chat.threads[k].turns.drop_front(1) }
     s.chat.threads[k].epoch += 1
 }
 
 priv fn stop_chat(mut s: State, mut children: Vec<std.sys.IoChild>, reason: str) needs { std.sys.Process, std.sys.Fs } {
     if (try children.pop_linear()) is .Ok(child) { std.sys.IoChild.abort(move child) }
+    s.chat.granted = false
     finish_chat(mut s, reason, false)
 }
 
@@ -216,14 +239,20 @@ priv fn poll_chat(mut s: State, mut children: Vec<std.sys.IoChild>) -> bool need
         return true
     }
     let error = ""
-    if std.perf.now_ns() - job.started > 120000000000 { error = "Assistant timed out." }
-    if job.sent < job.request.len() {
+    let interactive = !job.edit_dir.is_empty()
+    if interactive && (job.revision != s.chat.revision || !s.chat.drawer || !s.chat.editing ||
+        (job.task.limit > 0) != s.chat.agent_mode) {
+        error = "Notebook or mode changed. Agent stopped."
+    }
+    let timeout = if interactive { 600000000000u64 } else { 120000000000u64 }
+    if std.perf.now_ns() - job.started > timeout { error = "Assistant timed out." }
+    if error.is_empty() && job.sent < job.request.len() {
         let data = job.request.view_of()
         match try child.write_some(data[job.sent..data.len]) {
             .Ok(n) => job.sent += n
             .Err(e) => if e.kind != .WouldBlock { error = "Could not send request." }
         }
-        if job.sent == job.request.len() { child.close_stdin() }
+        if !interactive && job.sent == job.request.len() { child.close_stdin() }
     }
     let before = job.bytes.len()
     let eof = for _ in 0..8 {
@@ -236,7 +265,9 @@ priv fn poll_chat(mut s: State, mut children: Vec<std.sys.IoChild>) -> bool need
         }
     } else { false }
     let changed = before != job.bytes.len()
-    if job.bytes.len() > assistant.MAX_OUTPUT { error = "Reply too large." }
+    if interactive {
+        if (changed && !read_frames(mut job)) || (eof && job.bytes.len() > 0) { error = "Invalid assistant message." }
+    } else if job.bytes.len() > assistant.MAX_OUTPUT { error = "Reply too large." }
     else if changed && (try job.bytes.to_str()) is .Ok(text) { job.partial = move text }
     let empty = job.partial.is_empty()
     s.reply = .Some(move job)
@@ -269,12 +300,38 @@ priv fn open_model(mut s: State) {
 priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std.sys.IoChild>)
     needs { std.sys.Process, std.sys.Fs, ui.WindowHost } {
     match move action {
+        .Compose { ev, advance, width, height } => composer_input(mut s, move ev, advance, width, height)
+        .Details(epoch) => {
+            if thread_index(s.chat, 0) is .Some(k) {
+                for i in 0..s.chat.threads[k].turns.len() {
+                    if s.chat.threads[k].turns[i].epoch == epoch {
+                        s.chat.threads[k].turns[i].details = !s.chat.threads[k].turns[i].details
+                        break
+                    }
+                }
+            }
+        }
+        .AgentMode => {
+            if s.chat.drawer && s.reply.is_none() && s.chat.review.is_none() && assistant.agent(s.settings.provider) {
+                s.chat.editing = true
+                s.chat.agent_mode = true
+                review_message(mut s, "")
+            }
+        }
+        .Limit => if s.reply.is_none() {
+            s.chat.limit = match s.chat.limit { 3 => 6, 6 => 12, _ => 3 }
+        }
+        .Revoke => s.chat.granted = false
+        .Permit { started, nonce, allow } => decide_tool(mut s, started, nonce, allow)
+        .Approve { nonce, session } => authorize_run(mut s, nonce, session)
         .Propose { id, epoch } => prepare_cell_edit(mut s, id, epoch)
         .Detach => if s.reply.is_none() { detach_cell(mut s) }
         .RetryEdit(epoch) => retry_edit(mut s, epoch)
         .Mode(edit) => {
             if s.chat.drawer && s.reply.is_none() && s.chat.review.is_none() && assistant.agent(s.settings.provider) {
                 if !edit { detach_cell(mut s) }
+                s.chat.agent_mode = false
+                s.chat.granted = false
                 s.chat.editing = edit
                 review_message(mut s, "")
             }
@@ -287,11 +344,11 @@ priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std
         .Explain { id, error } => explain(mut s, id, error)
         .Hide(id) => {
             if s.reply is .Some(job) && job.id == id { stop_chat(mut s, mut children, "Stopped.") }
-            if id == 0 { s.chat.drawer = false }
+            if id == 0 { s.chat.drawer = false; s.chat.granted = false }
             if thread_index(s.chat, id) is .Some(k) { s.chat.threads[k].open = false }
         }
         .Clear(id) => {
-            if id == 0 { s.chat.review = .None; s.chat.editing = false; s.chat.target = .None }
+            if id == 0 { s.chat.composer = Composer {}; s.chat.granted = false; s.chat.agent_mode = false; s.chat.review = .None; s.chat.editing = false; s.chat.target = .None }
             else if s.chat.target is .Some(target) && target.id == id { detach_cell(mut s) }
             if s.reply is .Some(job) && job.id == id { stop_chat(mut s, mut children, "") }
             if thread_index(s.chat, id) is .Some(k) {
@@ -328,7 +385,8 @@ priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std
         .SaveModel => {
             if s.reply.is_some() || !s.connection.operation.is_empty() || !assistant.valid(s.edit_provider, s.edit_model.trim()) { return }
             detach_cell(mut s)
-            if s.settings.provider != s.edit_provider { s.chat.editing = false }
+            s.chat.granted = false
+            if s.settings.provider != s.edit_provider { s.chat.editing = false; s.chat.agent_mode = false }
             s.settings.provider = s.edit_provider.clone()
             s.settings.model = s.edit_model.trim().clone()
             keep_settings(mut s)

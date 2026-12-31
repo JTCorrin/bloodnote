@@ -2,6 +2,7 @@ namespace desktop
 
 /// Proposals and undo belong to the tab, never to the saved notebook.
 priv struct Review {
+    verified: Vec<Verified> = []
     changes: Vec<assistant.Change>
     skipped: Set<u64> = Set.new()
     before: Vec<str> = []
@@ -61,15 +62,18 @@ priv fn remove_edits(dir: str) needs { std.sys.Fs } {
 /// with completed=false, even if the agent has already written changes.
 priv fn finish_chat(mut s: State, error: str, completed: bool) needs { std.sys.Fs } {
     let message = error.clone()
+    if !completed || !error.is_empty() { s.chat.granted = false }
     if s.reply is .Some(job) && !job.edit_dir.is_empty() {
         if completed && error.is_empty() && job.id == 0 && job.generation == s.generation {
             if job.revision != s.chat.revision { message = "Notebook changed. Request fresh edits." }
             else if assistant.read_changes(job.edit_dir) is .Some(changes) {
                 if !changes.is_empty() {
-                    let review = Review { changes: changes.clone() }
+                    let review = Review { changes: changes.clone(), verified: job.task.verified.clone() }
                     preview_selection(s.book, mut review)
                     if review.valid { s.chat.review = .Some(move review) }
                     else { message = "Invalid proposals. Nothing applied." }
+                } else if job.task.limit > 0 && !job.task.activity.is_empty() {
+                    message = ""
                 } else if std.sys.Fs.exists(std.path.join(job.edit_dir, "declined")) ?? false {
                     message = "Bloodnote declined an ACP permission request. No changes were staged."
                 } else if std.sys.Fs.exists(std.path.join(job.edit_dir, "connected")) ?? false {
@@ -114,6 +118,7 @@ priv fn accept_changes(mut s: State) needs { std.sys.Fs } {
     let .Some(review) = s.chat.review else { return }
     if !review.valid { return }
     let next = assistant.candidate(s.book, review.changes, review.skipped) ?? { return }
+    attach_verified(mut next, review.verified)
     let count = review.changes.len() - review.skipped.len()
     let selected = s.selected
     let previous = std.mem.replace(mut s.book, move next)

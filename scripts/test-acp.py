@@ -31,12 +31,13 @@ send(id=init["id"], result=dict(protocolVersion=1, agentCapabilities={}))
 new = read("session/new")
 servers = new["params"]["mcpServers"]
 editing = os.getenv("EDIT")
+agent = os.getenv("AGENT_MODE")
 if editing:
     assert len(servers) == 1
     server = servers[0]
     assert server["env"] == [] and server["name"] == "bloodnote"
     assert Path(server["command"]).samefile(os.environ["BINARY"])
-    assert server["args"] == ["--notebook-mcp", editing]
+    assert server["args"] == ["--notebook-agent" if agent else "--notebook-mcp", editing]
 else:
     assert not servers
 assert Path(new["params"]["cwd"]).samefile(Path.cwd()) and not list(Path.cwd().iterdir())
@@ -65,7 +66,24 @@ assert prompt["params"]["sessionId"] == sid
 text = prompt["params"]["prompt"][0]["text"]
 assert all(s in text for s in ["hello\\world", "Earlier reply", "[1] Blood", "Explain this", "update_cell" if editing else "read-only"])
 if editing:
-    assert "read-only tutor" not in text and "EDIT mode" in text and "insert_cell" in text
+    assert "read-only tutor" not in text and ("AGENT mode" if agent else "EDIT mode") in text and "insert_cell" in text
+if os.getenv("ONCE"):
+    for n in range(1, 4):
+        tool = dict(toolCallId=str(n), title="bloodnote.insert_cell", rawInput=dict(source="Hello 🩸"))
+        if n == 1:
+            send(method="session/update", params=dict(sessionId=sid, update=dict(sessionUpdate="tool_call", **tool)))
+            tool = dict(toolCallId=str(n))
+        send(id=f"ask-{n}", method="session/request_permission", params=dict(
+            sessionId=sid, toolCall=tool,
+            options=[dict(kind="allow_always", name="Always", optionId="permanent"),
+                     dict(kind="allow_once", name="Once", optionId='one-"use')]))
+        reply = json.loads(input())
+        assert reply["id"] == f"ask-{n}"
+        result = reply["result"]["outcome"]
+        if n == 1:
+            assert result == dict(outcome="selected", optionId='one-"use')
+        else:
+            assert result == dict(outcome="cancelled")
 send(id="ask", method="session/request_permission", params=dict(sessionId=sid))
 reply = json.loads(input())
 assert reply["id"] == "ask" and reply["result"]["outcome"]["outcome"] == "cancelled"
@@ -89,7 +107,10 @@ if editing:
         rpc("initialize", protocolVersion="2025-11-25", capabilities={}, clientInfo=dict(name="test", version="1"))
         rpc("notifications/initialized")
         tools = rpc("tools/list")["tools"]
-        assert {t["name"] for t in tools} == {"read_cell", "update_cell", "insert_cell", "move_cell", "delete_cell"}
+        expected = {"read_cell", "update_cell", "insert_cell", "move_cell", "delete_cell"}
+        if agent:
+            expected.update({"list_cells", "read_output", "run_cell", "run_cells", "check_cell", "search_blood_docs"})
+        assert {t["name"] for t in tools} == expected
         def call(name, error=False, **args):
             result = rpc("tools/call", name=name, arguments=args)
             assert result.get("isError", False) == error
@@ -103,6 +124,37 @@ if editing:
         call("move_cell", id=3, after_id=0)
         call("delete_cell", id=2)
         call("read_cell", error=True, id=2)
+        if agent:
+            import threading
+            import time
+            folder = Path(editing)
+            assert "[3] markdown" in call("list_cells")
+            assert "byte_ids" in call("search_blood_docs", query="vectors")
+            call("run_cell", id=3, error=True)
+            call("run_cells", ids=[1, 1], error=True)
+            call("check_cell", id=1, path="/bad", error=True)
+            assert not (folder / "execute.json").exists()
+            # Simulate the approval boundary. The UI regression drives the real compiler.
+            def desktop():
+                for check in [True, False]:
+                    path = folder / "execute.json"
+                    while not path.exists():
+                        time.sleep(.01)
+                    request = json.loads(path.read_text())
+                    path.unlink()
+                    assert request["ids"] == [1] and request["check_only"] == check
+                    response = dict(nonce=request["nonce"])
+                    if check:
+                        response["error"] = "Denied"
+                    else:
+                        response["results"] = [dict(id=1, ok=True, text="43", elapsed_ms=8)]
+                    (folder / "result.json").write_text(json.dumps(response))
+            thread = threading.Thread(target=desktop, daemon=True)
+            thread.start()
+            call("check_cell", id=1, error=True)
+            assert json.loads(call("run_cell", id=1))[0]["text"] == "43"
+            assert json.loads(call("read_output", id=1))["text"] == "43"
+            thread.join(1)
         proc.stdin.close()
         assert proc.wait(timeout=5) == 0
 update("private thought", kind="agent_thought_chunk")
@@ -143,6 +195,27 @@ with tempfile.TemporaryDirectory() as root:
             plan = json.loads((folder / "changes.json").read_text())
             assert [(e["action"], e["id"]) for e in plan] == [("update", 1), ("insert", 3), ("move", 3), ("delete", 2)]
             assert plan[1]["source"] == "# New 🩸"
+            (folder / "changes.json").unlink()
+            subprocess.run([worker, "--assistant", "--acp"],
+                           input=json.dumps(dict(request, edit_dir=str(folder), agent_limit=6)).encode(),
+                           env=dict(env, EDIT=str(folder), BINARY=worker, AGENT_MODE="1"),
+                           capture_output=True, timeout=15, check=True)
+        if provider == "Antigravity":
+            import signal
+            signal.alarm(20)
+            (folder / "changes.json").unlink()
+            with subprocess.Popen([worker, "--assistant", "--acp", "--interactive"], text=True,
+                                  env=dict(env, EDIT=str(folder), BINARY=worker, ONCE="1"),
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+                print(json.dumps(dict(request, edit_dir=str(folder))), file=proc.stdin, flush=True)
+                for n, decision in enumerate(("allow-1", "decline-2", "allow-1"), 1):
+                    ask = json.loads(proc.stdout.readline())["permission"]
+                    assert ask["nonce"] == n and ask["title"] == "bloodnote.insert_cell"
+                    assert json.loads(ask["detail"].split("\n\n")[0])["rawInput"]["source"] == "Hello 🩸"
+                    print(decision, file=proc.stdin, flush=True)
+                assert "".join(json.loads(line)["text"] for line in proc.stdout) == "First 🩸 second"
+                assert proc.wait(timeout=5) == 0
+            signal.alarm(0)
     failed = subprocess.run(settings + ["Codex"], env=dict(env, AUTH_ERROR="1"), capture_output=True, timeout=15)
     assert failed.returncode == 14 and not failed.stdout
     assert not list(Path(root).glob("bloodnote-acp-*"))

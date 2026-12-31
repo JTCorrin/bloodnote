@@ -1,0 +1,134 @@
+namespace assistant
+
+/// The MCP process can request operations on IDs. Only the desktop knows the
+/// actual notebook, compiler, permissions, packages and per-turn budget.
+pub const BATCH_LIMIT: u64 = 8
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct RunRequest {
+    pub nonce: u64
+    pub ids: Vec<u64>
+    pub check_only: bool
+}
+
+@derive(std.Json)
+pub struct CellResult {
+    pub id: u64
+    pub ok: bool
+    pub text: str
+    pub elapsed_ms: u64
+}
+
+@derive(std.Json)
+pub struct RunReply {
+    pub nonce: u64
+    pub results: Vec<CellResult> = []
+    pub error: str = ""
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct BatchArgs { ids: Vec<u64> }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct SearchArgs { query: str }
+
+pub fn valid_ids(book: notebook.Notebook, ids: Vec<u64>) -> bool {
+    if ids.is_empty() || ids.len() > BATCH_LIMIT { return false }
+    let seen: Set<u64> = Set.new()
+    for id in ids {
+        let i = locate(book, id) ?? { return false }
+        if book.cells[i].kind == .Markdown || !seen.insert(id) { return false }
+    }
+    true
+}
+
+pub fn pending_run(dir: str) -> Option<RunRequest> needs { std.sys.Fs } {
+    let path = std.path.join(dir, "execute.json")
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, 1024) ?? { return .None }
+    let r = std.json.decode_bytes<RunRequest>(data.view_of()) ?? { return .None }
+    if r.nonce == 0 || r.ids.is_empty() || r.ids.len() > BATCH_LIMIT { return .None }
+    .Some(move r)
+}
+
+pub fn respond(dir: str, reply: RunReply) -> bool needs { std.sys.Fs } {
+    let data = std.bytes.of_str(std.json.encode(reply))
+    let path = std.path.join(dir, "result.json")
+    std.sys.Fs.write_atomic(path, data.view_of()) ?? { return false }
+    true
+}
+
+/// Only the stdio tool child waits. The UI continues polling the agent and
+/// compiler separately and can abort either process during approval or a run.
+priv fn request_run(dir: str, mut book: notebook.Notebook, r: RunRequest) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Clock } {
+    if !valid_ids(book, r.ids) { return mcp.Tool.Result.error("Choose 1 to 8 distinct code cell IDs.") }
+    let data = std.bytes.of_str(std.json.encode(r))
+    let path = std.path.join(dir, "execute.json")
+    std.sys.Fs.write_atomic(path, data.view_of()) ?? { return mcp.Tool.Result.error("Cannot request execution.") }
+    let result = std.path.join(dir, "result.json")
+    let started = std.perf.now_ns()
+    while std.perf.now_ns() - started < 600000000000 {
+        std.time.sleep(std.time.millis(60))
+        if !(std.sys.Fs.exists(dir) ?? false) { break }
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(result, 524288) ?? { continue }
+        let reply = std.json.decode_bytes<RunReply>(bytes.view_of()) ?? { continue }
+        if reply.nonce != r.nonce { continue }
+        if !reply.error.is_empty() { return mcp.Tool.Result.error(reply.error) }
+        if !r.check_only {
+            for item in reply.results {
+                let i = locate(book, item.id) ?? { continue }
+                book.cells[i].output = .Some(notebook.Output { text: item.text.clone(), ok: item.ok, elapsed_ms: item.elapsed_ms })
+            }
+        }
+        return mcp.Tool.Result.text(std.json.encode(reply.results))
+    }
+    mcp.Tool.Result.error("Request cancelled or timed out.")
+}
+
+priv fn agent_tool(dir: str, mut book: notebook.Notebook, call: mcp.Tool.Call) -> mcp.Tool.Result
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if call.name == "list_cells" {
+        let text = ""
+        for c in book.cells {
+            let kind = if c.kind == .Markdown { "markdown" } else { "code" }
+            text.push("[${c.id}] $kind ${std.json.encode(excerpt(c.source, 80))}\n")
+            if text.len() > 32000 { text.push("[truncated]"); break }
+        }
+        return mcp.Tool.Result.text(if text.is_empty() { "Empty notebook." } else { move text })
+    }
+    if call.name == "search_blood_docs" {
+        let a = call.decode<SearchArgs>() ?? { return mcp.Tool.Result.error("Expected query.") }
+        if a.query.trim().is_empty() || a.query.len() > 256 { return mcp.Tool.Result.error("Use a short Blood topic.") }
+        let found = references(std.sys.Process.self_path() ?? "", a.query, "")
+        if found.is_empty() { return mcp.Tool.Result.error("No local reference found. Try a Blood keyword.") }
+        return mcp.Tool.Result.text(std.json.encode(found))
+    }
+    let ids: Vec<u64> = []
+    if call.name == "run_cells" {
+        let args = call.decode<BatchArgs>() ?? { return mcp.Tool.Result.error("Expected ids.") }
+        ids = args.ids.clone()
+    } else {
+        let a = call.decode<Target>() ?? { return mcp.Tool.Result.error("Expected id.") }
+        if call.name == "read_output" {
+            let i = locate(book, a.id) ?? { return mcp.Tool.Result.error("Unknown cell.") }
+            if book.cells[i].output is .Some(out) && !out.stale && (shareable(out) || out.text.is_empty()) {
+                return mcp.Tool.Result.text(std.json.encode(CellResult { id: a.id, ok: out.ok, text: out.text.clone(), elapsed_ms: out.elapsed_ms }))
+            }
+            return mcp.Tool.Result.error("No current text result.")
+        }
+        if call.name != "run_cell" && call.name != "check_cell" { return mcp.Tool.Result.error("Unknown tool.") }
+        ids.push(a.id)
+    }
+    request_run(dir, mut book, RunRequest { nonce: std.perf.now_ns(), ids: move ids, check_only: call.name == "check_cell" })
+}
+
+test "execution batches only address distinct existing code cells" {
+    let book = notebook.starter()
+    assert valid_ids(book, [2, 3, 4])
+    assert !valid_ids(book, [2, 1]) && !valid_ids(book, [0]) && !valid_ids(book, [])
+    assert !valid_ids(book, [3, 3]) && !valid_ids(book, [5])
+    for _ in 0..10 { book.append(.Code, "42") }
+    assert !valid_ids(book, [2,3,4,5,6,7,8,9,10])
+}

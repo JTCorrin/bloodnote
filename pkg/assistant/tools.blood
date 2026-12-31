@@ -16,6 +16,10 @@ priv struct Insertion { after_id: u64, kind: str, source: str }
 @std.Json(deny_unknown_fields)
 priv struct Movement { id: u64, after_id: u64 }
 
+priv fn proposal_name(name: str) -> bool {
+    name == "update_cell" || name == "insert_cell" || name == "move_cell" || name == "delete_cell"
+}
+
 priv fn proposal(call: mcp.Tool.Call, next: u64) -> Option<Change> {
     match call.name {
         "insert_cell" => {
@@ -65,7 +69,7 @@ priv fn handle_tool(dir: str, mut book: notebook.Notebook, mut edits: Vec<Change
 
 /// One server per Edit turn. Only snapshot.json and changes.json are used.
 /// Rebuild the working copy on restart so subsequent reads see staged edits.
-pub fn notebook_tools(dir: str) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+pub fn notebook_tools(dir: str, agent_mode: bool) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let book = read_snapshot(dir) ?? { return 1 }
     let edits = read_changes(dir) ?? { return 1 }
     if !edits.is_empty() { book = candidate(book, edits, Set.new()) ?? { return 1 } }
@@ -74,20 +78,34 @@ pub fn notebook_tools(dir: str) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
         let update = mcp.Schema.parse(r#"{"type":"object","properties":{"id":{"type":"integer"},"source":{"type":"string"}},"required":["id","source"],"additionalProperties":false}"#)?
         let insert = mcp.Schema.parse(r#"{"type":"object","properties":{"after_id":{"type":"integer"},"kind":{"type":"string","enum":["code","markdown"]},"source":{"type":"string"}},"required":["after_id","kind","source"],"additionalProperties":false}"#)?
         let relocate = mcp.Schema.parse(r#"{"type":"object","properties":{"id":{"type":"integer"},"after_id":{"type":"integer"}},"required":["id","after_id"],"additionalProperties":false}"#)?
-        let catalog = mcp.Catalog.new(tools: [
+        let tools: Vec<mcp.Tool> = [
             mcp.Tool.new("read_cell", "Read a cell by stable id, including staged edits.", id.clone()).with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(true) })
             mcp.Tool.new("update_cell", "Propose replacing the entire source of a cell.", move update)
             mcp.Tool.new("insert_cell", "Propose adding a cell after after_id (0 for first). Returns its id.", move insert)
             mcp.Tool.new("move_cell", "Propose moving a cell after after_id (0 for first).", move relocate)
-            mcp.Tool.new("delete_cell", "Propose deleting a cell.", move id)
-        ])?
+            mcp.Tool.new("delete_cell", "Propose deleting a cell.", id.clone())
+        ]
+        if agent_mode {
+            let none = mcp.Schema.parse(r#"{"type":"object","properties":{},"additionalProperties":false}"#)?
+            let ids = mcp.Schema.parse(r#"{"type":"object","properties":{"ids":{"type":"array","items":{"type":"integer"},"minItems":1,"maxItems":8}},"required":["ids"],"additionalProperties":false}"#)?
+            let query = mcp.Schema.parse(r#"{"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false}"#)?
+            tools.push(mcp.Tool.new("list_cells", "List current staged cell IDs, kinds and excerpts.", move none))
+            tools.push(mcp.Tool.new("read_output", "Read the current text output of one cell.", id.clone()))
+            tools.push(mcp.Tool.new("search_blood_docs", "Look up a Blood language topic or diagnostic locally.", move query))
+            tools.push(mcp.Tool.new("check_cell", "Request a compiler check without running the cell.", id.clone()))
+            tools.push(mcp.Tool.new("run_cell", "Request permission to run a staged code cell.", id.clone()))
+            tools.push(mcp.Tool.new("run_cells", "Run up to 8 staged code cells in order. Stops at the first failure.", move ids))
+        }
+        let catalog = mcp.Catalog.new(tools: move tools)?
         let session = mcp.Session.new(mcp.Session.Config.new("bloodnote", "1.0.0"), move catalog)?
         let runner = mcp.stdio.Runner.new()
         while runner.next(mut session)? is .Some(event) {
             match move event {
                 .Initialized { .. } => { std.sys.write_text(std.path.join(dir, "connected"), "1") ?? () }
                 .CallTool(call) => {
-                    let out = handle_tool(dir, mut book, mut edits, call)
+                    let out = if agent_mode && call.name != "read_cell" && !proposal_name(call.name) {
+                        agent_tool(dir, mut book, call)
+                    } else { handle_tool(dir, mut book, mut edits, call) }
                     let _ = session.reply_tool(call.id, move out)
                 }
                 _ => ()

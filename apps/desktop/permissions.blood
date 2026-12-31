@@ -1,0 +1,52 @@
+namespace desktop
+
+priv fn read_frames(mut job: ReplyJob) -> bool {
+    while std.bytes.find_byte_opt(job.bytes.view_of(), 10u8) is .Some(n) {
+        let frame = std.json.decode_bytes<assistant.AgentFrame>(job.bytes.view_range(0, n)) ?? { return false }
+        job.bytes.consume(n + 1)
+        if frame.permission is .Some(ask) {
+            if job.permission.is_some() || !frame.text.is_empty() || ask.nonce <= job.last_prompt { return false }
+            job.last_prompt = ask.nonce
+            job.permission = .Some(ask.clone())
+        } else {
+            if job.partial.len() + frame.text.len() > assistant.MAX_OUTPUT { return false }
+            job.partial.push(frame.text)
+        }
+    }
+    job.bytes.len() <= assistant.MAX_INPUT
+}
+
+priv fn decide_tool(mut s: State, started: u64, nonce: u64, allow: bool) {
+    if !s.chat.drawer || !s.chat.editing { return }
+    let .Some(job) = s.reply.take() else { return }
+    if job.started == started && job.generation == s.generation && job.revision == s.chat.revision &&
+        !job.edit_dir.is_empty() && job.permission is .Some(ask) && ask.nonce == nonce {
+        job.request = std.bytes.of_str(if allow { "allow-$nonce\n" } else { "decline-$nonce\n" })
+        job.sent = 0
+        job.permission = .None
+    }
+    s.reply = .Some(move job)
+}
+
+priv fn tool_prompt(provider: str, started: u64, ask: assistant.Permission, mut v: ui.View<Msg>) {
+    let title = v.style(text(17.0, ui.FACE_SEMIBOLD, grey(241)))
+    let body = v.style(text(14.0, ui.FACE_REGULAR, grey(210)))
+    let mono = v.style(text(13.0, ui.FACE_MONO, grey(223)))
+    let nonce = ask.nonce
+    v.col("tool-$started-$nonce", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+        v.text_box("title", "Allow $provider to use this tool once?", .Fill, .Hug, title)
+        v.text_box("notice", "The agent supplied these details. Tools can affect files or services outside your notebook. Decline if you don’t recognise the action.", .Fill, .Hug, body)
+        v.scroll("details", ui.Box { h: .Fill }) { mut v =>
+            v.col("contents", ui.Box { gap: 10.0 }) { mut v =>
+                v.text_box("name", ask.title, .Fill, .Hug, title)
+                v.text_box("input", ask.detail, .Fill, .Hug, mono)
+            }
+        }
+        v.text_box("note", "This decision applies only to this tool call. Notebook changes still require review.", .Fill, .Hug, body)
+        v.row("actions", ui.Box { gap: 9.0, align: .Center }) { mut v =>
+            action(mut v, "decline", "Decline", .Chat(.Permit { started, nonce, allow: false }))
+            action(mut v, "once", "Allow once", .Chat(.Permit { started, nonce, allow: true }))
+            action(mut v, "stop", "Stop", .Chat(.Stop))
+        }
+    }
+}

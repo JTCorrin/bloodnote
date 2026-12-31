@@ -9,6 +9,7 @@ pub struct Turn {
 
 @derive(std.Json)
 pub struct Request {
+    pub agent_limit: u64 = 0
     pub edit_dir: str = ""
     pub provider: str
     pub model: str

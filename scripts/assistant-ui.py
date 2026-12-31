@@ -46,7 +46,7 @@ class LocalModel(BaseHTTPRequestHandler):
             assert "Functions and values" in prompt
             assert "[2] Bloodnote Reference · Ownership and mut" in prompt
             assert "A parameter is a read borrow" in prompt
-            assert "Explain this example" in prompt and "double(21)" in prompt
+            assert "Explain this example\nand ownership" in prompt and "double(21)" in prompt
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson")
         self.end_headers()
@@ -88,11 +88,15 @@ with HTTPServer(("127.0.0.1", 11434), LocalModel) as server:
             capture("selected")
             xdo("mousemove", "330", "597", "click", "1")
             time.sleep(0.6)
-            xdo("mousemove", "775", "748", "click", "1")
-            xdo("type", "--delay", "65", "Explain this example and ownership")
+            xdo("mousemove", "775", "635", "click", "1")
+            xdo("type", "--delay", "65", "Explain this example")
+            xdo("key", "Return")
+            time.sleep(0.3)
+            assert not received.is_set()
+            xdo("type", "--delay", "65", "and ownership")
             time.sleep(0.5)
             capture("draft")
-            xdo("mousemove", "1030", "748", "click", "1")
+            xdo("key", "ctrl+Return")
             success = received.wait(10)
             time.sleep(1)
             capture("reply")

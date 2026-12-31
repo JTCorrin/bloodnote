@@ -7,14 +7,17 @@ priv fn mode_row(s: State, mut v: ui.View<Msg>) {
     })
     let soft = v.style(text(12.0, ui.FACE_REGULAR, grey(182)))
     v.row("mode", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-        if s.chat.editing {
-            if s.reply.is_none() { action(mut v, "ask", "Ask", .Chat(.Mode(false))) }
-            v.button_styled("active", "Edit", active, .Chat(.Mode(true)))
-            v.text("note", "Review before applying", soft)
+        if !s.chat.editing { v.button_styled("active", "Ask", active, .Chat(.Mode(false))) }
+        else if s.reply.is_none() { action(mut v, "ask", "Ask", .Chat(.Mode(false))) }
+        if s.chat.editing && !s.chat.agent_mode { v.button_styled("active", "Edit", active, .Chat(.Mode(true))) }
+        else if s.reply.is_none() { action(mut v, "edit", "Edit", .Chat(.Mode(true))) }
+        if s.chat.agent_mode {
+            v.button_styled("active", "Agent", active, .Chat(.AgentMode))
+            if s.reply.is_none() { action(mut v, "limit", "Limit ${s.chat.limit}", .Chat(.Limit)) }
+            if s.chat.granted { action(mut v, "revoke", "Revoke", .Chat(.Revoke)) }
         } else {
-            v.button_styled("active", "Ask", active, .Chat(.Mode(false)))
-            if s.reply.is_none() { action(mut v, "edit", "Edit", .Chat(.Mode(true))) }
-            v.text("note", "Read only", soft)
+            if s.reply.is_none() { action(mut v, "agent", "Agent", .Chat(.AgentMode)) }
+            v.text("note", if s.chat.editing { "Review before applying" } else { "Read only" }, soft)
         }
     }
 }
@@ -89,7 +92,7 @@ priv fn review_view(review: Review, mut v: ui.View<Msg>) {
     v.scroll("review", ui.Box { h: .Fill }) { mut v =>
         v.col("changes", ui.Box { gap: 12.0 }) { mut v =>
             v.text("title", "Review notebook changes", heading)
-            v.text("help", "Nothing has been applied or run. Skip any changes you want to leave out.", muted)
+            v.text("help", "Changes are pending. Skip any you want to leave out.", muted)
             for i in 0..review.changes.len() {
                 let c = review.changes[i]
                 let skipped = review.skipped.contains(i)

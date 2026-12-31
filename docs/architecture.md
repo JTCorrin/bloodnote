@@ -363,8 +363,14 @@ prompt including the scoped context, sources and up to six completed turns
 from the same mode. Ask and Edit share the visible thread. A retry copies the
 question into an unsent draft and leaves the previous reply behind.
 
-Only text chunks from the matching session flow back to the desktop. The client
-rejects permission requests, filesystem and terminal operations. The agent may
+The worker extracts text chunks only from the matching session. Edit and
+Agent use newline-delimited JSON on private pipes to separate streamed text
+from ACP permission prompts. Only an active session with one unambiguous
+single-use option can prompt. A click must match the pending job, notebook
+revision and request number. The worker maps that answer back to the original
+option and RPC ID. Run approvals never grant tool access. Ask, inline chats,
+model tests and unattended workers cancel permission requests. The client
+rejects filesystem and terminal callbacks in every mode. The agent may
 have independent tools, logs and network access. The temporary directory and
 prompt instructions do not enforce an OS sandbox. The worker requests read-only
 mode for Codex and terminal sandboxing for Antigravity. Stop terminates the
@@ -418,3 +424,32 @@ a removed answer or a shifted history index from silently selecting another
 answer. Send includes the attachment as untrusted context for that request.
 It keeps the typed instruction in the drawer history. The reply returns
 through the standard review and undo path.
+
+### Following an Agent run
+
+The desktop and MCP server have distinct jobs. Agent mode starts
+`--notebook-agent`, which adds `list_cells`, `read_output`, `search_blood_docs`,
+`check_cell`, `run_cell` and `run_cells` to the Edit catalog. Ask has no MCP
+server. A model response never dispatches commands.
+
+1. `pkg/assistant/runs.blood` sends a bounded typed request via the private turn
+   directory. It contains a correlation number, code cell IDs and the check flag.
+   Only the tool process waits for a matching response.
+2. `apps/desktop/agent.blood` rebuilds the proposed book using the desktop’s
+   original notebook and validated changes. It creates the actual compiler
+   plans, including shared definitions and the notebook’s restored packages.
+   The permission view displays those plans. The controller keeps the approved
+   plans in memory even if the agent changes its files while waiting.
+3. The event loop polls a separate compiler queue. Each invocation gets a
+   fresh scratch directory, the usual compiler timeout and output limits.
+   An interrupted turn cancels that queue. Only bounded text returns to the
+   agent. The controller checks notebook generation, revision, file conflicts,
+   run budget and package state independently of the model.
+4. Approval to run and approval to apply are separate. During review, a
+   recorded output attaches only when the final compiler source and verb
+   match. The existing grouped undo restores the previous notebook. A grant
+   is in-memory and scoped to the current notebook session.
+
+The drawer composer in `apps/desktop/composer.blood` shares the cell editor’s
+document, selection and keyboard handling. It owns a separate undo stack and
+viewport. Sending or clearing a conversation resets that editor.

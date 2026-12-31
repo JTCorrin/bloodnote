@@ -1,0 +1,96 @@
+namespace desktop
+
+/// The native simple field strips line breaks. Reuse the notebook document,
+/// selection, undo stack and grapheme-aware wrapping without code styling.
+priv struct Composer {
+    buffer: editor.Buffer = editor.Buffer.new(0, "")
+    epoch: u64 = 0
+    top: u64 = 0
+    focused: bool = false
+}
+
+priv fn composer_input(mut s: State, move ev: ui.InputEvent, advance: f32, width: u64, height: u64) needs { ui.WindowHost } {
+    if !s.chat.drawer || s.chat.review.is_some() || (s.reply is .Some(job) && job.id == 0) { return }
+    let k = thread_index(s.chat, 0) ?? { return }
+    let c = std.mem.replace(mut s.chat.composer, Composer {})
+    if c.epoch != s.chat.threads[k].epoch || c.buffer.doc.text() != s.chat.threads[k].draft {
+        c = Composer { buffer: editor.Buffer.new(0, s.chat.threads[k].draft), epoch: s.chat.threads[k].epoch }
+    }
+    if ev.kind is .Wheel { dy, precise, .. } {
+        let n = editor.rows(c.buffer.doc.text(), width).len()
+        let max_top = n - std.num.min(n, height)
+        let step = if precise { std.num.max(1.0, dy.abs() / ROW).to_u64() } else { 3u64 }
+        c.top = if dy > 0.0 { std.num.min(max_top, c.top + step) } else { c.top - std.num.min(step, c.top) }
+    } else {
+        c.focused = !(ev.kind is .Blur | .Cancel)
+        // The source editor has a 36 pt gutter. The plain composer has 8 pt padding.
+        ev.x += 28.0
+        ev.y += c.top.to_f32() * ROW - 8.0
+        let rev = c.buffer.doc.rev()
+        edit(mut c.buffer, [], ev, advance, width, s.host)
+        if c.buffer.doc.rev() != rev { s.chat.threads[k].draft = c.buffer.doc.to_str() }
+        if c.focused {
+            let rows = editor.rows(c.buffer.doc.text(), width)
+            let at = editor.row_index(rows, c.buffer.caret)
+            if at < c.top { c.top = at }
+            if at >= c.top + height { c.top = at + 1 - height }
+            c.top = std.num.min(c.top, rows.len() - std.num.min(height, rows.len()))
+        }
+    }
+    s.chat.composer = move c
+}
+
+priv fn drawer_composer(s: State, t: Thread, placeholder: str, mut v: ui.View<Msg>) {
+    let c = s.chat.composer
+    let current = c.epoch == t.epoch && c.buffer.doc.text() == t.draft
+    let focus = current && c.focused
+    let advance = std.num.max(6.0, v.measure_text("0000000000", ui.Font.sized(14.0, ui.FACE_MONO)) / 10.0)
+    let cols = (std.num.max(96.0, drawer_width(s, v.width()) - 54.0) / advance).to_u64()
+    let lines = if v.height() < 660.0 { 3u64 } else { 5u64 }
+    let rows = editor.rows(t.draft, cols)
+    let top = if current { std.num.min(c.top, rows.len() - std.num.min(lines, rows.len())) } else { 0u64 }
+    let frame = v.style(ui.Style { bg: .Some(grey(14)), border: .Some(if focus { grey(135) } else { grey(65) }),
+        border_w: 1.0, radius: 5.0 })
+    let ink = v.style(text(14.0, ui.FACE_MONO, grey(232)))
+    let soft = v.style(text(13.0, ui.FACE_REGULAR, grey(158)))
+    v.col("question-${t.epoch}", ui.Box { style: frame, pad: ui.Insets.all(8.0), h: .Fixed(lines.to_f32() * ROW + 16.0) }) { mut v =>
+        let caret = if focus { editor.row_index(rows, c.buffer.caret) } else { 0u64 }
+        let extra = if focus { cursors(c.buffer, rows) } else { [] }
+        for i in top..std.num.min(rows.len(), top + lines) {
+            let line = rows[i]
+            v.stack("row-$i", ui.Box { h: .Fixed(ROW) }) { mut v =>
+                v.row("plain", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                    if t.draft.is_empty() { v.text("hint", placeholder, soft) }
+                    else { v.text_box("value", t.draft[line.start..line.end], .Fill, .Hug, ink) }
+                }
+                if focus {
+                    let pos = Cursor { anchor: c.buffer.anchor, caret: c.buffer.caret, row: caret }
+                    overlay(t.draft, line, [], i, pos, 0, advance, mut v, 0.0)
+                    for j in 0..extra.len() { overlay(t.draft, line, [], i, extra[j], j + 1, advance, mut v, 0.0) }
+                }
+            }
+        }
+    }
+    let dragging = c.buffer.dragging
+    v.on_input { move ev =>
+        match ev.kind {
+            .Key { key: .Enter, repeat } if ev.mods.cmd || ev.mods.ctrl =>
+                if repeat { .Take } else { .Send(.Chat(.Send(0))) }
+            .Key { key: .Escape, .. } if c.buffer.extra.is_empty() => .Pass
+            .Move if !dragging => .Pass
+            .Down { button: .Left, .. } | .Up { button: .Left } | .Move | .Key { .. } | .Focus | .Blur | .Text(_) | .Cancel | .Wheel { .. } =>
+                .Send(.Chat(.Compose { ev: move ev, advance, width: cols, height: lines }))
+            _ => .Pass
+        }
+    }
+}
+
+priv fn send_button(s: State, id: u64, label: str, mut v: ui.View<Msg>) {
+    if s.reply.is_some() || !s.connection.operation.is_empty() {
+        v.label("Chat busy")
+        return
+    }
+    let send = v.style(ui.Style { bg: .Some(ui.Color.srgb(187, 32, 45, 1.0)), radius: 4.0,
+        pad: ui.Insets.xy(12.0, 7.0), ..text(13.0, ui.FACE_SEMIBOLD, grey(255)) })
+    v.button_styled("send", label, send, .Chat(.Send(id)))
+}

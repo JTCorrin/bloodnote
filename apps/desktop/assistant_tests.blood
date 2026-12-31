@@ -47,7 +47,7 @@ test "assistant surfaces provide separate composers and a model picker" {
         scene.invalidate()
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
         let drawer = ui.key("app").child("window").child("chat-0-0")
-        assert scene.rect_of(drawer.child("compose").child("send")).is_some()
+        assert scene.rect_of(drawer.child("compose").child("actions").child("send")).is_some()
         assert scene.rect_of(inline).is_some()
         click(mut scene, mut s, drawer.child("head").child("model"))
         assert s.messages[s.messages.len()-1] is .Chat(.Setup(0))
@@ -246,6 +246,8 @@ test "Edit is confined to the ACP drawer and offers review controls instead of a
         scene.invalidate()
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
         assert scene.rect_of(scroll_key().child("cells").child("chat-0-1").child("mode")).is_none()
+        click(mut scene, mut s, drawer.child("mode").child("agent"))
+        assert s.messages[s.messages.len()-1] is .Chat(.AgentMode)
         click(mut scene, mut s, mode)
         assert s.messages[s.messages.len()-1] is .Chat(.Mode(true))
         offer_review(mut s)
@@ -405,5 +407,42 @@ test "Edit diagnostics distinguish failed MCP setup, no writes and ACP permissio
             assert s.chat.review.is_none() && !s.dirty && !std.sys.Fs.exists(dir)?
             assert recent_turns(s.chat.threads[0], true).is_empty()
         }
+    }
+}
+
+test "drawer composer keeps newlines, multiline paste and sends only on a modified Enter" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        open_chat(mut s, 0)
+        let children = Vec.new_linear<std.sys.IoChild>()
+        defer children.drain_with { move child => std.sys.IoChild.abort(move child) }
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let field = ui.key("app").child("window").child("chat-0-0").child("compose").child("question-0")
+        assert scene.rect_of(field) is .Some(rect) && rect.h >= 100.0
+        click(mut scene, mut s, field)
+        scene.input_with(mut s, .Commit { text: "Explain this 🩸" }, draw, enqueue)
+        scene.input_with(mut s, .Key { key: .Enter, mods: ui.Mods {} }, draw, enqueue)
+        scene.input_with(mut s, .Commit { text: "line two\nthree\nfour\nfive\nsix" }, draw, enqueue)
+        let messages = std.mem.replace(mut s.messages, [])
+        for msg in move messages {
+            if msg is .Chat(action) {
+                assert !(action is .Send(_))
+                chat_action(mut s, action.clone(), mut children)
+            }
+        }
+        assert s.chat.threads[0].draft == "Explain this 🩸\nline two\nthree\nfour\nfive\nsix"
+        assert s.chat.composer.top > 0 && !s.dirty && s.reply.is_none()
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        for mods in [ui.Mods { cmd: true }, ui.Mods { ctrl: true }] {
+            scene.input_with(mut s, .Key { key: .Enter, mods }, draw, enqueue)
+            assert !s.messages.is_empty() && s.messages[s.messages.len()-1] is .Chat(.Send(0))
+            s.messages.clear()
+        }
+        chat_action(mut s, .Clear(0), mut children)
+        assert s.chat.composer.buffer.doc.text().is_empty() && s.chat.threads[0].draft.is_empty()
     }
 }

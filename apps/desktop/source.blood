@@ -57,7 +57,7 @@ priv struct Cursor {
     row: u64
 }
 
-priv fn overlay(source: str, line: editor.Row, list: Vec<Ghost>, index: u64, cursor: Cursor, key: u64, advance: f32, mut v: ui.View<Msg>) {
+priv fn overlay(source: str, line: editor.Row, list: Vec<Ghost>, index: u64, cursor: Cursor, key: u64, advance: f32, mut v: ui.View<Msg>, gutter: f32 = 36.0) {
     let a = std.num.max(line.start, std.num.min(cursor.anchor, cursor.caret))
     let z = std.num.min(line.end, std.num.max(cursor.anchor, cursor.caret))
     if z > a {
@@ -65,7 +65,7 @@ priv fn overlay(source: str, line: editor.Row, list: Vec<Ghost>, index: u64, cur
         let w = (editor.column(source, a, z) + pushed(list, z) - pushed(list, a)).to_f32() * advance
         let style = v.style(ui.Style { bg: .Some(ui.Color.srgb(220, 70, 96, 0.38)) })
         v.row("selection-$key", ui.Box { h: .Fill, align: .Center }) { mut v =>
-            v.spacer("indent", .Fixed(36.0 + left), .Fill)
+            v.spacer("indent", .Fixed(gutter + left), .Fill)
             v.rect("mark", ui.Box { w: .Fixed(w), h: .Fixed(21.0), style })
         }
     }
@@ -73,7 +73,7 @@ priv fn overlay(source: str, line: editor.Row, list: Vec<Ghost>, index: u64, cur
         let left = (editor.column(source, line.start, cursor.caret) + pushed(list, cursor.caret)).to_f32() * advance
         let ink = v.style(ui.Style { bg: .Some(grey(250)) })
         v.row("caret-$key", ui.Box { h: .Fill, align: .Center }) { mut v =>
-            v.spacer("indent", .Fixed(36.0 + left), .Fill)
+            v.spacer("indent", .Fixed(gutter + left), .Fill)
             v.rect("bar", ui.Box { w: .Fixed(1.5), h: .Fixed(18.0), style: ink })
         }
     }

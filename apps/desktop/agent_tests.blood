@@ -1,0 +1,162 @@
+namespace desktop
+
+priv fn simulated_agent(root: str) -> State needs { std.sys.Fs } {
+    let s = State { book: notebook.starter(), folder: root.clone(), file: "demo.bnotes", scratch: root.clone() }
+    s.settings = Settings { provider: "OpenCode", model: "" }
+    open_chat(mut s, 0)
+    s.chat.agent_mode = true
+    s.chat.editing = true
+    let dir = assistant.prepare_edits(root, s.book) ?? { assert false; return move s }
+    s.reply = .Some(ReplyJob { id: 0, generation: 0, request: [], edit_dir: move dir, task: AgentTask { limit: 3 },
+        partial: "Tested", started: std.perf.now_ns() })
+    move s
+}
+
+priv fn request_fixture(s: State, move request: assistant.RunRequest, move changes: Vec<assistant.Change>) needs { std.sys.Fs } {
+    let .Some(job) = s.reply else { assert false; return }
+    std.sys.write_text(std.path.join(job.edit_dir, "changes.json"), std.json.encode(changes)) ?? { assert false; return }
+    std.sys.write_text(std.path.join(job.edit_dir, "execute.json"), std.json.encode(request)) ?? { assert false; return }
+}
+
+priv fn complete_batch(mut s: State, mut jobs: Vec<compiler.Job>) needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let until = std.perf.now_ns() + 75000000000
+    while std.perf.now_ns() < until {
+        let _ = poll_agent(mut s, mut jobs)
+        if s.reply is .Some(job) && job.task.batch.is_none() { return }
+    }
+    assert false
+}
+
+test "agent checks and corrects staged Blood with permission then applies verified results as one edit" {
+    provide { std.sys.Host } {
+        let root = std.r#test.TempDir.with_prefix("bloodnote-run")?
+        defer root.close_quiet()
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let s = simulated_agent(root.path())
+        let before = std.json.encode(s.book)
+        let bad = assistant.Change { action: "update", id: 3, source: "missing_name(22)" }
+        request_fixture(s, assistant.RunRequest { nonce: 1, ids: [3], check_only: true }, [bad.clone()])
+        assert poll_agent(mut s, mut jobs) && jobs.is_empty()
+        authorize_run(mut s, 9, true)
+        assert !poll_agent(mut s, mut jobs) && jobs.is_empty() && !s.chat.granted
+        authorize_run(mut s, 1, false)
+        // Changing the staged file cannot replace the plan the user saw.
+        let .Some(held) = s.reply else { assert false; return }
+        let folder = held.edit_dir.clone()
+        std.sys.write_text(std.path.join(folder, "changes.json"), "[]")?
+        complete_batch(mut s, mut jobs)
+        let raw = std.sys.Fs.read_text(std.path.join(folder, "result.json"))?
+        let reply = std.json.decode<assistant.RunReply>(raw)?
+        assert reply.nonce == 1 && reply.results.len() == 1 && !reply.results[0].ok
+        assert reply.results[0].text.contains("missing_name") && reply.results[0].text.contains("Cell 3")
+        assert !s.chat.granted && s.agent_scratch.is_empty()
+        let fixed = assistant.Change { action: "update", id: 3, source: "double(22)" }
+        request_fixture(s, assistant.RunRequest { nonce: 2, ids: [2, 3], check_only: false }, [move bad, move fixed])
+        assert poll_agent(mut s, mut jobs) && jobs.is_empty()
+        assert !poll_agent(mut s, mut jobs)
+        authorize_run(mut s, 2, true)
+        complete_batch(mut s, mut jobs)
+        assert s.chat.granted && jobs.is_empty() && !s.trusted && !s.dirty && before == std.json.encode(s.book)
+        let result = std.json.decode<assistant.RunReply>(std.sys.Fs.read_text(std.path.join(folder, "result.json"))?)?
+        assert result.nonce == 2 && result.results.len() == 2 && result.results[1].text.trim() == "44"
+        finish_chat(mut s, "", true)
+        assert s.chat.review.is_some() && s.chat.threads[0].turns[0].activity.len() == 3
+        accept_changes(mut s)
+        assert !s.trusted && s.book.cells[2].source == "double(22)"
+        assert s.book.cells[2].output is .Some(out) && out.text.trim() == "44" && !out.stale
+        undo_changes(mut s)
+        assert std.json.encode(s.book) == before
+    }
+}
+
+test "session permission is scoped, budgets cap batches and cancellation stops the compiler" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let root = std.r#test.TempDir.with_prefix("bloodnote-limit")?
+        defer root.close_quiet()
+        let s = simulated_agent(root.path())
+        let children = Vec.new_linear<std.sys.IoChild>()
+        defer children.drain_with { move child => std.sys.IoChild.abort(move child) }
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let req = assistant.RunRequest { nonce: 1, ids: [3], check_only: false }
+        let task = AgentTask { limit: 3, used: 3 }
+        let .Some(held) = s.reply else { assert false; return }
+        let dir = held.edit_dir.clone()
+        receive_run(s, dir, mut task, req)
+        assert task.batch.is_none() && task.blocked
+        assert std.sys.Fs.read_text(std.path.join(dir, "result.json"))?.contains("limit reached")
+        s.chat.granted = true
+        request_fixture(s, req.clone(), [])
+        assert poll_agent(mut s, mut jobs) && poll_agent(mut s, mut jobs)
+        assert !jobs.is_empty()
+        chat_action(mut s, .Stop, mut children)
+        assert poll_agent(mut s, mut jobs)
+        assert jobs.is_empty() && !s.chat.granted && s.agent_scratch.is_empty() && s.reply.is_none()
+        assert !std.sys.Fs.exists(dir)? && !s.dirty
+        s.chat.granted = true
+        activate(mut s, 1, Tab { file: "other.bnotes", book: notebook.starter() }, false)
+        assert !s.tabs[0].chat.granted && !s.chat.granted
+    }
+}
+
+test "permission UI binds exact request and stale plans never start" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let root = std.r#test.TempDir.with_prefix("bloodnote-permission")?
+        defer root.close_quiet()
+        let s = simulated_agent(root.path())
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let req = assistant.RunRequest { nonce: 7, ids: [3], check_only: false }
+        request_fixture(s, req.clone(), [])
+        assert poll_agent(mut s, mut jobs)
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let panel = ui.key("app").child("window").child("work").child("permission-7")
+        let buttons = panel.child("actions")
+        assert scene.rect_of(panel.child("plans").child("items").child("plan-0").child("source")).is_some()
+        click(mut scene, mut s, buttons.child("once"))
+        assert s.messages[s.messages.len()-1] is .Chat(.Approve { nonce: 7, session: false })
+        click(mut scene, mut s, buttons.child("session"))
+        assert s.messages[s.messages.len()-1] is .Chat(.Approve { nonce: 7, session: true })
+        click(mut scene, mut s, buttons.child("cancel"))
+        assert s.messages[s.messages.len()-1] is .Chat(.Stop)
+        edited(mut s)
+        authorize_run(mut s, 7, true)
+        assert !poll_agent(mut s, mut jobs) && jobs.is_empty() && !s.chat.granted
+        assert prepare_batch(s.book, [assistant.Change { action: "update", id: 3, source: "preview(Model {}, draw, on)" }], req).is_none()
+    }
+}
+
+test "a result depends on the exact shared code used to compile it" {
+    let book = notebook.starter()
+    let record = Verified { id: 3, verb: "run", source: execution.plan(book, 2).source.clone(),
+        output: notebook.Output { text: "42", ok: true, elapsed_ms: 5 } }
+    book.edit(1, "fn double(x: u64) -> u64 { x * 3 }")
+    attach_verified(mut book, [move record])
+    assert book.cells[2].output.is_none()
+}
+
+test "tool decisions are scoped to one job and one prompt regardless of execution grants" {
+    let ask = assistant.Permission { nonce: 8, title: "edit", detail: "{}", option: "yes" }
+    let frame = std.json.encode(assistant.AgentFrame { permission: .Some(move ask) })
+    let spoof = std.json.encode(assistant.AgentFrame { text: "$frame\n" })
+    let job = ReplyJob { id: 0, started: 12, generation: 0, request: [], edit_dir: "/example" }
+    job.bytes.push_str("$spoof\n$frame")
+    assert read_frames(mut job) && job.permission.is_none() && job.partial == "$frame\n"
+    job.bytes.push_str("\n")
+    assert read_frames(mut job) && job.permission.is_some()
+    let s = State { book: notebook.starter(), folder: "", file: "", scratch: "", reply: .Some(move job), chat: Chat { editing: true, drawer: true, granted: true } }
+    decide_tool(mut s, 11, 8, true)
+    decide_tool(mut s, 12, 7, true)
+    s.chat.revision += 1
+    decide_tool(mut s, 12, 8, true)
+    assert s.reply is .Some(pending) && pending.request.is_empty() && pending.permission.is_some()
+    s.chat.revision -= 1
+    decide_tool(mut s, 12, 8, false)
+    decide_tool(mut s, 12, 8, true)
+    let .Some(done) = s.reply else { assert false; return }
+    assert done.permission.is_none() && done.request == std.bytes.of_str("decline-8\n")
+}
