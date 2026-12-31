@@ -3,6 +3,8 @@ Package {
     entry: "desktop.main"
     test_deps: [Dep { name: "verify", source: .Blood }]
     deps: [
+        Dep { name: "assistant", caps: [.Env, .Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "updates" }
         Dep { name: "dependencies" }
         Dep { name: "notebook" }

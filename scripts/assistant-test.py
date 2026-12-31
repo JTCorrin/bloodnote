@@ -1,0 +1,57 @@
+"""Exercise the real packaged assistant worker against a loopback Ollama fixture."""
+import json
+import os
+import selectors
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+first = threading.Event()
+
+
+class Ollama(BaseHTTPRequestHandler):
+    def do_POST(self):
+        assert self.path == "/api/chat"
+        assert not self.headers.get("Authorization")
+        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert data["stream"] and data["model"] == "test"
+        assert data["messages"][-1]["content"].endswith("What changed?")
+        assert any(m["content"] == "Previous reply" for m in data["messages"])
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.end_headers()
+        for content, done in [("First", False), (" second", False), ("", True)]:
+            payload = dict(model="test", message=dict(role="assistant", content=content), done=done)
+            self.wfile.write(json.dumps(payload).encode() + b"\n")
+            self.wfile.flush()
+            if content == "First":
+                assert first.wait(15), "provider buffered the first token"
+
+
+worker = [sys.argv[1], "--assistant"]
+request = dict(provider="Ollama", model="test", context="Code cell [1]\n42",
+               history=[dict(question="Question", answer="Previous reply")],
+               question="What changed?")
+with HTTPServer(("127.0.0.1", 11434), Ollama) as server:
+    threading.Thread(target=server.handle_request, daemon=True).start()
+    with subprocess.Popen(worker + ["--local"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+        try:
+            child.stdin.write(json.dumps(request).encode())
+            child.stdin.close()
+            with selectors.DefaultSelector() as selector:
+                selector.register(child.stdout, selectors.EVENT_READ)
+                assert selector.select(15), "worker did not stream"
+                assert child.stdout.read(5) == b"First"
+            first.set()
+            assert child.wait(timeout=15) == 0
+            assert child.stdout.read() == b" second"
+        finally:
+            first.set()
+            if child.poll() is None:
+                child.kill()
+
+request["provider"] = "OpenAI"
+env = dict(os.environ, OPENAI_API_KEY="")
+result = subprocess.run(worker, input=json.dumps(request).encode(), capture_output=True, env=env, timeout=10)
+assert result.returncode == 2 and not result.stdout
