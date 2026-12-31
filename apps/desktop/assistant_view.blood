@@ -64,7 +64,7 @@ priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
                 v.field("question-${t.epoch}", "Ask about $scope", t.draft, ui.FieldSpec {}) { move value =>
                     .Chat(.Draft { id, value: move value })
                 }
-                if s.reply.is_none() {
+                if s.reply.is_none() && s.connection.operation.is_empty() {
                     v.on_key(.Enter, ui.Mods {}, .Chat(.Send(id)))
                     let send = v.style(ui.Style { bg: .Some(ui.Color.srgb(187, 32, 45, 1.0)), radius: 4.0,
                         pad: ui.Insets.xy(12.0, 7.0), ..text(13.0, ui.FACE_SEMIBOLD, grey(255)) })
@@ -76,22 +76,81 @@ priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
 }
 
 priv fn assistant_settings(s: State, mut v: ui.View<Msg>) {
-    sheet("assistant-settings", "Assistant model", 480.0, mut v) { mut v =>
+    let c = s.connection
+    let busy = !c.operation.is_empty()
+    let width = std.num.min(540.0, v.width() - 32.0)
+    sheet("assistant-settings", "Assistant", width, mut v) { mut v =>
         let hint = v.style(text(13.0, ui.FACE_REGULAR, grey(190)))
-        v.row("providers", ui.Box { gap: 6.0 }) { mut v =>
+        let label = v.style(text(13.0, ui.FACE_SEMIBOLD, grey(223)))
+        v.row("providers", ui.Box { gap: 6.0, align: .Center }) { mut v =>
             for name in ["Ollama", "OpenAI", "Anthropic", "OpenRouter"] {
                 if name == s.edit_provider { v.text("current", name, v.style(text(14.0, ui.FACE_SEMIBOLD, red()))) }
+                else if busy { v.text(name, name, hint) }
                 else { action(mut v, name, name, .Chat(.Provider(name.clone()))) }
             }
         }
-        v.field("model-${s.edit_provider}", "Model ID", s.edit_model, ui.FieldSpec {}) { move value => .Chat(.Model(move value)) }
-        let tip = if s.edit_provider == "Ollama" { "Use an installed model from Ollama on 127.0.0.1:11434. For example, qwen2.5-coder:7b." }
-            else { "Set ${assistant.key_name(s.edit_provider)} before launching Bloodnote. Never paste keys here. Notebook programs can also access inherited environment variables." }
-        v.text_box("tip", tip, .Fill, .Hug, hint)
+        if s.edit_provider == "Ollama" {
+            v.text_box("tip", "Start Ollama at 127.0.0.1:11434 and test to list installed models.", .Fill, .Hug, hint)
+        } else {
+            let storage = if std.os.macos() { "Keychain" } else { "Secret Service (secret-tool)" }
+            let name = assistant.key_name(s.edit_provider)
+            v.text_box("tip", "Copy your API key, then paste it directly into $storage. This replaces any saved key. Otherwise set $name before launch.", .Fill, .Hug, hint)
+            if !busy && s.reply.is_none() {
+                v.row("keys", ui.Box { gap: 7.0, align: .Center }) { mut v =>
+                    if c.removing {
+                        v.text("confirm", "Remove stored ${s.edit_provider} key?", label)
+                        action(mut v, "yes", "Remove", .Chat(.RemoveKey))
+                        action(mut v, "no", "Cancel", .Chat(.KeepKey))
+                    } else {
+                        action(mut v, "save", "Paste and save key", .Chat(.SaveKey))
+                        action(mut v, "remove", "Remove key", .Chat(.RemoveKey))
+                    }
+                }
+            }
+        }
+        v.row("connection", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            if !busy && s.reply.is_none() { action(mut v, "test", "Test connection", .Chat(.TestProvider)) }
+            let ink = if c.connected { ui.Color.srgb(126, 212, 169, 1.0) }
+                else if c.failed { ui.Color.srgb(252, 111, 121, 1.0) } else { grey(202) }
+            v.text_box("status", c.status, .Fill, .Hug, v.style(text(13.0, ui.FACE_REGULAR, ink)))
+        }
+        if !c.models.is_empty() { model_picker(c, s.edit_model, mut v) }
+        v.text("id", "Model ID", label)
+        v.field("model-${s.edit_provider}-${c.epoch}", "Select a model above or enter its ID", s.edit_model, ui.FieldSpec {}) { move value =>
+            .Chat(.Model(move value))
+        }
         if s.reply.is_some() { v.text("busy", "Stop the current reply to change models.", hint) }
-        else if assistant.valid(s.edit_provider, s.edit_model.trim()) {
+        else if !busy && assistant.valid(s.edit_provider, s.edit_model.trim()) {
             action(mut v, "apply", "Save model", .Chat(.SaveModel))
-        } else { v.text("required", "Enter a valid model ID.", hint) }
+        } else if !busy { v.text("required", "Enter a valid model ID.", hint) }
+    }
+}
+
+priv fn model_picker(c: Connection, model: str, mut v: ui.View<Msg>) {
+    let query = std.text.lower(c.query.trim())
+    let height = std.num.min(164.0, std.num.max(60.0, v.height() - 495.0))
+    let small = v.style(text(12.0, ui.FACE_REGULAR, grey(175)))
+    if c.models.len() > 5 {
+        v.field("filter-${c.provider}", "Filter models", c.query, ui.FieldSpec {}) { move value => .Chat(.Filter(move value)) }
+    }
+    v.scroll("choices-${c.provider}-$query", ui.Box { h: .Fixed(height) }) { mut v =>
+        v.col("models", ui.Box { gap: 3.0 }) { mut v =>
+            let shown = 0u64
+            for i in 0..c.models.len() {
+                let name = c.models[i]
+                if !query.is_empty() && !std.text.lower(name).contains(query) { continue }
+                if shown == 48 { v.text("more", "Filter to narrow the results.", small); break }
+                let ink = if name == model { ui.Color.srgb(252, 111, 121, 1.0) } else { grey(225) }
+                let row = v.style(ui.Style { bg: .Some(grey(29)), hover_bg: .Some(grey(50)), radius: 4.0 })
+                v.col("pick-$i", ui.Box { style: row, pad: ui.Insets.xy(9.0, 5.0) }) { mut v =>
+                    v.text_box("name", name, .Fill, .Hug, v.style(text(13.0, ui.FACE_MONO, ink)))
+                }
+                v.on_click(.Chat(.Select(i)))
+                v.describe_click_label("Select $name")
+                shown += 1
+            }
+            if shown == 0 { v.text("empty", "No matching models.", small) }
+        }
     }
 }
 

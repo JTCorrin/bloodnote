@@ -13,11 +13,22 @@ home.mkdir(exist_ok=True)
 received = threading.Event()
 inline = threading.Event()
 shortcut = threading.Event()
+discovered = threading.Event()
 
 
 class LocalModel(BaseHTTPRequestHandler):
+    def do_GET(self):
+        assert self.path == "/api/tags"
+        assert not self.headers.get("Authorization")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{"models":[{"name":"demo"},{"name":"test:7b"}]}')
+        discovered.set()
+
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert data["model"] == "test:7b"
         prompt = data["messages"][-1]["content"]
         assert "Local references for this question" in prompt
         assert "[1] Blood · language.md" in prompt
@@ -65,6 +76,18 @@ with HTTPServer(("127.0.0.1", 11434), LocalModel) as server:
             xdo("mousemove", "465", "40", "click", "1")
             time.sleep(1)
             capture("open")
+            xdo("mousemove", "914", "26", "click", "1")
+            time.sleep(0.6)
+            capture("settings")
+            xdo("mousemove", "340", "387", "click", "1")
+            assert discovered.wait(10)
+            time.sleep(1)
+            capture("models")
+            xdo("mousemove", "365", "365", "click", "1")
+            time.sleep(0.5)
+            capture("selected")
+            xdo("mousemove", "330", "597", "click", "1")
+            time.sleep(0.6)
             xdo("mousemove", "775", "748", "click", "1")
             xdo("type", "--delay", "65", "Explain this example and ownership")
             time.sleep(0.5)

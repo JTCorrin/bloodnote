@@ -77,6 +77,7 @@ priv struct State {
     reply: Option<ReplyJob> = .None
     edit_provider: str = ""
     edit_model: str = ""
+    connection: Connection = Connection {}
     updater: Updater = Updater {}
     settings: Settings = Settings {}
     settings_path: str = ""
@@ -702,6 +703,7 @@ priv fn receive(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         if thread_index(s.chat, id) is .Some(k) { s.chat.threads[k].draft = value.clone() }
         return
     }
+    if msg is .Chat(.Filter(value)) { s.connection.query = value.clone(); return }
     if msg is .Chat(.Model(value)) { s.edit_model = value.clone(); return }
     keep_typing(mut s, msg)
     s.messages.push(move msg)

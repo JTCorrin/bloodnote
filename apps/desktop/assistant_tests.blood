@@ -164,3 +164,59 @@ test "the source viewer shows the original numbered excerpts for a reply" {
         assert scene.rect_of(panel.child("sources-0-0").child("list").child("source-0")).is_some()
     }
 }
+
+test "the provider picker selects a returned ID, resets on switch and saves only public settings" {
+    provide { std.sys.Host, ui.WindowHost } { provide { std.sys.MemFs } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: ".", settings_path: "/app/settings.json" }
+        let children = Vec.new_linear<std.sys.IoChild>()
+        defer children.drain_with { move child => std.sys.IoChild.abort(move child) }
+        open_model(mut s)
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        let panel = ui.key("app").child("assistant-settings").child("place").child("line").child("panel")
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(panel.child("keys")).is_none()
+        click(mut scene, mut s, panel.child("connection").child("test"))
+        assert s.messages[s.messages.len()-1] is .Chat(.TestProvider)
+        s.connection.operation = "test"
+        s.connection.bytes.push_str("{\"models\":[\"test:7b\",\"local-code\"],\"environment\":false}")
+        finish_connection(mut s.connection, 0)
+        assert s.connection.connected && s.connection.models.len() == 2
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        click(mut scene, mut s, panel.child("choices-Ollama-").child("models").child("pick-1"))
+        assert s.messages[s.messages.len()-1] is .Chat(.Select(1))
+        chat_action(mut s, .Select(1), mut children)
+        assert s.edit_model == "local-code"
+        chat_action(mut s, .SaveModel, mut children)
+        assert load_settings(s.settings_path).model == "local-code"
+        let settings = std.sys.Fs.read_text(s.settings_path)?
+        assert !settings.contains("test:7b") && !settings.contains("connected")
+        open_model(mut s)
+        chat_action(mut s, .Provider("OpenAI"), mut children)
+        assert !s.connection.connected && s.connection.models.is_empty() && s.edit_model.is_empty()
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(panel.child("keys").child("save")).is_some()
+        chat_action(mut s, .RemoveKey, mut children)
+        assert s.connection.removing && children.is_empty()
+        chat_action(mut s, .KeepKey, mut children)
+        assert !s.connection.removing && !s.dirty
+        chat_action(mut s, .Model("sk-fixture"), mut children)
+        chat_action(mut s, .SaveModel, mut children)
+        assert std.sys.Fs.read_text(s.settings_path)? == settings
+    } }
+}
+
+test "connection failures discard the raw response and never turn into chat answers" {
+    let c = Connection { provider: "Anthropic", operation: "test" }
+    c.bytes.push_str("sensitive provider error")
+    finish_connection(mut c, 3)
+    assert c.failed && !c.connected && c.status.contains("Access denied")
+    assert !c.status.contains("sensitive") && c.bytes.len() == 0 && c.operation.is_empty()
+    c = Connection { provider: "OpenAI", operation: "test" }
+    c.bytes.push_str("invalid")
+    finish_connection(mut c, 0)
+    assert c.failed && c.models.is_empty()
+}

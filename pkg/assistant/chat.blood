@@ -62,7 +62,7 @@ pub fn key_name(provider: str) -> str {
 
 pub fn valid(provider: str, model: str) -> bool {
     if provider != "Ollama" && key_name(provider).is_empty() { return false }
-    if model.is_empty() || model.len() > 160 { return false }
+    if model.is_empty() || model.len() > 160 || model.starts_with("sk-") { return false }
     for i in 0..model.len() {
         let c = model.byte(i)
         if !(std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '/' || c == ':') { return false }
