@@ -45,7 +45,7 @@ priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
                                 v.space()
                                 icon_action(mut v, "copy", .Copy, "Copy reply", .Chat(.Copy { id, index: i }))
                             }
-                            v.text_box("reply", turn.answer, .Fill, .Hug, body)
+                            answer_view(turn.answer, body, mut v)
                         }
                     }
                 }
@@ -88,5 +88,28 @@ priv fn assistant_settings(s: State, mut v: ui.View<Msg>) {
         else if assistant.valid(s.edit_provider, s.edit_model.trim()) {
             action(mut v, "apply", "Save model", .Chat(.SaveModel))
         } else { v.text("required", "Enter a valid model ID.", hint) }
+    }
+}
+
+/// Keep the full Markdown for Copy. Assistant text cannot launch links or
+/// load images, and incomplete Markdown stays plain while it streams.
+priv fn answer_view(answer: str, body: ui.StyleId, mut v: ui.View<Msg>) {
+    let blocks = paragraphs(answer)
+    if blocks.is_empty() || blocks.len() > 100 {
+        v.text_box("plain", answer, .Fill, .Hug, body)
+        return
+    }
+    for i in 0..blocks.len() {
+        let block = blocks[i]
+        if block.code {
+            let frame = v.style(ui.Style { bg: .Some(grey(12)), radius: 4.0 })
+            v.col("snippet-$i", ui.Box { style: frame, pad: ui.Insets.all(9.0) }) { mut v =>
+                let ink = v.style(text(13.0, ui.FACE_MONO, ui.Color.srgb(161, 205, 244, 1.0)))
+                v.text_box("code", block.value, .Fill, .Hug, ink)
+            }
+        } else {
+            let style = if block.heading > 0 { v.style(text(15.0, ui.FACE_SEMIBOLD, grey(245))) } else { body }
+            v.text_box("block-$i", block.value, .Fill, .Hug, style)
+        }
     }
 }

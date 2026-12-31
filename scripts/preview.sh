@@ -124,7 +124,7 @@ xdotool key --delay 100 ctrl+a ctrl+v shift+Return
 sleep 1
 import -window root "$RUNNER_TEMP/rendered.png"
 grep -q 'Revised' "$file"
-xdotool mousemove 592 165 click 1
+xdotool mousemove 550 165 click 1
 sleep 0.5
 printf 'double(5)' | xclip -selection clipboard
 xdotool key ctrl+v

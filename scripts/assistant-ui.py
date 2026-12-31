@@ -11,21 +11,26 @@ root = Path(os.environ["RUNNER_TEMP"])
 home = root / "assistant-home"
 home.mkdir(exist_ok=True)
 received = threading.Event()
+inline = threading.Event()
 
 
 class LocalModel(BaseHTTPRequestHandler):
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         prompt = data["messages"][-1]["content"]
-        assert "Functions and values" in prompt and "double(21)" in prompt
-        assert "Explain this example" in prompt
+        assert "Functions and values" in prompt
+        cell = "Explain this cell" in prompt
+        if cell:
+            assert "double(21)" not in prompt and "Explain this example" not in prompt
+        else:
+            assert "Explain this example" in prompt and "double(21)" in prompt
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson")
         self.end_headers()
         for part in ["The first cell defines a function. ", "Calling double(21) returns 42.", ""]:
             row = dict(model="test", message=dict(role="assistant", content=part), done=not part)
             self.wfile.write(json.dumps(row).encode() + b"\n")
-        received.set()
+        (inline if cell else received).set()
 
 
 def xdo(*args):
@@ -37,7 +42,7 @@ def capture(name):
 
 
 with HTTPServer(("127.0.0.1", 11434), LocalModel) as server:
-    threading.Thread(target=server.handle_request, daemon=True).start()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
     app = next(root.glob("Bloodnote-*-linux-x86_64/bloodnote"))
     with subprocess.Popen([app], env=dict(os.environ, HOME=str(home))) as child:
         try:
@@ -45,7 +50,7 @@ with HTTPServer(("127.0.0.1", 11434), LocalModel) as server:
             window = subprocess.check_output(["xdotool", "search", "--name", "Bloodnote"]).splitlines()[0]
             xdo("windowfocus", window)
             capture("start")
-            xdo("mousemove", "448", "40", "click", "1")
+            xdo("mousemove", "490", "40", "click", "1")
             time.sleep(1)
             capture("open")
             xdo("mousemove", "775", "748", "click", "1")
@@ -56,6 +61,19 @@ with HTTPServer(("127.0.0.1", 11434), LocalModel) as server:
             success = received.wait(10)
             time.sleep(1)
             capture("reply")
+            assert success and child.poll() is None
+            xdo("mousemove", "1040", "27", "click", "1")
+            time.sleep(0.6)
+            xdo("mousemove", "725", "165", "click", "1")
+            time.sleep(0.8)
+            capture("inline")
+            xdo("mousemove", "410", "302", "click", "1")
+            xdo("type", "--delay", "70", "Explain this cell")
+            time.sleep(0.5)
+            xdo("key", "Return")
+            success = inline.wait(8)
+            time.sleep(0.8)
+            capture("cell")
             assert success and child.poll() is None
             for path in home.rglob("*.bnotes"):
                 assert b"Explain this example" not in path.read_bytes()
