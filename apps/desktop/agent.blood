@@ -1,0 +1,193 @@
+namespace desktop
+
+/// Per-turn state is attached to the worker. Permissions live in the active
+/// tab only. Neither the notebook nor the ACP process stores a grant.
+priv struct AgentTask {
+    limit: u64 = 0
+    used: u64 = 0
+    last: u64 = 0
+    blocked: bool = false
+    batch: Option<RunBatch> = .None
+    verified: Vec<Verified> = []
+    activity: Vec<RunEntry> = []
+}
+
+priv struct RunBatch {
+    request: assistant.RunRequest
+    plans: Vec<execution.Plan> = []
+    results: Vec<assistant.CellResult> = []
+    approved: bool = false
+}
+
+priv struct RunEntry {
+    label: str
+    ok: bool
+    detail: str
+}
+
+priv struct Verified {
+    id: u64
+    source: str
+    verb: str
+    output: notebook.Output
+}
+
+/// Reconstruct the job locally. No executable, arguments, working directory,
+/// dependencies, compiler source or permission is accepted from a tool.
+priv fn prepare_batch(book: notebook.Notebook, edits: Vec<assistant.Change>, request: assistant.RunRequest) -> Option<RunBatch> {
+    let next = if edits.is_empty() { book.clone() } else { assistant.candidate(book, edits, Set.new())? }
+    if !assistant.valid_ids(next, request.ids) { return .None }
+    let batch = RunBatch { request: request.clone() }
+    let size = 0u64
+    for id in request.ids {
+        let i = assistant.locate(next, id)?
+        let plan = execution.plan(next, i)
+        size += plan.source.len()
+        if plan.ui || size > 1048576 { return .None }
+        if request.check_only { plan.verb = "check" }
+        batch.plans.push(move plan)
+    }
+    .Some(move batch)
+}
+
+priv fn fail_request(dir: str, mut task: AgentTask, message: str) needs { std.sys.Fs } {
+    task.batch = .None
+    if !task.blocked { task.activity.push(RunEntry { label: "Execution stopped", ok: false, detail: message.clone() }) }
+    task.blocked = true
+    let _ = assistant.respond(dir, assistant.RunReply { nonce: task.last, error: message.clone() })
+}
+
+priv fn receive_run(s: State, dir: str, mut task: AgentTask, request: assistant.RunRequest) needs { std.sys.Fs } {
+    task.last = request.nonce
+    if task.blocked || request.ids.len() + task.used > task.limit {
+        fail_request(dir, mut task, "Run limit reached or permission denied. Stop requesting execution.")
+        return
+    }
+    if s.active.is_some() || s.confirm.is_some() || s.play.live != 0 || s.deps.open || needs_restore(s) {
+        fail_request(dir, mut task, "Finish the current run or restore notebook packages manually first.")
+        return
+    }
+    let edits = assistant.read_changes(dir) ?? { fail_request(dir, mut task, "Invalid edits."); return }
+    let batch = prepare_batch(s.book, edits, request) ?? {
+        fail_request(dir, mut task, "Invalid code cells, UI preview or batch over 1 MiB. Run previews manually.")
+        return
+    }
+    batch.approved = s.chat.granted
+    task.batch = .Some(move batch)
+}
+
+priv fn authorize_run(mut s: State, nonce: u64, session: bool) {
+    if !s.chat.drawer || !s.chat.agent_mode { return }
+    let .Some(job) = s.reply.take() else { return }
+    if job.generation == s.generation && job.revision == s.chat.revision && job.task.limit > 0 &&
+        job.task.batch.take() is .Some(batch) {
+        if batch.request.nonce == nonce && !batch.approved {
+            batch.approved = true
+            s.chat.granted = session
+        }
+        job.task.batch = .Some(move batch)
+    }
+    s.reply = .Some(move job)
+}
+
+priv fn record_result(mut task: AgentTask, mut batch: RunBatch, move out: notebook.Output) {
+    let index = batch.results.len()
+    let id = batch.request.ids[index]
+    let plan = batch.plans[index]
+    let verb = plan.verb
+    let detail = if out.text.is_empty() { "" } else if assistant.shareable(out) {
+        assistant.excerpt(out.text, 8192)
+    } else { "[Media output omitted]" }
+    let ok = out.ok
+    let ms = out.elapsed_ms
+    task.activity.push(RunEntry { label: "Cell [$id] · $verb · $ms ms", ok, detail: assistant.excerpt(detail, 1200) })
+    batch.results.push(assistant.CellResult { id, ok, text: move detail, elapsed_ms: ms })
+    if !batch.request.check_only && !out.encoded() && !out.text.starts_with(SVG) {
+        task.verified.push(Verified { id, source: plan.source.clone(), verb: verb.clone(), output: move out })
+    }
+}
+
+/// Carry results into the reviewed notebook only for identical generated
+/// programs. A later fix or a skipped edit may change shared definitions.
+priv fn attach_verified(mut book: notebook.Notebook, verified: Vec<Verified>) {
+    for item in verified {
+        let i = assistant.locate(book, item.id) ?? { continue }
+        if book.cells[i].kind == .Markdown { continue }
+        let plan = execution.plan(book, i)
+        if plan.source == item.source && plan.verb == item.verb && !plan.ui {
+            book.cells[i].output = .Some(item.output.clone())
+        }
+    }
+}
+
+priv fn drive_agent(mut s: State, dir: str, mut task: AgentTask, mut jobs: Vec<compiler.Job>) -> bool
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if task.batch.is_none() {
+        let request = assistant.pending_run(dir) ?? { return false }
+        if request.nonce == task.last { return false }
+        std.sys.Fs.remove(std.path.join(dir, "execute.json")) ?? { return false }
+        receive_run(s, dir, mut task, request)
+        return true
+    }
+    let .Some(batch) = task.batch.take() else { return false }
+    if !batch.approved { task.batch = .Some(move batch); return false }
+    if jobs.is_empty() {
+        if s.active.is_some() || s.confirm.is_some() || s.play.live != 0 || s.deps.open || needs_restore(s) ||
+            !safe_to_save(mut s) {
+            fail_request(dir, mut task, "Notebook busy or changed on disk. Stop and refresh.")
+            return true
+        }
+        let scratch = std.r#test.TempDir.new_in(s.scratch, "agent-run") ?? {
+            fail_request(dir, mut task, "Cannot create compiler directory.")
+            return true
+        }
+        let plan = batch.plans[batch.results.len()].clone()
+        let child = compiler.start(scratch.path(), move plan) ?? {
+            scratch.close_quiet()
+            fail_request(dir, mut task, "Compiler failed to start.")
+            return true
+        }
+        s.agent_scratch = scratch.keep()
+        task.used += 1
+        jobs.push_linear(move child)
+        task.batch = .Some(move batch)
+        return true
+    }
+    let out = compiler.poll(mut jobs) ?? { task.batch = .Some(move batch); return false }
+    cleanup_runner(mut s, mut jobs)
+    if !safe_to_save(mut s) {
+        fail_request(dir, mut task, "File changed on disk. Output discarded.")
+        return true
+    }
+    let ok = out.ok
+    record_result(mut task, mut batch, move out)
+    if ok && batch.results.len() < batch.plans.len() {
+        task.batch = .Some(move batch)
+    } else {
+        let reply = assistant.RunReply { nonce: batch.request.nonce, results: move batch.results }
+        if !assistant.respond(dir, reply) { fail_request(dir, mut task, "Could not return results.") }
+    }
+    true
+}
+
+priv fn cleanup_runner(mut s: State, mut jobs: Vec<compiler.Job>) needs { std.sys.Process, std.sys.Fs } {
+    compiler.stop(mut jobs)
+    if !s.agent_scratch.is_empty() {
+        std.sys.Fs.remove_tree(s.agent_scratch) ?? ()
+        s.agent_scratch = ""
+    }
+}
+
+priv fn poll_agent(mut s: State, mut jobs: Vec<compiler.Job>) -> bool
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if !(s.reply is .Some(current) && current.task.limit > 0 && current.generation == s.generation &&
+        current.revision == s.chat.revision && s.chat.drawer && s.chat.agent_mode) {
+        if jobs.is_empty() { return false }
+        cleanup_runner(mut s, mut jobs)
+        return true
+    }
+    let .Some(job) = s.reply.take() else { return false }
+    let changed = drive_agent(mut s, job.edit_dir, mut job.task, mut jobs)
+    s.reply = .Some(move job)
+    changed
+}

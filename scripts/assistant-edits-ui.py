@@ -11,6 +11,35 @@ import time
 question = "Create a notebook teaching me to build a tokenizer in Blood"
 
 
+def exercise_agent(server, home):
+    with subprocess.Popen([server["command"], *server["args"]], text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as tools:
+        def rpc(method, **params):
+            data = dict(jsonrpc="2.0", method=method, params=params)
+            if not method.startswith("notifications/"):
+                data["id"] = 1
+            print(json.dumps(data), file=tools.stdin, flush=True)
+            if "id" in data:
+                return json.loads(tools.stdout.readline())["result"]
+
+        def call(name, **args):
+            result = rpc("tools/call", name=name, arguments=args)
+            assert not result.get("isError"), result
+            return result["content"][0]["text"]
+
+        rpc("initialize", protocolVersion="2025-11-25", capabilities={}, clientInfo=dict(name="fixture", version="1"))
+        rpc("notifications/initialized")
+        call("update_cell", id=3, source="missing_name(22)")
+        (home / "requested").touch()
+        first = json.loads(call("check_cell", id=3))[0]
+        assert not first["ok"] and "missing_name" in first["text"]
+        call("update_cell", id=3, source="double(22)")
+        result = json.loads(call("run_cell", id=3))[0]
+        assert result["ok"] and result["text"].strip() == "44"
+        tools.stdin.close()
+        assert tools.wait(timeout=10) == 0
+
+
 def agent():
     def reply(method, result):
         request = json.loads(input())
@@ -29,6 +58,13 @@ def agent():
         assert not servers and "read-only tutor" in text
         answer = "I am a read-only tutor in chat."
         marker = home / "asked"
+    elif (home / "staged").exists():
+        assert "AGENT mode" in text and "run_cell" in text and len(servers) == 1
+        assert servers[0]["args"][0] == "--notebook-agent"
+        assert Path(servers[0]["command"]).samefile(os.environ["BLOODNOTE_APP"])
+        exercise_agent(servers[0], home)
+        answer = "Corrected cell 3. It now returns 44."
+        marker = home / "tested"
     else:
         assert len(servers) == 1 and "read-only tutor" not in text
         assert all(word in text for word in ("insert_cell", "byte_ids", "Map.new()", "struct Point"))
@@ -78,7 +114,10 @@ def desktop():
         subprocess.run(["xdotool", "type", "--delay", "35", question], check=True)
         time.sleep(0.4)
         click(1036, 748)
-        for _ in range(100):
+        wait_for(marker, 100)
+
+    def wait_for(marker, tries):
+        for _ in range(tries):
             if (home / marker).exists():
                 time.sleep(1)
                 return
@@ -98,6 +137,17 @@ def desktop():
             time.sleep(2)
             assert child.poll() is None
             assert any(json.loads(p.read_text())["cells"][0]["source"] == "# Tokenizer" for p in home.rglob("*.bnotes"))
+            click(796, 90)
+            send("requested")
+            subprocess.run(["import", "-window", "root", root / "assistant-permission.png"], check=True)
+            assert not (home / "tested").exists()
+            click(176, 703)
+            wait_for("tested", 700)
+            subprocess.run(["import", "-window", "root", root / "assistant-agent.png"], check=True)
+            click(722, 748)
+            time.sleep(2)
+            cells = [c for path in home.rglob("*.bnotes") for c in json.loads(path.read_text())["cells"]]
+            assert any(c["source"] == "double(22)" and c["output"]["text"].strip() == "44" for c in cells)
         finally:
             child.terminate()
 

@@ -1,0 +1,57 @@
+namespace desktop
+
+priv fn permission_view(batch: RunBatch, mut v: ui.View<Msg>) {
+    let title = v.style(text(17.0, ui.FACE_SEMIBOLD, grey(241)))
+    let body = v.style(text(14.0, ui.FACE_REGULAR, grey(210)))
+    let mono = v.style(text(13.0, ui.FACE_MONO, grey(223)))
+    let frame = panel_style(mut v, 12.0)
+    let request = batch.request
+    let nonce = request.nonce
+    let count = request.ids.len()
+    let what = if request.check_only { "Check this cell?" } else if count == 1 { "Run this cell?" } else { "Run $count cells?" }
+    v.col("permission-$nonce", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+        v.text("title", what, title)
+        let warning = if request.check_only { "The compiler will check the staged source." }
+            else { "Native code runs with your permissions. Rejecting edits cannot undo its side effects." }
+        v.text_box("notice", "$warning Text results and diagnostics go to the agent. Review the generated code, including earlier definitions.", .Fill, .Hug, body)
+        v.scroll("plans", ui.Box { h: .Fill }) { mut v =>
+            v.col("items", ui.Box { gap: 10.0 }) { mut v =>
+                for i in 0..batch.plans.len() {
+                    let plan = batch.plans[i]
+                    v.col("plan-$i", ui.Box { style: frame, gap: 8.0 }) { mut v =>
+                        v.text("name", "Cell [${request.ids[i]}]  ·  blood ${plan.verb}", body)
+                        if !plan.packages.manifest.is_empty() { v.text("packages", "Uses this notebook’s restored packages", body) }
+                        v.text_box("source", plan.source, .Fill, .Hug, mono)
+                    }
+                }
+            }
+        }
+        v.text_box("session-note", "Session access covers future checks and runs in this notebook until revoked, stopped or closed.", .Fill, .Hug, body)
+        v.row("actions", ui.Box { gap: 9.0, align: .Center }) { mut v =>
+            action(mut v, "once", "Allow once", .Chat(.Approve { nonce, session: false }))
+            action(mut v, "session", "Allow for session", .Chat(.Approve { nonce, session: true }))
+            action(mut v, "cancel", "Cancel", .Chat(.Stop))
+        }
+    }
+}
+
+priv fn agent_activity(entries: Vec<RunEntry>, details: bool, mut v: ui.View<Msg>) {
+    let ok = v.style(text(13.0, ui.FACE_SEMIBOLD, ui.Color.srgb(131, 221, 175, 1.0)))
+    let failed = v.style(text(13.0, ui.FACE_SEMIBOLD, ui.Color.srgb(255, 131, 135, 1.0)))
+    let mono = v.style(text(12.0, ui.FACE_MONO, grey(206)))
+    for i in 0..entries.len() {
+        let item = entries[i]
+        let label = if item.ok { "Passed" } else { "Failed" }
+        v.text("run-$i", "$label  ·  ${item.label}", if item.ok { ok } else { failed })
+        if details && !item.detail.is_empty() { v.text_box("out-$i", item.detail, .Fill, .Hug, mono) }
+    }
+}
+
+priv fn agent_status(task: AgentTask) -> str {
+    if task.batch is .Some(batch) {
+        if !batch.approved { return "Waiting for permission" }
+        let i = batch.results.len()
+        return "Cell [${batch.request.ids[i]}]  ·  blood ${batch.plans[i].verb}"
+    }
+    "Agent working  ·  ${task.used} of ${task.limit} runs"
+}

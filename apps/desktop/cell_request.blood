@@ -49,6 +49,8 @@ priv fn prepare_cell_edit(mut s: State, id: u64, epoch: Option<u64>) {
     }
     s.chat.target = .Some(target.clone())
     s.chat.editing = true
+    s.chat.agent_mode = false
+    s.chat.granted = false
     s.chat.threads[k].draft = cell_prompt(target)
     s.chat.threads[k].epoch += 1
     review_message(mut s, "")

@@ -75,6 +75,7 @@ priv struct State {
     play: Playground = Playground {}
     chat: Chat = Chat {}
     reply: Option<ReplyJob> = .None
+    agent_scratch: str = ""
     edit_provider: str = ""
     edit_model: str = ""
     connection: Connection = Connection {}
@@ -185,6 +186,7 @@ priv fn fresh(folder: str, scratch: str) -> State needs { std.sys.Fs } {
 
 priv fn launch(mut s: State, mut jobs: Vec<compiler.Job>, index: u64)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if s.reply is .Some(job) && job.task.limit > 0 { s.all = false; s.status = "Stop the agent first"; return }
     let i = index
     while i < s.book.cells.len() && s.book.cells[i].kind == .Markdown { i += 1 }
     if i >= s.book.cells.len() { s.all = false; return }
@@ -536,6 +538,8 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Cl
     defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
     let probes = Vec.new_linear<compiler.Job>()
     defer probes.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+    let automated = Vec.new_linear<compiler.Job>()
+    defer automated.drain_with { move job => std.sys.IoChild.abort(move job.child) }
     let answers = Vec.new_linear<std.sys.IoChild>()
     defer answers.drain_with { move child => std.sys.IoChild.abort(move child) }
     let transfers = Vec.new_linear<std.sys.IoChild>()
@@ -594,6 +598,7 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Cl
             slow(mut s.journal, name, at, SLOW_MS)
         }
         if poll_chat(mut s, mut answers) { changed = true }
+        if poll_agent(mut s, mut automated) { changed = true }
         if poll_upgrade(mut s.updater, mut transfers) { changed = true }
         if poll_player(mut s, mut player) { changed = true }
         at = step(s.journal, held, "reading results")
