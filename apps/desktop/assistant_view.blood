@@ -20,9 +20,11 @@ priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
         }
         let scope = if drawer { "all cells" } else { "this cell" }
         let model = s.settings.model
-        let short = if model.len() > 25 { "${model[0..model.floor_char_boundary(24)]}…" } else { model.clone() }
+        let short = if model.is_empty() { "Agent default" } else if model.len() > 25 { "${model[0..model.floor_char_boundary(24)]}…" } else { model.clone() }
         v.text("provider", "${s.settings.provider}  /  $short", small)
-        v.text_box("notice", "Send shares $scope, current text output and recent chat.", .Fill, .Hug, small)
+        let notice = if assistant.agent(s.settings.provider) { "Send shares $scope, text output and chat with ${s.settings.provider}. The agent may use cloud services and its own tools." }
+            else { "Send shares $scope, current text output and recent chat." }
+        v.text_box("notice", notice, .Fill, .Hug, small)
         if !t.error.is_empty() { v.text("error", t.error, accent) }
         if drawer || asking || !t.turns.is_empty() {
             let height = if drawer { ui.Sizing.Fill } else { ui.Sizing.Fixed(194.0) }
@@ -83,30 +85,20 @@ priv fn assistant_settings(s: State, mut v: ui.View<Msg>) {
         let hint = v.style(text(13.0, ui.FACE_REGULAR, grey(190)))
         let label = v.style(text(13.0, ui.FACE_SEMIBOLD, grey(223)))
         v.row("providers", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-            for name in ["Ollama", "OpenAI", "Anthropic", "OpenRouter"] {
+            for name in ["Ollama", "Codex", "OpenCode", "Antigravity", "Gemini CLI"] {
                 if name == s.edit_provider { v.text("current", name, v.style(text(14.0, ui.FACE_SEMIBOLD, red()))) }
                 else if busy { v.text(name, name, hint) }
                 else { action(mut v, name, name, .Chat(.Provider(name.clone()))) }
             }
         }
-        if s.edit_provider == "Ollama" {
-            v.text_box("tip", "Start Ollama at 127.0.0.1:11434 and test to list installed models.", .Fill, .Hug, hint)
-        } else {
-            let storage = if std.os.macos() { "Keychain" } else { "Secret Service (secret-tool)" }
-            let name = assistant.key_name(s.edit_provider)
-            v.text_box("tip", "Copy your API key, then paste it directly into $storage. This replaces any saved key. Otherwise set $name before launch.", .Fill, .Hug, hint)
-            if !busy && s.reply.is_none() {
-                v.row("keys", ui.Box { gap: 7.0, align: .Center }) { mut v =>
-                    if c.removing {
-                        v.text("confirm", "Remove stored ${s.edit_provider} key?", label)
-                        action(mut v, "yes", "Remove", .Chat(.RemoveKey))
-                        action(mut v, "no", "Cancel", .Chat(.KeepKey))
-                    } else {
-                        action(mut v, "save", "Paste and save key", .Chat(.SaveKey))
-                        action(mut v, "remove", "Remove key", .Chat(.RemoveKey))
-                    }
-                }
-            }
+        let agent = assistant.agent(s.edit_provider)
+        let warn = v.style(text(13.0, ui.FACE_REGULAR, ui.Color.srgb(255, 180, 118, 1.0)))
+        v.text_box("warning", "Direct API keys disabled · Blood’s TLS is unaudited.", .Fill, .Hug, warn)
+        if agent {
+            let command = assistant.launch_label(s.edit_provider)
+            let tip = if s.edit_provider == "Codex" { "Install the codex-acp adapter and sign in with Codex first." }
+                else { "Sign in to ${s.edit_provider} in your terminal first." }
+            v.text_box("tip", "$tip Bloodnote runs $command over local pipes. Use a trusted agent. It can access cloud services and run its own tools.", .Fill, .Hug, hint)
         }
         v.row("connection", ui.Box { gap: 10.0, align: .Center }) { mut v =>
             if !busy && s.reply.is_none() { action(mut v, "test", "Test connection", .Chat(.TestProvider)) }
@@ -115,13 +107,13 @@ priv fn assistant_settings(s: State, mut v: ui.View<Msg>) {
             v.text_box("status", c.status, .Fill, .Hug, v.style(text(13.0, ui.FACE_REGULAR, ink)))
         }
         if !c.models.is_empty() { model_picker(c, s.edit_model, mut v) }
-        v.text("id", "Model ID", label)
-        v.field("model-${s.edit_provider}-${c.epoch}", "Select a model above or enter its ID", s.edit_model, ui.FieldSpec {}) { move value =>
+        v.text("id", if agent { "Model ID · optional" } else { "Ollama model · 127.0.0.1:11434" }, label)
+        v.field("model-${s.edit_provider}-${c.epoch}", if agent { "Leave blank for the agent default" } else { "Select a model above or enter its ID" }, s.edit_model, ui.FieldSpec {}) { move value =>
             .Chat(.Model(move value))
         }
         if s.reply.is_some() { v.text("busy", "Stop the current reply to change models.", hint) }
         else if !busy && assistant.valid(s.edit_provider, s.edit_model.trim()) {
-            action(mut v, "apply", "Save model", .Chat(.SaveModel))
+            action(mut v, "apply", if agent { "Save agent" } else { "Save model" }, .Chat(.SaveModel))
         } else if !busy { v.text("required", "Enter a valid model ID.", hint) }
     }
 }

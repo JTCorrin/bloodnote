@@ -51,7 +51,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsecret-tools gnome-keyring dbus-daemon clang-19 lld-19 libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig1-dev patchelf xclip xdotool xvfb imagemagick mesa-vulkan-drivers
+          sudo apt-get install -y clang-19 lld-19 libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig1-dev patchelf xclip xdotool xvfb imagemagick mesa-vulkan-drivers
           echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
           curl -fsSL --retry 3 https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip -o /tmp/wgpu.zip
           echo '95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  /tmp/wgpu.zip' | sha256sum -c -
@@ -80,8 +80,6 @@ jobs:
           blood check
           blood lint
           blood build desktop.main -o "$RUNNER_TEMP/bloodnote"
-      - name: Verify native credential storage
-        run: bash scripts/test-credentials.sh
       - name: Package
         run: bash scripts/package.sh "${{ matrix.target }}"
       - name: Sign and notarize macOS release when configured

@@ -120,31 +120,34 @@ still works and has no Sources button.
 
 Choose **Model** in a chat or **Settings → Assistant** to configure the app-wide provider.
 
-1. Choose Ollama, OpenAI, Anthropic or OpenRouter. For local chat, start Ollama on
-   `127.0.0.1:11434` and install a chat model. The default is `qwen2.5-coder:7b`.
-2. For cloud chat, copy the API key and choose **Paste and save key**. This immediately
-   replaces the key for that provider in macOS Keychain or Linux Secret Service.
-   On Arch and Omarchy, install `libsecret` for `secret-tool` and unlock a Secret
-   Service keyring such as GNOME Keyring. Clear sensitive clipboard history after use.
-3. Choose **Test connection** to check provider access and fetch the model list.
-   This sends no notebook data. The result describes the last check. A listed
-   model may require additional permissions or may not support chat.
-4. Select a chat model or enter its exact ID, then choose **Save model**.
-   Ask a question to verify that the chosen model can generate replies.
+**Direct API keys are disabled.** [Blood 0.0.25’s TLS implementation is unaudited](https://github.com/anomalyco/blood/blob/v0.0.25/.github/SECURITY.md).
+Bloodnote can talk to an installed agent over local pipes using the
+[Agent Client Protocol](https://agentclientprotocol.com/protocol/v1/transports).
+The agent handles sign-in and any remote connections. You can also use Ollama.
 
-**Remove key** asks for confirmation. Key changes take effect independently of
-**Save model**. If no stored key is available, Bloodnote can use an environment
-variable set before launch. Removing a stored key leaves environment variables intact.
-
-| Provider | Environment variable |
+| Choice | What to install or start |
 | --- | --- |
-| OpenAI | `OPENAI_API_KEY` |
-| Anthropic | `ANTHROPIC_API_KEY` |
-| OpenRouter | `OPENROUTER_API_KEY` |
+| Codex | Sign in with `codex login` and install the [Codex ACP adapter](https://github.com/agentclientprotocol/codex-acp) with `npm install -g @agentclientprotocol/codex-acp`. Bloodnote launches `codex-acp`. |
+| OpenCode | Sign in to [OpenCode](https://opencode.ai/docs/cli/acp/). Bloodnote launches `opencode acp`. |
+| Antigravity | Install and sign in to [Antigravity CLI](https://antigravity.google/docs/cli/reference/). Bloodnote launches `agy acp --sandbox`. |
+| Gemini CLI | Sign in to [Gemini CLI](https://geminicli.com/docs/cli/acp-mode/). Bloodnote launches `gemini --acp`. |
+| Ollama | Start Ollama on `127.0.0.1:11434`. The default model is `qwen2.5-coder:7b`. To keep inference local, use a downloaded model and [disable cloud features](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features). |
 
-**Never enter keys into a cell or model field.** Notebook programs inherit the app
-environment. Only run trusted code, especially when using cloud credentials. The
-[SDK uses Blood's experimental networking stack](https://github.com/calionauta/aiconnect.blood/blob/v0.7.2/SECURITY.md).
+1. Select the installed provider, then **Test connection**. This starts an empty
+   ACP session or asks Ollama for its model list. It sends no notebook content.
+   If a GUI launch misses your CLI, start Bloodnote from a terminal where the
+   executable is on PATH.
+2. Select a model if the agent advertises any, or leave **Model ID** blank to
+   use the agent’s default. Select **Save agent**. Ollama requires an ID and
+   uses **Save model**.
+3. Try **Explain code** on a cell and review the question before **Send**.
+
+**Use a trusted agent and trusted notebooks.** An agent may send content to its
+provider, save logs or transcripts, and use tools independently. Bloodnote
+declines ACP permission requests and exposes no file or terminal operations.
+The agent runs as your OS user. Local pipes alone do not sandbox it. Never paste
+a key into a cell, chat or model field. Agent processes and notebook programs
+can inherit environment variables.
 
 Each send shares your question, matching public excerpts, up to six earlier exchanges
 and a size-limited snapshot of the chosen scope with the provider. This includes source, Markdown and
@@ -152,7 +155,7 @@ current text output, including errors. Review them for sensitive content. Binary
 media and package locks are excluded. There is one active request at a time.
 The last twelve exchanges stay in memory per thread until you clear it, reload the
 notebook from disk, close its tab or quit. Switching tabs stops the current reply.
-Chat does not change the notebook or run code.
+Clearing a chat in Bloodnote does not delete the agent’s own records.
 
 ## Use a package in a notebook
 

@@ -722,12 +722,15 @@ pub fn main() -> u8 {
         } else if args.contains("--draw-svg") { draw_file(args[args.len() - 1]) }
         else if args.contains("--assistant") || args.contains("--assistant-settings") {
             let setup = args.contains("--assistant-settings")
-            if setup && args.len() < 3 { return 1 }
-            let local = if setup { args[args.len()-1] == "Ollama" } else { args.contains("--local") }
-            let config = http.ClientReactorConfig.default().with_allow_http(local).with_allow_private_ips(local)
-            provide { std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(config), ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live, assistant.Provider } {
-                if setup { assistant.configure(args[args.len()-1], args[args.len()-2]) }
-                else { assistant.worker(local) }
+            if setup {
+                if args.len() < 3 || args[args.len()-2] != "test" { return 1 }
+                let provider = args[args.len()-1]
+                if provider != "Ollama" { return assistant.test_agent(provider) }
+            } else if args.contains("--acp") { return assistant.agent_worker() }
+            else if !args.contains("--local") { return 1 }
+            let config = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
+            provide { std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(config), assistant.Provider } {
+                if setup { assistant.ollama_models() } else { assistant.worker() }
             }
         }
         else if args.contains("--smoke-grants") { if smoke_ui(true) { 0 } else { 1 } }

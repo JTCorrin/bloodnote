@@ -22,6 +22,7 @@ if [[ $1 == macos-arm64 ]]; then
   Bloodnote.app/Contents/MacOS/bloodnote --smoke-ui
   Bloodnote.app/Contents/MacOS/bloodnote --smoke-packages
   Bloodnote.app/Contents/MacOS/bloodnote --smoke-grants
+  python3 "$GITHUB_WORKSPACE/scripts/test-acp.py" Bloodnote.app/Contents/MacOS/bloodnote
   python3 "$GITHUB_WORKSPACE/scripts/assistant-test.py" Bloodnote.app/Contents/MacOS/bloodnote
 else
   tar --no-same-owner -xzf "$out"/Bloodnote-*-linux-x86_64.tar.gz
@@ -33,5 +34,6 @@ else
   ./Bloodnote-*-linux-x86_64/bloodnote --smoke-ui
   ./Bloodnote-*-linux-x86_64/bloodnote --smoke-packages
   ./Bloodnote-*-linux-x86_64/bloodnote --smoke-grants
+  python3 "$GITHUB_WORKSPACE/scripts/test-acp.py" ./Bloodnote-*-linux-x86_64/bloodnote
   python3 "$GITHUB_WORKSPACE/scripts/assistant-test.py" ./Bloodnote-*-linux-x86_64/bloodnote
 fi

@@ -320,9 +320,8 @@ On Send the controller snapshots the current source, Markdown and fresh text
 results for the chosen scope. It excludes package pins, encoded media and stale
 output. The assistant package limits context and history and creates a typed
 request. The desktop pumps it through a nonblocking pipe to a child copy of
-Bloodnote. Only the worker constructs the AIConnect model and calls the network.
-The local client permits cleartext only for the fixed Ollama endpoint. Cloud
-providers use the default HTTPS policy and resolve credentials in the worker.
+Bloodnote. Only a local Ollama request uses AIConnect and the HTTP client.
+An ACP worker talks to a local executable over stdin and stdout.
 
 One request can run alongside a compiler job. The host checks the active notebook
 generation and cell ID before accepting a reply. Stop, tab switches, reloads and
@@ -349,18 +348,27 @@ The Sources sheet resolves an exchange by thread and epoch and renders those
 excerpts with links disabled. Follow-up requests replay just the questions and
 answers, then look up fresh excerpts for the current question.
 
-### Provider settings
+### Provider settings and ACP
 
-The desktop uses one worker slot for chat and provider operations. A paste action
-reads the clipboard on demand and writes a bounded token directly to a private
-stdin pipe. The UI never queues the token as a message. The worker rejects
-partial writes and uses Blood's `ui.desktop.CredentialHost` on macOS and
-`/usr/bin/secret-tool` on Linux. Only a missing or unsupported store falls back
-to the provider environment variable. The settings file contains no credentials.
+The desktop shares a worker slot between chat and Test connection. Direct cloud
+providers are rejected by both the app and the workers. No API key field or
+keychain integration is enabled. Ollama uses the fixed loopback endpoint.
 
-Test connection uses fixed endpoints. Ollama lists installed tags without
-authentication. The cloud providers list models with their own authentication
-headers. OpenRouter also gets a separate key check because its catalog is public.
-The worker validates and deduplicates model IDs. The UI retains the last check
-in memory and resets it on provider or key changes. The model ID field allows
-manual entry when the provider limits the list or uses aliases.
+`pkg/assistant/acp.blood` maps each provider to an executable and fixed arguments.
+The worker starts a fresh process in a private temporary directory and exchanges
+ACP v1 JSON-RPC messages over pipes. Each request initializes the agent and opens
+an empty session. A test ends there and returns only model IDs. A chat may set
+a model via config options or the older session model API, then sends one text
+prompt including the scoped context, sources and recent history.
+
+Only text chunks from the matching session flow back to the desktop. The client
+rejects permission requests, filesystem and terminal operations. The agent may
+have independent tools, logs and network access. The temporary directory and
+prompt instructions do not enforce an OS sandbox. The worker requests read-only
+mode for Codex and terminal sandboxing for Antigravity. Stop terminates the
+worker process group. Agent-owned services and records can outlive a session.
+
+The packaged test uses disposable agent executables on PATH to verify the
+handshake, discovery, prompt, model selection, streaming and refusal paths
+without provider accounts. Test connection verifies session setup, not whether
+the provider permits inference with the selected model.

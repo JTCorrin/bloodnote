@@ -16,7 +16,11 @@ priv fn settings_file(home: str) -> str needs { std.sys.Env } {
 
 priv fn load_settings(path: str) -> Settings needs { std.sys.Fs } {
     let source = std.sys.Fs.read_text(path) ?? { return Settings {} }
-    std.json.decode<Settings>(source) ?? Settings {}
+    let settings = std.json.decode<Settings>(source) ?? Settings {}
+    if !assistant.valid(settings.provider, settings.model) {
+        return Settings { hints: settings.hints }
+    }
+    move settings
 }
 
 priv fn keep_settings(mut s: State) needs { std.sys.Fs } {

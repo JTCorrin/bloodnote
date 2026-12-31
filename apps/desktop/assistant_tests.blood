@@ -94,11 +94,11 @@ test "model settings survive restart and existing history cannot cross providers
         s.chat.threads[0].provider = "Ollama"
         s.chat.threads[0].turns.push(Exchange { turn: assistant.Turn { question: "Private", answer: "Local" } })
         open_model(mut s)
-        chat_action(mut s, .Provider("OpenAI"), mut children)
-        chat_action(mut s, .Model("gpt-4o-mini"), mut children)
+        chat_action(mut s, .Provider("Codex"), mut children)
+        chat_action(mut s, .Model("agent-model"), mut children)
         chat_action(mut s, .SaveModel, mut children)
         let saved = load_settings(s.settings_path)
-        assert saved.model == "gpt-4o-mini" && saved.provider == "OpenAI"
+        assert saved.model == "agent-model" && saved.provider == "Codex"
         assert !std.sys.Fs.read_text(s.settings_path)?.contains("Private")
         chat_action(mut s, .Send(1), mut children)
         assert children.is_empty() && s.chat.threads[0].error.contains("different provider")
@@ -180,7 +180,7 @@ test "the provider picker selects a returned ID, resets on switch and saves only
         click(mut scene, mut s, panel.child("connection").child("test"))
         assert s.messages[s.messages.len()-1] is .Chat(.TestProvider)
         s.connection.operation = "test"
-        s.connection.bytes.push_str("{\"models\":[\"test:7b\",\"local-code\"],\"environment\":false}")
+        s.connection.bytes.push_str("{\"models\":[\"test:7b\",\"local-code\"]}")
         finish_connection(mut s.connection, 0)
         assert s.connection.connected && s.connection.models.len() == 2
         scene.invalidate()
@@ -194,15 +194,13 @@ test "the provider picker selects a returned ID, resets on switch and saves only
         let settings = std.sys.Fs.read_text(s.settings_path)?
         assert !settings.contains("test:7b") && !settings.contains("connected")
         open_model(mut s)
-        chat_action(mut s, .Provider("OpenAI"), mut children)
+        chat_action(mut s, .Provider("Codex"), mut children)
         assert !s.connection.connected && s.connection.models.is_empty() && s.edit_model.is_empty()
         scene.invalidate()
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-        assert scene.rect_of(panel.child("keys").child("save")).is_some()
-        chat_action(mut s, .RemoveKey, mut children)
-        assert s.connection.removing && children.is_empty()
-        chat_action(mut s, .KeepKey, mut children)
-        assert !s.connection.removing && !s.dirty
+        assert scene.rect_of(panel.child("warning")).is_some()
+        assert scene.rect_of(panel.child("apply")).is_some()
+        assert scene.rect_of(panel.child("keys")).is_none()
         chat_action(mut s, .Model("sk-fixture"), mut children)
         chat_action(mut s, .SaveModel, mut children)
         assert std.sys.Fs.read_text(s.settings_path)? == settings
@@ -210,12 +208,12 @@ test "the provider picker selects a returned ID, resets on switch and saves only
 }
 
 test "connection failures discard the raw response and never turn into chat answers" {
-    let c = Connection { provider: "Anthropic", operation: "test" }
+    let c = Connection { provider: "Antigravity", operation: "test" }
     c.bytes.push_str("sensitive provider error")
-    finish_connection(mut c, 3)
-    assert c.failed && !c.connected && c.status.contains("Access denied")
+    finish_connection(mut c, 14)
+    assert c.failed && !c.connected && c.status.contains("Sign in")
     assert !c.status.contains("sensitive") && c.bytes.len() == 0 && c.operation.is_empty()
-    c = Connection { provider: "OpenAI", operation: "test" }
+    c = Connection { provider: "Codex", operation: "test" }
     c.bytes.push_str("invalid")
     finish_connection(mut c, 0)
     assert c.failed && c.models.is_empty()

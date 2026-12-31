@@ -38,7 +38,7 @@ priv enum ChatAction {
     Explain { id: u64, error: bool }, Open { id: u64 }, Hide { id: u64 }, Clear { id: u64 }, Setup { id: u64 },
     Draft { id: u64, value: str }, Send { id: u64 }, Stop,
     Provider { name: str }, Model { value: str }, SaveModel,
-    TestProvider, SaveKey, RemoveKey, KeepKey, Filter { value: str }, Select { index: u64 },
+    TestProvider, Filter { value: str }, Select { index: u64 },
     Copy { id: u64, index: u64 }
 }
 
@@ -84,16 +84,12 @@ priv fn explain(mut s: State, id: u64, error: bool) {
 
 priv fn reply_error(code: u8, provider: str) -> str {
     match code {
-        2 => "Add a key in Assistant settings or set ${assistant.key_name(provider)}."
-        3 => "Access denied. Check the provider key and model."
         5 => "Answer truncated. Try a more specific question."
-        6 => "Provider rate limit reached. Try again later."
-        7 => "Context too large. Clear this chat or ask about one cell."
-        8 => "Invalid key. Copy a single API key without spaces."
-        9 => if std.os.macos() { "Keychain unavailable. Check access and try again." }
-            else { "Unlock Secret Service and check that secret-tool is installed." }
         10 => "Unexpected response from the model list."
-        11 => "No stored key was found."
+        12 => "Cannot start ${assistant.launch_label(provider)}. Check the installation and PATH."
+        13 => "ACP session failed. Check $provider sign-in and CLI version."
+        14 => "Sign in to $provider in your terminal, then test again."
+        15 => "Model unavailable. Clear the model ID to use the agent default."
         _ => if provider == "Ollama" { "Check Ollama on port 11434 and the installed model." }
             else { "No complete reply. Check your connection and model." }
     }
@@ -125,7 +121,7 @@ priv fn begin_chat(mut s: State, id: u64, mut children: Vec<std.sys.IoChild>) ne
     if data.len() > assistant.MAX_INPUT { s.chat.threads[k].error = "Request too large. Clear the chat or use a shorter question."; return }
     let cmd = std.sys.command(s.painter)
     cmd.args = ["--assistant"]
-    if s.settings.provider == "Ollama" { cmd.args.push("--local") }
+    cmd.args.push(if assistant.agent(s.settings.provider) { "--acp" } else { "--local" })
     let opts = std.sys.SpawnOptions.piped()
     opts.stderr = .Null
     let child = std.sys.spawn_io(cmd, opts) ?? { s.chat.threads[k].error = "Cannot start the assistant."; return }
@@ -210,7 +206,6 @@ priv fn open_model(mut s: State) {
     if s.connection.provider != s.settings.provider {
         s.connection = Connection { provider: s.settings.provider.clone(), epoch: s.connection.epoch + 1 }
     }
-    s.connection.removing = false
     s.edit_provider = s.settings.provider.clone()
     s.edit_model = s.settings.model.clone()
     s.panel = .Some(.Assistant)
@@ -250,10 +245,7 @@ priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std
             s.connection = Connection { provider: name.clone(), epoch: s.connection.epoch + 1 }
             s.edit_provider = move name
         }
-        .TestProvider => start_connection(mut s, "test", mut children)
-        .SaveKey => start_connection(mut s, "save", mut children)
-        .RemoveKey => start_connection(mut s, "remove", mut children)
-        .KeepKey => s.connection.removing = false
+        .TestProvider => start_connection(mut s, mut children)
         .Filter(value) => s.connection.query = move value
         .Select(index) => {
             if index < s.connection.models.len() && s.connection.provider == s.edit_provider {

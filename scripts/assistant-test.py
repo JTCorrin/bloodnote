@@ -68,5 +68,3 @@ with HTTPServer(("127.0.0.1", 11434), Ollama) as server:
     threading.Thread(target=server.handle_request, daemon=True).start()
     result = subprocess.run(settings + ["test", "Ollama"], capture_output=True, timeout=15, check=True)
     assert json.loads(result.stdout)["models"] == ["demo", "test:7b"]
-result = subprocess.run(settings + ["save", "OpenAI"], input=b"bad token\n", capture_output=True, timeout=10)
-assert result.returncode == 8 and not result.stdout

@@ -1,0 +1,270 @@
+namespace assistant
+
+/// ACP v1 uses newline-delimited JSON-RPC on the local agent's stdin/stdout.
+/// Start one process per turn so notebook histories and provider switches
+/// remain owned by Bloodnote. No notebook data is used to launch a process.
+pub fn program(provider: str) -> str {
+    match provider {
+        "Codex" => "codex-acp"
+        "OpenCode" => "opencode"
+        "Antigravity" => "agy"
+        "Gemini CLI" => "gemini"
+        _ => ""
+    }
+}
+
+pub fn launch_label(provider: str) -> str {
+    let binary = program(provider)
+    match provider {
+        "OpenCode" => "$binary acp"
+        "Antigravity" => "$binary acp --sandbox"
+        "Gemini CLI" => "$binary --acp"
+        _ => binary.clone()
+    }
+}
+
+priv fn agent_command(provider: str) -> Option<std.sys.Command> needs { std.sys.Fs, std.sys.Env } {
+    let name = program(provider)
+    if name.is_empty() { return .None }
+    let path = std.sys.which(name, .AllowScripts) ?? ""
+    // GUI app launchers often omit Homebrew and user-local bin directories.
+    if path.is_empty() {
+        let home = std.sys.Env.var("HOME") ?? ""
+        for dir in ["/opt/homebrew/bin", "/usr/local/bin", "$home/.local/bin", "$home/.opencode/bin", "$home/.npm-global/bin"] {
+            if dir.starts_with("/") && std.sys.which(std.path.join(dir, name), .AllowScripts) is .Some(found) {
+                path = found.clone()
+                break
+            }
+        }
+    }
+    if !path.starts_with("/") { return .None }
+    let cmd = std.sys.command(path)
+    // An npm adapter may need Node even if the GUI launcher omitted it.
+    if std.os.macos() || provider == "Codex" {
+        let env: Vec<str> = []
+        for (k, v) in std.sys.Env.vars() {
+            if k == "PATH" && std.os.macos() { continue }
+            if k == "INITIAL_AGENT_MODE" && provider == "Codex" { continue }
+            env.push("$k=$v")
+        }
+        if std.os.macos() {
+            let dirs = std.sys.Env.var_non_empty("PATH") ?? "/usr/bin:/bin"
+            env.push("PATH=$dirs:/opt/homebrew/bin:/usr/local/bin")
+        }
+        if provider == "Codex" { env.push("INITIAL_AGENT_MODE=read-only") }
+        cmd.env = .Some(move env)
+    }
+    if provider == "Gemini CLI" { cmd.args.push("--acp") }
+    if provider == "OpenCode" || provider == "Antigravity" { cmd.args.push("acp") }
+    if provider == "Antigravity" { cmd.args.push("--sandbox") }
+    .Some(move cmd)
+}
+
+priv struct Session {
+    id: str = ""
+    option: str = ""
+    catalog: Catalog = Catalog {}
+    bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    received: u64 = 0
+    sent: u64 = 0
+    error: u8 = 13
+}
+
+priv fn field(value: std.json.Value, key: str) -> str {
+    let item = value.get_view(key) ?? { return "" }
+    item.as_str() ?? ""
+}
+
+priv fn collect_models(mut s: Session, options: std.json.Value, key: str, grouped: bool) {
+    let .List { items } = options else { return }
+    for i in 0..items.len() {
+        if s.catalog.models.len() >= 2048 { break }
+        let item = items.get(i)
+        if grouped && item.get_view("options") is .Some(values) {
+            collect_models(mut s, values, key, false)
+            continue
+        }
+        let name = field(item, key)
+        if !name.is_empty() && valid("Codex", name) && !s.catalog.models.contains(name) {
+            s.catalog.models.push(move name)
+        }
+    }
+}
+
+priv fn session_details(mut s: Session, result: std.json.Value) {
+    s.id = field(result, "sessionId")
+    if result.get_view("configOptions") is .Some(config) && config is .List { items } {
+        for i in 0..items.len() {
+            let item = items.get(i)
+            let name = field(item, "id")
+            if name != "model" && field(item, "category") != "model" { continue }
+            s.option = move name
+            if item.get_view("options") is .Some(options) { collect_models(mut s, options, "value", true) }
+            break
+        }
+    }
+    if s.catalog.models.is_empty() && result.get_view("models") is .Some(models) &&
+        models.get_view("availableModels") is .Some(available) {
+        collect_models(mut s, available, "modelId", false)
+    }
+}
+
+/// Ignore thoughts, tool results, other sessions and non-text content.
+priv fn agent_text(params: std.json.Value, id: str) -> str {
+    if id.is_empty() || field(params, "sessionId") != id { return "" }
+    let update = params.get_view("update") ?? { return "" }
+    if field(update, "sessionUpdate") != "agent_message_chunk" { return "" }
+    let content = update.get_view("content") ?? { return "" }
+    if field(content, "type") != "text" { return "" }
+    field(content, "text")
+}
+
+/// No filesystem or terminal capabilities. Cancel permission requests even
+/// when the agent sends them midway through a response.
+priv fn refusal(id: std.json.Value, method: str) -> str {
+    let key = std.json.encode(id)
+    let reply = if method == "session/request_permission" {
+        "\"result\":{\"outcome\":{\"outcome\":\"cancelled\"}}"
+    } else { "\"error\":{\"code\":-32601,\"message\":\"Unsupported client method\"}" }
+    "{\"jsonrpc\":\"2.0\",\"id\":$key,$reply}\n"
+}
+
+priv fn rpc_write(mut child: std.sys.IoChild, line: str) -> bool {
+    let data = std.bytes.of_str(line)
+    (try child.write_all(data.view_of())) is .Ok(_)
+}
+
+priv fn rpc_read(mut s: Session, mut child: std.sys.IoChild) -> Option<std.json.Value> {
+    loop {
+        if std.bytes.find_byte_opt(s.bytes.view_of(), 10u8) is .Some(n) {
+            let packet = std.json.decode_value_bytes(s.bytes.view_range(0, n), 64) ?? { return .None }
+            s.bytes.consume(n + 1)
+            return .Some(move packet)
+        }
+        let count = child.read_stdout_within(mut s.bytes, 60000000000) ?? { return .None }
+        s.received += count
+        if count == 0 || s.bytes.len() > 2097152 || s.received > 16777216 { return .None }
+    }
+}
+
+priv fn exchange(mut s: Session, mut child: std.sys.IoChild, id: u64, method: str, params: str) -> Option<std.json.Value>
+    needs { std.sys.Stdio } {
+    let request = "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}\n"
+    if !rpc_write(mut child, request) { return .None }
+    loop {
+        let packet = rpc_read(mut s, mut child) ?? { return .None }
+        let call = field(packet, "method")
+        if !call.is_empty() {
+            if packet.get_view("id") is .Some(key) {
+                if !rpc_write(mut child, refusal(key, call)) { return .None }
+            } else if id == 4 && call == "session/update" && packet.get_view("params") is .Some(update) {
+                let text = agent_text(update, s.id)
+                if text.is_empty() { continue }
+                s.sent += text.len()
+                if s.sent > MAX_OUTPUT { s.error = 5; return .None }
+                std.sys.Stdio.write_out(text) ?? { return .None }
+            }
+            continue
+        }
+        let key = packet.get_view("id") ?? { return .None }
+        if key.as_u64() != .Some(id) { return .None }
+        if packet.get_view("error") is .Some(err) {
+            if err.get_view("code") is .Some(code) && code.as_i64() == .Some(-32000) { s.error = 14 }
+            else if id == 3 { s.error = 15 }
+            return .None
+        }
+        let result = packet.get("result") ?? { return .None }
+        return .Some(move result)
+    }
+}
+
+priv fn agent_prompt(r: Request) -> str {
+    let text = "$SYSTEM\nAnswer only in chat. Do not use tools, read files, execute commands, or change the workspace.\n"
+    for turn in r.history {
+        text.push("\nPrevious question:\n${turn.question}\nPrevious answer:\n${turn.answer}\n")
+    }
+    text.push("\n${user_message(r)}")
+    move text
+}
+
+priv fn converse(mut child: std.sys.IoChild, dir: str, request: Option<Request>) -> u8 needs { std.sys.Stdio } {
+    let s = Session {}
+    let hello = "{\"protocolVersion\":1,\"clientCapabilities\":{},\"clientInfo\":{\"name\":\"bloodnote\",\"version\":\"0.1.1\"}}"
+    let intro = exchange(mut s, mut child, 1, "initialize", hello) ?? { return s.error }
+    let version = intro.get_view("protocolVersion") ?? { return 13 }
+    if version.as_u64() != .Some(1) { return 13 }
+    let setup = "{\"cwd\":${std.json.encode(dir)},\"mcpServers\":[]}"
+    let result = exchange(mut s, mut child, 2, "session/new", setup) ?? { return s.error }
+    session_details(mut s, result)
+    if s.id.is_empty() || s.id.len() > 4096 { return 13 }
+    let .Some(r) = request else {
+        std.sys.Stdio.write_out(std.json.encode(s.catalog)) ?? { return 1 }
+        return 0
+    }
+    let session = std.json.encode(s.id)
+    if !r.model.is_empty() {
+        let model = std.json.encode(r.model)
+        let legacy = s.option.is_empty()
+        let method = if legacy { "session/set_model" } else { "session/set_config_option" }
+        let fields = if legacy { "\"modelId\":$model" }
+            else { "\"configId\":${std.json.encode(s.option)},\"value\":$model" }
+        let _ = exchange(mut s, mut child, 3, method, "{\"sessionId\":$session,$fields}") ?? { return s.error }
+    }
+    let prompt = std.json.encode(agent_prompt(r))
+    let body = "{\"sessionId\":$session,\"prompt\":[{\"type\":\"text\",\"text\":$prompt}]}"
+    let done = exchange(mut s, mut child, 4, "session/prompt", body) ?? { return s.error }
+    let reason = field(done, "stopReason")
+    if reason == "max_tokens" { return 5 }
+    if reason != "end_turn" || s.sent == 0 { return 13 }
+    0
+}
+
+priv fn run_agent(provider: str, request: Option<Request>) -> u8
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let cmd = agent_command(provider) ?? { return 12 }
+    let dir = std.path.join(std.sys.temp_dir(), "bloodnote-acp-${std.sys.Process.pid()}-${std.perf.now_ns()}")
+    if !dir.starts_with("/") { return 1 }
+    std.sys.Fs.create_dir_mode(dir, 448) ?? { return 1 }
+    defer { std.sys.Fs.remove_tree(dir) ?? () }
+    cmd.cwd = dir.clone()
+    let opts = std.sys.SpawnOptions.piped()
+    // Stay in the worker's process group so Stop also kills the agent.
+    opts.own_group = false
+    opts.stderr = .Null
+    let child = std.sys.spawn_io(cmd, opts) ?? { return 12 }
+    let status = converse(mut child, dir, request)
+    child.close_stdin()
+    std.sys.IoChild.abort(move child)
+    status
+}
+
+pub fn test_agent(provider: str) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    if !agent(provider) { return 1 }
+    run_agent(provider, .None)
+}
+
+pub fn agent_worker() -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let bytes = std.sys.Stdio.read_all_bytes(MAX_INPUT) ?? { return 1 }
+    let r = std.json.decode_bytes<Request>(bytes.view_of()) ?? { return 1 }
+    if !agent(r.provider) || !valid(r.provider, r.model) { return 1 }
+    run_agent(r.provider, .Some(r.clone()))
+}
+
+test "ACP presets are fixed and a default model needs no override" {
+    assert launch_label("Codex") == "codex-acp"
+    assert launch_label("OpenCode") == "opencode acp"
+    assert launch_label("Antigravity") == "agy acp --sandbox"
+    assert launch_label("Gemini CLI") == "gemini --acp"
+    assert program("custom command").is_empty() && program("OpenAI").is_empty()
+    let s = Session {}
+    session_details(mut s, std.json.decode<std.json.Value>("{\"sessionId\":\"one\"}")?)
+    assert s.id == "one" && s.option.is_empty() && s.catalog.models.is_empty()
+}
+
+test "ACP text is scoped and only visible text reaches the UI" {
+    let packet = std.json.decode<std.json.Value>("{\"sessionId\":\"one\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"ok\"}}}")?
+    assert agent_text(packet, "one") == "ok" && agent_text(packet, "two").is_empty()
+    let id = std.json.decode<std.json.Value>("\"ask\"")?
+    assert refusal(id, "session/request_permission").contains("cancelled")
+    assert refusal(id, "fs/write_text_file").contains("-32601")
+}
