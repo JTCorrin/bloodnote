@@ -94,8 +94,10 @@ def agent():
     update = dict(sessionUpdate="agent_message_chunk", content=dict(type="text", text=answer))
     print(json.dumps(dict(jsonrpc="2.0", method="session/update",
                           params=dict(sessionId="example", update=update))), flush=True)
-    print(json.dumps(dict(jsonrpc="2.0", id=prompt["id"], result=dict(stopReason="end_turn"))), flush=True)
+    # The worker may terminate this process as soon as it receives end_turn.
+    # Record the successful assertions before handing control back to it.
     marker.touch()
+    print(json.dumps(dict(jsonrpc="2.0", id=prompt["id"], result=dict(stopReason="end_turn"))), flush=True)
 
 
 def desktop():
