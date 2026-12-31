@@ -12,19 +12,27 @@ home = root / "assistant-home"
 home.mkdir(exist_ok=True)
 received = threading.Event()
 inline = threading.Event()
+shortcut = threading.Event()
 
 
 class LocalModel(BaseHTTPRequestHandler):
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         prompt = data["messages"][-1]["content"]
-        assert "Functions and values" in prompt
         assert "Local references for this question" in prompt
         assert "[1] Blood · language.md" in prompt
-        cell = "Explain this cell" in prompt
-        if cell:
+        if "Explain this code" in prompt:
+            done = shortcut
+            assert "pub fn double" in prompt and "Functions and values" not in prompt
+            assert "[2] Bloodnote Reference · Functions" in prompt
+            assert "double(21)" not in prompt
+        elif "Explain this cell" in prompt:
+            done = inline
+            assert "Functions and values" in prompt
             assert "double(21)" not in prompt and "Explain this example" not in prompt
         else:
+            done = received
+            assert "Functions and values" in prompt
             assert "[2] Bloodnote Reference · Ownership and mut" in prompt
             assert "A parameter is a read borrow" in prompt
             assert "Explain this example" in prompt and "double(21)" in prompt
@@ -34,7 +42,7 @@ class LocalModel(BaseHTTPRequestHandler):
         for part in ["The first cell defines a function. ", "Calling double(21) returns 42.", ""]:
             row = dict(model="test", message=dict(role="assistant", content=part), done=not part)
             self.wfile.write(json.dumps(row).encode() + b"\n")
-        (inline if cell else received).set()
+        done.set()
 
 
 def xdo(*args):
@@ -83,6 +91,17 @@ with HTTPServer(("127.0.0.1", 11434), LocalModel) as server:
             success = inline.wait(8)
             time.sleep(0.8)
             capture("cell")
+            assert success and child.poll() is None
+            xdo("mousemove", "1010", "207", "click", "1")
+            time.sleep(0.6)
+            xdo("mousemove", "660", "209", "click", "1")
+            time.sleep(0.8)
+            capture("explain")
+            assert not shortcut.is_set()
+            xdo("key", "Return")
+            success = shortcut.wait(8)
+            time.sleep(0.8)
+            capture("explained")
             assert success and child.poll() is None
             for path in home.rglob("*.bnotes"):
                 assert b"Explain this example" not in path.read_bytes()

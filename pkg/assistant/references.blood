@@ -52,21 +52,21 @@ priv fn topic(question: Set<str>, data: Set<str>, app: bool) -> Option<Topic> {
         Topic { keys: "closure closures capture captures", chapter: "Closures" }
         Topic { keys: "derive derives trait traits", chapter: "Derives" }
         Topic { keys: "namespace namespaces imports import unbound_name", chapter: "A file" }
-        Topic { keys: "visibility private public pub priv", chapter: "Visibility" }
         Topic { keys: "str string strings interpolation bytes", chapter: "Text and bytes", example: "Strings and interpolation" }
-        Topic { keys: "loop loops while ranges continue break", chapter: "Control flow", example: "Loops and ranges" }
+        Topic { keys: "loop loops while ranges continue break for", chapter: "Control flow", example: "Loops and ranges" }
         Topic { keys: "if else branches", chapter: "Control flow", example: "If expressions" }
         Topic { keys: "test tests assert", chapter: "Tests", example: "Tests" }
         Topic { keys: "fn function functions parameters return", chapter: "A file", example: "Functions" }
+        Topic { keys: "visibility private public pub priv", chapter: "Visibility" }
         Topic { keys: "overflow arithmetic operators division numbers", chapter: "Numbers" }
         Topic { keys: "let variable variables types type type_mismatch", chapter: "Types", example: "Variables and types" }
     ]
     let best = 0u64
     let selected: Option<Topic> = .None
     for t in move choices {
-        let score = 0u64
+        let score = if app && t.example == "UI app preview" { 6u64 } else { 0u64 }
         for key in t.keys.split(" ") {
-            if question.contains(key) { score += 32 }
+            if key != "for" && question.contains(key) { score += 32 }
             if data.contains(key) { score += if key.contains("_") { 12 } else { 1 } }
         }
         if score > best { best = score; selected = .Some(move t) }
@@ -164,4 +164,13 @@ test "guide lookup uses the packaged toolchain and falls back to built in exampl
         let fallback = references("bloodnote", "Explain fails", "")
         assert fallback.len() == 1 && fallback[0].title.contains("Bloodnote Reference")
     }
+}
+
+test "explanations match the starter function, loops and the app entry point" {
+    let book = notebook.starter()
+    let code = context(book, 2) ?? ""
+    let ask = "Explain this code and its Blood syntax step by step."
+    assert select_sources(ask, code, Guide {})[0].title.ends_with("Functions")
+    assert select_sources(ask, "for i in 0..3 { let x = i }", Guide {})[0].title.ends_with("Loops and ranges")
+    assert select_sources(ask, "provide { ui.WindowHost } { ui.app.run(move app) }", Guide {})[0].title.ends_with("UI app preview")
 }
