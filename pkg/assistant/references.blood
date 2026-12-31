@@ -1,0 +1,176 @@
+namespace assistant
+
+/// Public excerpts only. The same ordered list is shown in the UI and sent
+/// with the question, so the model cannot invent a clickable source.
+@derive(std.Json)
+pub struct Source {
+    pub title: str
+    pub text: str
+}
+
+priv fn terms(text: str) -> Set<str> {
+    let words: Set<str> = Set.new()
+    let start = 0u64
+    for i in 0..=text.len() {
+        if i < text.len() && (std.text.is_ascii_alnum(text.byte(i)) || text.byte(i) == '_') { continue }
+        if i > start && i - start <= 80 { let _ = words.insert(std.text.lower(text[start..i])) }
+        start = i + 1
+    }
+    move words
+}
+
+priv fn diagnostic(table: str, words: Set<str>) -> Option<Source> {
+    for line in table.split("\n") {
+        if !line.starts_with("| `") { continue }
+        let parts = line.split("`")
+        if parts.len() < 3 || !words.contains(parts[1]) { continue }
+        let fields = line.split("|")
+        if fields.len() != 5 { continue }
+        let text = "**Cause**  ${fields[2].trim()}\n\n**Suggested fix**  ${fields[3].trim()}"
+        return .Some(Source { title: "Blood · errors.md · ${parts[1]}", text: excerpt(text, 900) })
+    }
+    .None
+}
+
+priv struct Topic {
+    keys: str
+    chapter: str
+    example: str = ""
+}
+
+/// Match complete tokens. An explicit question outranks incidental syntax
+/// from the notebook. Use stable headings and example titles, never paths
+/// or search expressions supplied by notebook text.
+priv fn topic(question: Set<str>, data: Set<str>, app: bool) -> Option<Topic> {
+    let choices = [
+        Topic { keys: "ui preview windowhost", chapter: "", example: if app { "UI app preview" } else { "UI preview" } }
+        Topic { keys: "ownership borrow borrows borrowing move moved mut clone linear use_after_move cannot_mutate_immutable_borrow", chapter: "Values and ownership", example: "Ownership and mut" }
+        Topic { keys: "fails failure failures result option fallback try", chapter: "Failures", example: "Failures and fallback" }
+        Topic { keys: "provide needs service services capability capabilities", chapter: "Services", example: "Services" }
+        Topic { keys: "match enum enums variant variants pattern patterns", chapter: "Types", example: "Enums and match" }
+        Topic { keys: "struct structs field fields unknown_field missing_struct_field", chapter: "Types", example: "Structs" }
+        Topic { keys: "closure closures capture captures", chapter: "Closures" }
+        Topic { keys: "derive derives trait traits", chapter: "Derives" }
+        Topic { keys: "namespace namespaces imports import unbound_name", chapter: "A file" }
+        Topic { keys: "str string strings interpolation bytes", chapter: "Text and bytes", example: "Strings and interpolation" }
+        Topic { keys: "loop loops while ranges continue break for", chapter: "Control flow", example: "Loops and ranges" }
+        Topic { keys: "if else branches", chapter: "Control flow", example: "If expressions" }
+        Topic { keys: "test tests assert", chapter: "Tests", example: "Tests" }
+        Topic { keys: "fn function functions parameters return", chapter: "A file", example: "Functions" }
+        Topic { keys: "visibility private public pub priv", chapter: "Visibility" }
+        Topic { keys: "overflow arithmetic operators division numbers", chapter: "Numbers" }
+        Topic { keys: "let variable variables types type type_mismatch", chapter: "Types", example: "Variables and types" }
+    ]
+    let best = 0u64
+    let selected: Option<Topic> = .None
+    for t in move choices {
+        let score = if app && t.example == "UI app preview" { 6u64 } else { 0u64 }
+        for key in t.keys.split(" ") {
+            if key != "for" && question.contains(key) { score += 32 }
+            if data.contains(key) { score += if key.contains("_") { 12 } else { 1 } }
+        }
+        if score > best { best = score; selected = .Some(move t) }
+    }
+    move selected
+}
+
+priv struct Guide {
+    errors: str = ""
+    language: str = ""
+}
+
+priv fn select_sources(question: str, context: str, guide: Guide) -> Vec<Source> {
+    let result: Vec<Source> = []
+    let query = terms(question)
+    let data = terms(context)
+    if diagnostic(guide.errors, query) is .Some(entry) { result.push(move entry) }
+    else if (try std.text.find(context, "\nError\n")) is .Ok(at) {
+        let failed = terms(context[at..context.len()])
+        if diagnostic(guide.errors, failed) is .Some(entry) { result.push(move entry) }
+    }
+    let app = question.contains("ui.app.run") || context.contains("ui.app.run")
+    let choice = topic(query, data, app) ?? { return move result }
+    if !choice.chapter.is_empty() {
+        for section in guide.language.split("\n## ") {
+            if !section.starts_with(choice.chapter) { continue }
+            let end = std.text.find(section, "\n") ?? { continue }
+            let title = section[0..end]
+            result.push(Source { title: "Blood · language.md · $title", text: excerpt(section[end..section.len()].trim(), 1600) })
+            break
+        }
+    }
+    if !choice.example.is_empty() {
+        for t in notebook.reference(choice.example) {
+            if t.title == choice.example {
+                result.push(Source { title: "Bloodnote Reference · ${t.title}", text: excerpt("${t.note}\n\n```blood\n${t.example}\n```", 1200) })
+                break
+            }
+        }
+    }
+    move result
+}
+
+priv fn bundled(executable: str, file: str) -> str needs { std.sys.Fs } {
+    if !executable.starts_with("/") { return "" }
+    let dir = std.path.parent(executable) ?? { return "" }
+    for root in ["toolchain", "../Resources/toolchain"] {
+        let path = std.path.join(dir, "$root/share/skill/references/$file")
+        if (try std.sys.Fs.read_regular_bounded_nofollow(path, 65536)) is .Ok(bytes) {
+            return std.text.from_utf8_lossy(bytes.view_of())
+        }
+    }
+    ""
+}
+
+pub fn references(executable: str, question: str, context: str) -> Vec<Source> needs { std.sys.Fs } {
+    let guide = Guide { errors: bundled(executable, "errors.md"), language: bundled(executable, "language.md") }
+    select_sources(question, context, guide)
+}
+
+test "checker rows, guide sections and local examples are numbered in the actual prompt" {
+    let context = "Code cell [3]\nfn f() { move app }\n\nError\nCell 3, line 1\n[check] rejected use_after_move: app"
+    let question = "Explain this error."
+    let errors = "| `use_after_move` | already moved | move it once |\n| `type_mismatch` | unrelated | change type |"
+    let guide = "# Writing Blood\n## Values and ownership (Zero-RC)\n\nMoving values.\n## Types\nPrivate marker"
+    let sources = select_sources(question, context, Guide { errors, language: guide })
+    assert sources.len() == 3 && sources[0].text.contains("move it once")
+    let message = user_message(Request { provider: "Ollama", model: "test", context, question: question.clone(), sources: move sources, history: [] })
+    assert message.contains("Cell 3, line 1") && message.contains("[1] Blood · errors.md · use_after_move")
+    assert message.contains("[2] Blood · language.md") && message.contains("Moving values.")
+    assert message.contains("[3] Bloodnote Reference · Ownership and mut")
+    assert !message.contains("Private marker") && !message.contains("unrelated") && message.ends_with(question)
+}
+
+test "references use whole tokens, prioritize the question and bound unicode excerpts" {
+    let errors = "| `type_mismatch` | types disagree | annotate |"
+    let guide = "# Writing Blood\n## Closures\n${std.text.repeat("🩸", 3000)}"
+    let docs = Guide { errors, language: guide }
+    let chosen = select_sources("Closures?", "fn hello() { let x = 4 }", docs)
+    assert chosen.len() == 1 && chosen[0].text.len() < 1620 && chosen[0].text.ends_with("[truncated]")
+    assert select_sources("my_type_mismatch", "Markdown cell [1]\n# Testsuite", docs).is_empty()
+    let mismatch = select_sources("Explain this error", "fn foo() {}\nError\ntype_mismatch", docs)
+    assert mismatch[0].text.contains("Suggested fix") && mismatch[1].title.contains("Variables and types")
+    assert select_sources("type_mismatch?", "", docs)[0].title.contains("errors.md")
+    assert select_sources("How does ui.app.run work?", "", Guide {})[0].title.contains("UI app preview")
+}
+
+test "guide lookup uses the packaged toolchain and falls back to built in examples" {
+    provide { std.sys.MemFs } {
+        let path = "/opt/toolchain/share/skill/references"
+        std.sys.Fs.make_dir_all(path)?
+        std.sys.write_text("$path/language.md", "# Writing Blood\n## Failures\nPass failures with ?")?
+        let found = references("/opt/bloodnote", "Explain fails", "")
+        assert found.len() == 2 && found[0].text == "Pass failures with ?"
+        let fallback = references("bloodnote", "Explain fails", "")
+        assert fallback.len() == 1 && fallback[0].title.contains("Bloodnote Reference")
+    }
+}
+
+test "explanations match the starter function, loops and the app entry point" {
+    let book = notebook.starter()
+    let code = context(book, 2) ?? ""
+    let ask = "Explain this code and its Blood syntax step by step."
+    assert select_sources(ask, code, Guide {})[0].title.ends_with("Functions")
+    assert select_sources(ask, "for i in 0..3 { let x = i }", Guide {})[0].title.ends_with("Loops and ranges")
+    assert select_sources(ask, "provide { ui.WindowHost } { ui.app.run(move app) }", Guide {})[0].title.ends_with("UI app preview")
+}

@@ -1,0 +1,200 @@
+namespace desktop
+
+priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
+    let id = t.id
+    let asking = s.reply is .Some(job) && job.id == id && job.generation == s.generation
+    let heading = v.style(text(14.0, ui.FACE_SEMIBOLD, grey(241)))
+    let small = v.style(text(12.0, ui.FACE_REGULAR, grey(182)))
+    let body = v.style(text(14.0, ui.FACE_REGULAR, grey(223)))
+    let accent = v.style(text(13.0, ui.FACE_SEMIBOLD, ui.Color.srgb(252, 111, 121, 1.0)))
+    let size = if drawer { ui.Sizing.Fixed(drawer_width(s, v.width())) } else { ui.Sizing.Fill }
+    let h = if drawer { ui.Sizing.Fill } else { ui.Sizing.Hug }
+    let frame = panel_style(mut v, 14.0)
+    v.col("chat-${s.generation}-$id", ui.Box { style: frame, w: size, h, gap: 9.0 }) { mut v =>
+        v.row("head", ui.Box { gap: 5.0, align: .Center }) { mut v =>
+            v.text("scope", if drawer { "Notebook assistant" } else { "Assistant  ·  Cell [$id]" }, heading)
+            v.space()
+            action(mut v, "model", "Model", .Chat(.Setup(id)))
+            action(mut v, "clear", "Clear", .Chat(.Clear(id)))
+            action(mut v, "hide", "Close", .Chat(.Hide(id)))
+        }
+        let scope = if drawer { "all cells" } else { "this cell" }
+        let model = s.settings.model
+        let short = if model.is_empty() { "Agent default" } else if model.len() > 25 { "${model[0..model.floor_char_boundary(24)]}…" } else { model.clone() }
+        v.text("provider", "${s.settings.provider}  /  $short", small)
+        let notice = if assistant.agent(s.settings.provider) { "Send shares $scope, text output and chat with ${s.settings.provider}. The agent may use cloud services and its own tools." }
+            else { "Send shares $scope, current text output and recent chat." }
+        v.text_box("notice", notice, .Fill, .Hug, small)
+        if !t.error.is_empty() { v.text("error", t.error, accent) }
+        if drawer || asking || !t.turns.is_empty() {
+            let height = if drawer { ui.Sizing.Fill } else { ui.Sizing.Fixed(194.0) }
+            v.scroll("history-${t.epoch}", ui.Box { h: height }) { mut v =>
+                v.col("answers", ui.Box { gap: 10.0 }) { mut v =>
+                    if asking && s.reply is .Some(job) {
+                        v.text("pending", t.draft, small)
+                        v.text_box("stream", if job.partial.is_empty() { "Waiting for a reply…" } else { job.partial.clone() }, .Fill, .Hug, body)
+                    }
+                    if drawer && !asking && t.turns.is_empty() {
+                        v.text("intro", "Ask about the notebook, its definitions or a compiler error. Chats stay in this tab.", body)
+                    }
+                    for j in 0..t.turns.len() {
+                        let i = t.turns.len() - 1 - j
+                        let exchange = t.turns[i]
+                        let turn = exchange.turn
+                        v.col("turn-$i", ui.Box { gap: 6.0 }) { mut v =>
+                            v.text("you", turn.question, small)
+                            v.row("answer", ui.Box { align: .Center }) { mut v =>
+                                v.text("name", "Assistant", accent)
+                                v.space()
+                                if !exchange.sources.is_empty() {
+                                    action(mut v, "sources", "Sources (${exchange.sources.len()})", .Show(.Sources { id, epoch: exchange.epoch }))
+                                }
+                                icon_action(mut v, "copy", .Copy, "Copy reply", .Chat(.Copy { id, index: i }))
+                            }
+                            answer_view(turn.answer, body, mut v)
+                        }
+                    }
+                }
+            }
+        }
+        v.row("compose", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            if asking {
+                v.text("working", "Responding…", small)
+                v.space()
+                action(mut v, "stop", "Stop", .Chat(.Stop))
+            } else {
+                v.field("question-${t.epoch}", "Ask about $scope", t.draft, ui.FieldSpec {}) { move value =>
+                    .Chat(.Draft { id, value: move value })
+                }
+                if s.reply.is_none() && s.connection.operation.is_empty() {
+                    v.on_key(.Enter, ui.Mods {}, .Chat(.Send(id)))
+                    let send = v.style(ui.Style { bg: .Some(ui.Color.srgb(187, 32, 45, 1.0)), radius: 4.0,
+                        pad: ui.Insets.xy(12.0, 7.0), ..text(13.0, ui.FACE_SEMIBOLD, grey(255)) })
+                    v.button_styled("send", "Send", send, .Chat(.Send(id)))
+                } else { v.text("busy", "Chat busy", small) }
+            }
+        }
+    }
+}
+
+priv fn assistant_settings(s: State, mut v: ui.View<Msg>) {
+    let c = s.connection
+    let busy = !c.operation.is_empty()
+    let width = std.num.min(540.0, v.width() - 32.0)
+    sheet("assistant-settings", "Assistant", width, mut v) { mut v =>
+        let hint = v.style(text(13.0, ui.FACE_REGULAR, grey(190)))
+        let label = v.style(text(13.0, ui.FACE_SEMIBOLD, grey(223)))
+        v.row("providers", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            for name in ["Ollama", "Codex", "OpenCode", "Antigravity", "Gemini CLI"] {
+                if name == s.edit_provider { v.text("current", name, v.style(text(14.0, ui.FACE_SEMIBOLD, red()))) }
+                else if busy { v.text(name, name, hint) }
+                else { action(mut v, name, name, .Chat(.Provider(name.clone()))) }
+            }
+        }
+        let agent = assistant.agent(s.edit_provider)
+        let warn = v.style(text(13.0, ui.FACE_REGULAR, ui.Color.srgb(255, 180, 118, 1.0)))
+        v.text_box("warning", "Direct API keys disabled · Blood’s TLS is unaudited.", .Fill, .Hug, warn)
+        if agent {
+            let command = assistant.launch_label(s.edit_provider)
+            let tip = if s.edit_provider == "Codex" { "Install the codex-acp adapter and sign in with Codex first." }
+                else { "Sign in to ${s.edit_provider} in your terminal first." }
+            v.text_box("tip", "$tip Bloodnote runs $command over local pipes. Use a trusted agent. It can access cloud services and run its own tools.", .Fill, .Hug, hint)
+        }
+        v.row("connection", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            if !busy && s.reply.is_none() { action(mut v, "test", "Test connection", .Chat(.TestProvider)) }
+            let ink = if c.connected { ui.Color.srgb(126, 212, 169, 1.0) }
+                else if c.failed { ui.Color.srgb(252, 111, 121, 1.0) } else { grey(202) }
+            v.text_box("status", c.status, .Fill, .Hug, v.style(text(13.0, ui.FACE_REGULAR, ink)))
+        }
+        if !c.models.is_empty() { model_picker(c, s.edit_model, mut v) }
+        v.text("id", if agent { "Model ID · optional" } else { "Ollama model · 127.0.0.1:11434" }, label)
+        v.field("model-${s.edit_provider}-${c.epoch}", if agent { "Leave blank for the agent default" } else { "Select a model above or enter its ID" }, s.edit_model, ui.FieldSpec {}) { move value =>
+            .Chat(.Model(move value))
+        }
+        if s.reply.is_some() { v.text("busy", "Stop the current reply to change models.", hint) }
+        else if !busy && assistant.valid(s.edit_provider, s.edit_model.trim()) {
+            action(mut v, "apply", if agent { "Save agent" } else { "Save model" }, .Chat(.SaveModel))
+        } else if !busy { v.text("required", "Enter a valid model ID.", hint) }
+    }
+}
+
+priv fn model_picker(c: Connection, model: str, mut v: ui.View<Msg>) {
+    let query = std.text.lower(c.query.trim())
+    let height = std.num.min(164.0, std.num.max(60.0, v.height() - 495.0))
+    let small = v.style(text(12.0, ui.FACE_REGULAR, grey(175)))
+    if c.models.len() > 5 {
+        v.field("filter-${c.provider}", "Filter models", c.query, ui.FieldSpec {}) { move value => .Chat(.Filter(move value)) }
+    }
+    v.scroll("choices-${c.provider}-$query", ui.Box { h: .Fixed(height) }) { mut v =>
+        v.col("models", ui.Box { gap: 3.0 }) { mut v =>
+            let shown = 0u64
+            for i in 0..c.models.len() {
+                let name = c.models[i]
+                if !query.is_empty() && !std.text.lower(name).contains(query) { continue }
+                if shown == 48 { v.text("more", "Filter to narrow the results.", small); break }
+                let ink = if name == model { ui.Color.srgb(252, 111, 121, 1.0) } else { grey(225) }
+                let row = v.style(ui.Style { bg: .Some(grey(29)), hover_bg: .Some(grey(50)), radius: 4.0 })
+                v.col("pick-$i", ui.Box { style: row, pad: ui.Insets.xy(9.0, 5.0) }) { mut v =>
+                    v.text_box("name", name, .Fill, .Hug, v.style(text(13.0, ui.FACE_MONO, ink)))
+                }
+                v.on_click(.Chat(.Select(i)))
+                v.describe_click_label("Select $name")
+                shown += 1
+            }
+            if shown == 0 { v.text("empty", "No matching models.", small) }
+        }
+    }
+}
+
+/// Keep the full Markdown for Copy. Assistant text cannot launch links or
+/// load images, and incomplete Markdown stays plain while it streams.
+priv fn answer_view(answer: str, body: ui.StyleId, mut v: ui.View<Msg>) {
+    let blocks = paragraphs(answer)
+    if blocks.is_empty() || blocks.len() > 100 {
+        v.text_box("plain", answer, .Fill, .Hug, body)
+        return
+    }
+    for i in 0..blocks.len() {
+        let block = blocks[i]
+        if block.code {
+            let frame = v.style(ui.Style { bg: .Some(grey(12)), radius: 4.0 })
+            v.col("snippet-$i", ui.Box { style: frame, pad: ui.Insets.all(9.0) }) { mut v =>
+                let ink = v.style(text(13.0, ui.FACE_MONO, ui.Color.srgb(161, 205, 244, 1.0)))
+                v.text_box("code", block.value, .Fill, .Hug, ink)
+            }
+        } else {
+            let style = if block.heading > 0 { v.style(text(15.0, ui.FACE_SEMIBOLD, grey(245))) } else { body }
+            v.text_box("block-$i", block.value, .Fill, .Hug, style)
+        }
+    }
+}
+
+/// Resolve by the turn's original epoch, even if a new answer arrives
+/// and the history limit evicts the oldest turn while the sheet is open.
+priv fn source_sheet(s: State, id: u64, epoch: u64, mut v: ui.View<Msg>) {
+    let width = std.num.min(660.0, v.width() - 40.0)
+    let height = std.num.min(480.0, std.num.max(140.0, v.height() - 180.0))
+    sheet("chat-sources", "References sent with this question", width, mut v) { mut v =>
+        let title = v.style(text(14.0, ui.FACE_SEMIBOLD, ui.Color.srgb(252, 111, 121, 1.0)))
+        let body = v.style(text(14.0, ui.FACE_REGULAR, grey(223)))
+        v.scroll("sources-$id-$epoch", ui.Box { h: .Fixed(height) }) { mut v =>
+            v.col("list", ui.Box { gap: 12.0 }) { mut v =>
+                let found = false
+                if thread_index(s.chat, id) is .Some(k) {
+                    for exchange in s.chat.threads[k].turns {
+                        if exchange.epoch != epoch { continue }
+                        found = true
+                        for i in 0..exchange.sources.len() {
+                            let item = exchange.sources[i]
+                            v.text_box("title-$i", "[${i + 1}] ${item.title}", .Fill, .Hug, title)
+                            v.col("source-$i", ui.Box { gap: 7.0 }) { mut v =>
+                                answer_view(item.text, body, mut v)
+                            }
+                        }
+                    }
+                }
+                if !found { v.text("gone", "This answer has left the chat history.", body) }
+            }
+        }
+    }
+}

@@ -309,3 +309,66 @@ The playground references UI directly. For a pinned transitive UI, the temporary
 manifest reuses its approved permissions on that direct dependency. A sibling package
 with no separate tag uses its locked commit. The scratch workspace excludes the bundled
 UI members to avoid name collisions. Ordinary cells keep the original grant list.
+
+## Following an assistant request
+
+The inline chat and drawer call one controller. Each open tab owns its threads.
+A positive cell ID follows a cell as it moves. ID zero identifies the notebook
+conversation. The model stores neither chats nor credentials in the notebook.
+
+On Send the controller snapshots the current source, Markdown and fresh text
+results for the chosen scope. It excludes package pins, encoded media and stale
+output. The assistant package limits context and history and creates a typed
+request. The desktop pumps it through a nonblocking pipe to a child copy of
+Bloodnote. Only a local Ollama request uses AIConnect and the HTTP client.
+An ACP worker talks to a local executable over stdin and stdout.
+
+One request can run alongside a compiler job. The host checks the active notebook
+generation and cell ID before accepting a reply. Stop, tab switches, reloads and
+deleting the source cell abort the worker. The UI displays only answer text,
+renders completed Markdown without activating links, and keeps the original text
+available for copying. Responses cannot invoke notebook actions.
+
+### Following an explanation
+
+`Explain code` and `Explain error` seed the inline composer. The second action uses
+the same output filter as the request builder. Editing a cell can invalidate
+its result between opening the composer and sending, so Send checks again.
+
+`pkg/assistant/references.blood` searches only the current question and its scoped
+snapshot for whole words. It can select one checker entry, one language chapter
+and one notebook example. Explicit question terms take priority. For a packaged
+app the guide and diagnostic table come from the toolchain beside the executable
+or in the Mac app resources. Each read is limited to 64 KiB. Development builds
+without those files still have the built-in Reference examples.
+
+The controller keeps the exact excerpts with the pending job, then with the
+completed exchange. The worker numbers them in order in the user message.
+The Sources sheet resolves an exchange by thread and epoch and renders those
+excerpts with links disabled. Follow-up requests replay just the questions and
+answers, then look up fresh excerpts for the current question.
+
+### Provider settings and ACP
+
+The desktop shares a worker slot between chat and Test connection. Direct cloud
+providers are rejected by both the app and the workers. No API key field or
+keychain integration is enabled. Ollama uses the fixed loopback endpoint.
+
+`pkg/assistant/acp.blood` maps each provider to an executable and fixed arguments.
+The worker starts a fresh process in a private temporary directory and exchanges
+ACP v1 JSON-RPC messages over pipes. Each request initializes the agent and opens
+an empty session. A test ends there and returns only model IDs. A chat may set
+a model via config options or the older session model API, then sends one text
+prompt including the scoped context, sources and recent history.
+
+Only text chunks from the matching session flow back to the desktop. The client
+rejects permission requests, filesystem and terminal operations. The agent may
+have independent tools, logs and network access. The temporary directory and
+prompt instructions do not enforce an OS sandbox. The worker requests read-only
+mode for Codex and terminal sandboxing for Antigravity. Stop terminates the
+worker process group. Agent-owned services and records can outlive a session.
+
+The packaged test uses disposable agent executables on PATH to verify the
+handshake, discovery, prompt, model selection, streaming and refusal paths
+without provider accounts. Test connection verifies session setup, not whether
+the provider permits inference with the selected model.

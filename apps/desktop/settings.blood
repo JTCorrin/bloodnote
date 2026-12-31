@@ -2,10 +2,12 @@ namespace desktop
 
 /// Kept outside the notebooks. A missing or damaged file means the defaults. Never put a key or
 /// a password here: the file is plain text.
-@derive(std.Json, Copy)
+@derive(std.Json)
 priv struct Settings {
     /// Show the types Blood works out, in grey, next to names without one.
     hints: bool = true
+    provider: str = "Ollama"
+    model: str = "qwen2.5-coder:7b"
 }
 
 priv fn settings_file(home: str) -> str needs { std.sys.Env } {
@@ -14,7 +16,11 @@ priv fn settings_file(home: str) -> str needs { std.sys.Env } {
 
 priv fn load_settings(path: str) -> Settings needs { std.sys.Fs } {
     let source = std.sys.Fs.read_text(path) ?? { return Settings {} }
-    std.json.decode<Settings>(source) ?? Settings {}
+    let settings = std.json.decode<Settings>(source) ?? Settings {}
+    if !assistant.valid(settings.provider, settings.model) {
+        return Settings { hints: settings.hints }
+    }
+    move settings
 }
 
 priv fn keep_settings(mut s: State) needs { std.sys.Fs } {
@@ -26,7 +32,7 @@ priv fn keep_settings(mut s: State) needs { std.sys.Fs } {
 }
 
 @derive(Copy, Eq)
-priv enum Panel { Settings, Logs }
+priv enum Panel { Settings, Logs, Assistant, Sources { id: u64, epoch: u64 } }
 
 /// A titled panel in the middle of the window. Escape or a click outside closes it.
 priv fn sheet(key: str, title: str, width: f32, mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
@@ -40,6 +46,7 @@ priv fn sheet(key: str, title: str, width: f32, mut v: ui.View<Msg>, body: |mut 
                     v.row("head", ui.Box { align: .Center }) { mut v =>
                         v.text("title", title, v.style(text(16.0, ui.FACE_SEMIBOLD, grey(241))))
                         v.space()
+                        if key == "settings" { action(mut v, "assistant", "Assistant", .Chat(.Setup(0))) }
                         action(mut v, "close", "Close", .KeepFile)
                     }
                     body(mut v)

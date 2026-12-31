@@ -1,0 +1,57 @@
+namespace assistant
+
+@derive(std.Json)
+pub struct Catalog {
+    pub models: Vec<str> = []
+}
+
+priv struct Discovery {
+    catalog: Catalog = Catalog {}
+    status: u8 = 0
+}
+
+priv fn list_models(data: [u8]) -> Discovery {
+    let bad = Discovery { status: 10 }
+    let root = std.json.decode_value_bytes(data, 48) ?? { return bad }
+    let list = root.get_view("models") ?? { return bad }
+    let .List { items } = list else { return bad }
+    let names: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for i in 0..items.len() {
+        let field = items.get(i).get_view("name") ?? { continue }
+        let name = field.as_str() ?? { continue }
+        if valid("Ollama", name) && seen.insert(name.clone()) { names.push(move name) }
+        if names.len() == 2048 { break }
+    }
+    if items.len() > 0 && names.is_empty() { return bad }
+    names.sort()
+    Discovery { catalog: Catalog { models: move names } }
+}
+
+priv fn discover() -> Discovery needs { http.Client } {
+    let options = http.RequestOptions {
+        timeout: .Some(http.ClientTimeout { total_ms: 15000, headers_ms: 12000 })
+        max_response_bytes: .Some(8388608)
+    }
+    let response = http.Client.get("http://127.0.0.1:11434/api/tags", options) ?? { return Discovery { status: 4 } }
+    if response.status != 200 { return Discovery { status: 4 } }
+    list_models(response.body.view_of())
+}
+
+pub fn ollama_models() -> u8 needs { http.Client, std.sys.Stdio } {
+    let result = discover()
+    if result.status != 0 { return result.status }
+    std.sys.Stdio.write_out(std.json.encode(result.catalog)) ?? { return 1 }
+    0
+}
+
+test "model discovery sorts and filters provider data, including empty Ollama libraries" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/api/tags", 200, "{\"models\":[{\"name\":\"z:7b\"},{\"name\":\"a\"},{\"name\":\"a\"},{\"name\":\"bad id\"}]}")
+        let result = discover()
+        assert result.status == 0 && result.catalog.models.len() == 2 && result.catalog.models[0] == "a"
+        assert http.ClientStubCtrl.requests()[0].headers.get("authorization").is_none()
+        assert list_models(std.bytes.of_str("{\"models\":[]}").view_of()).status == 0
+        assert list_models(std.bytes.of_str("{}").view_of()).status == 10
+    }
+}

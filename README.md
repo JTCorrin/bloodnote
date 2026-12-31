@@ -100,6 +100,63 @@ ordinary text beside a link to edit the Markdown. Code samples and raw output st
 Bloodnote checks notebook links against your library and leaves other file types and
 unsupported URL schemes inactive.
 
+## Ask the assistant
+
+Select **+ Assistant** below a code or Markdown cell to ask about that cell.
+Choose **Assistant** in the toolbar for a separate conversation about the notebook.
+Try asking “Why does this expression return 42?” or “Which functions are shared
+between these cells?” Press Enter or **Send**. Use **Stop** to interrupt a reply,
+**Close** to hide the conversation or **Clear** to forget it.
+
+Use **Explain code** on a code cell or **Explain error** beside a failed run.
+Both open the cell chat with an editable question. Check the draft, add details
+and press **Send** when ready. If the result is stale, run the cell again first.
+
+Both chats look up relevant passages in the bundled Blood guide, compiler error
+table and Bloodnote Reference. Try asking “What does move do here?” Open
+**Sources** beside a reply to read the numbered excerpts the model received.
+Check the model’s advice against them. A question with no matching references
+still works and has no Sources button.
+
+Choose **Model** in a chat or **Settings → Assistant** to configure the app-wide provider.
+
+**Direct API keys are disabled.** [Blood 0.0.25’s TLS implementation is unaudited](https://github.com/anomalyco/blood/blob/v0.0.25/.github/SECURITY.md).
+Bloodnote can talk to an installed agent over local pipes using the
+[Agent Client Protocol](https://agentclientprotocol.com/protocol/v1/transports).
+The agent handles sign-in and any remote connections. You can also use Ollama.
+
+| Choice | What to install or start |
+| --- | --- |
+| Codex | Sign in with `codex login` and install the [Codex ACP adapter](https://github.com/agentclientprotocol/codex-acp) with `npm install -g @agentclientprotocol/codex-acp`. Bloodnote launches `codex-acp`. |
+| OpenCode | Sign in to [OpenCode](https://opencode.ai/docs/cli/acp/). Bloodnote launches `opencode acp`. |
+| Antigravity | Install and sign in to [Antigravity CLI](https://antigravity.google/docs/cli/reference/). Bloodnote launches `agy acp --sandbox`. |
+| Gemini CLI | Sign in to [Gemini CLI](https://geminicli.com/docs/cli/acp-mode/). Bloodnote launches `gemini --acp`. |
+| Ollama | Start Ollama on `127.0.0.1:11434`. The default model is `qwen2.5-coder:7b`. To keep inference local, use a downloaded model and [disable cloud features](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features). |
+
+1. Select the installed provider, then **Test connection**. This starts an empty
+   ACP session or asks Ollama for its model list. It sends no notebook content.
+   If a GUI launch misses your CLI, start Bloodnote from a terminal where the
+   executable is on PATH.
+2. Select a model if the agent advertises any, or leave **Model ID** blank to
+   use the agent’s default. Select **Save agent**. Ollama requires an ID and
+   uses **Save model**.
+3. Try **Explain code** on a cell and review the question before **Send**.
+
+**Use a trusted agent and trusted notebooks.** An agent may send content to its
+provider, save logs or transcripts, and use tools independently. Bloodnote
+declines ACP permission requests and exposes no file or terminal operations.
+The agent runs as your OS user. Local pipes alone do not sandbox it. Never paste
+a key into a cell, chat or model field. Agent processes and notebook programs
+can inherit environment variables.
+
+Each send shares your question, matching public excerpts, up to six earlier exchanges
+and a size-limited snapshot of the chosen scope with the provider. This includes source, Markdown and
+current text output, including errors. Review them for sensitive content. Binary
+media and package locks are excluded. There is one active request at a time.
+The last twelve exchanges stay in memory per thread until you clear it, reload the
+notebook from disk, close its tab or quit. Switching tabs stops the current reply.
+Clearing a chat in Bloodnote does not delete the agent’s own records.
+
 ## Use a package in a notebook
 
 1. Open **Packages** in the toolbar. Click in the manifest editor and paste the line below.

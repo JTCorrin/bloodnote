@@ -12,6 +12,7 @@ pub struct Request {
     pub provider: str
     pub model: str
     pub context: str
+    pub sources: Vec<Source> = []
     pub history: Vec<Turn>
     pub question: str
 }
@@ -22,6 +23,10 @@ pub const MAX_OUTPUT: u64 = 32768
 priv fn excerpt(value: str, limit: u64) -> str {
     if value.len() <= limit { return value.clone() }
     "${value[0..value.floor_char_boundary(limit)]}\n[truncated]"
+}
+
+pub fn shareable(out: notebook.Output) -> bool {
+    !out.stale && !out.encoded() && !out.text.is_empty() && !out.text.starts_with("image/svg+xml\n")
 }
 
 /// Build context only on Send. Never serialize the notebook, package lock,
@@ -35,7 +40,7 @@ pub fn context(book: notebook.Notebook, id: u64) -> Option<str> {
         if result.len() > 61000 { result.push("[remaining cells omitted]"); break }
         let kind = if c.kind == .Markdown { "Markdown" } else { "Code" }
         result.push("\n$kind cell [${c.id}]\n")
-        if c.output is .Some(out) && !out.stale && !out.encoded() && !out.text.is_empty() && !out.text.starts_with("image/svg+xml\n") {
+        if c.output is .Some(out) && shareable(out) {
             let room = std.num.min(budget / 3, 6000)
             result.push(excerpt(c.source, budget - room))
             result.push(if out.ok { "\nOutput\n" } else { "\nError\n" })
@@ -46,18 +51,14 @@ pub fn context(book: notebook.Notebook, id: u64) -> Option<str> {
     if result.is_empty() { .None } else { .Some(move result) }
 }
 
-pub fn key_name(provider: str) -> str {
-    match provider {
-        "OpenAI" => "OPENAI_API_KEY"
-        "Anthropic" => "ANTHROPIC_API_KEY"
-        "OpenRouter" => "OPENROUTER_API_KEY"
-        _ => ""
-    }
+pub fn agent(provider: str) -> bool {
+    provider == "Codex" || provider == "OpenCode" || provider == "Antigravity" || provider == "Gemini CLI"
 }
 
 pub fn valid(provider: str, model: str) -> bool {
-    if provider != "Ollama" && key_name(provider).is_empty() { return false }
-    if model.is_empty() || model.len() > 160 { return false }
+    if !agent(provider) && provider != "Ollama" { return false }
+    if model.is_empty() { return agent(provider) }
+    if model.len() > 160 || model.starts_with("sk-") { return false }
     for i in 0..model.len() {
         let c = model.byte(i)
         if !(std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '/' || c == ':') { return false }
@@ -78,6 +79,9 @@ test "cell scope, whole notebook scope and textual outputs" {
     assert all.contains("# Notes") && all.contains("thing()") && !all.contains("private") && !all.contains("not sent")
     book.edit(1, std.text.repeat("🩸", 30000))
     assert (context(book, 2) ?? "").contains("[truncated]")
-    assert valid("Ollama", "qwen2.5-coder:7b") && valid("OpenRouter", "openai/gpt-4o-mini")
-    assert !valid("Other", "model") && !valid("OpenAI", " ")
+    assert valid("Ollama", "qwen2.5-coder:7b") && valid("OpenCode", "openai/gpt-4o-mini")
+    assert valid("Antigravity", "") && valid("Codex", "") && valid("Gemini CLI", "")
+    for provider in ["OpenAI", "OpenRouter", "Anthropic", "Other"] {
+        assert !valid(provider, "model") && !valid(provider, "")
+    }
 }

@@ -63,5 +63,5 @@ codesign --timestamp --keychain "$chain" --sign "$identity" "$temp/final.dmg"
 notarize "$temp/final.dmg"
 xcrun stapler staple "$temp/final.dmg"
 xcrun stapler validate "$temp/final.dmg"
-mv "$temp/final.dmg" "dist/Bloodnote-${GITHUB_REF_NAME#v}-macos-arm64.dmg"
+mv "$temp/final.dmg" "dist/Bloodnote-${BLOODNOTE_TAG#v}-macos-arm64.dmg"
 touch dist/notarized

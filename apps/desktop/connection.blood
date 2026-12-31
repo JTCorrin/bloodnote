@@ -1,0 +1,91 @@
+namespace desktop
+
+/// One operation at a time on the same worker slot as chat. This state
+/// contains public model IDs and status messages only.
+priv struct Connection {
+    provider: str = ""
+    status: str = "Not tested"
+    connected: bool = false
+    failed: bool = false
+    operation: str = ""
+    started: u64 = 0
+    bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    models: Vec<str> = []
+    query: str = ""
+    epoch: u64 = 0
+}
+
+priv fn connection_error(mut c: Connection, message: str) {
+    c.failed = true
+    c.connected = false
+    c.status = message.clone()
+    c.operation = ""
+    c.bytes = std.bytes.Bytes.new()
+}
+
+priv fn finish_connection(mut c: Connection, code: u8) {
+    c.operation = ""
+    let bytes = std.mem.replace(mut c.bytes, std.bytes.Bytes.new())
+    if code != 0 {
+        connection_error(mut c, reply_error(code, c.provider))
+        return
+    }
+    let catalog = std.json.decode_bytes<assistant.Catalog>(bytes.view_of()) ?? {
+        connection_error(mut c, "Invalid model list.")
+        return
+    }
+    c.connected = true
+    c.models = move catalog.models
+    let via = if c.provider == "Ollama" { "Ollama" } else { "ACP" }
+    c.status = if c.models.is_empty() && assistant.agent(c.provider) { "Connected · agent default" }
+        else { "Connected · $via · ${c.models.len()} models" }
+}
+
+priv fn start_connection(mut s: State, mut children: Vec<std.sys.IoChild>) needs { std.sys.Process } {
+    if s.panel != .Some(.Assistant) || s.reply.is_some() || !children.is_empty() { return }
+    if s.edit_provider != "Ollama" && !assistant.agent(s.edit_provider) { return }
+    let epoch = s.connection.epoch + 1
+    s.connection = Connection { provider: s.edit_provider.clone(), epoch }
+    let cmd = std.sys.command(s.painter)
+    cmd.args = ["--assistant-settings", "test", s.edit_provider.clone()]
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stderr = .Null
+    let child = std.sys.spawn_io(cmd, opts) ?? {
+        connection_error(mut s.connection, "Cannot start the provider worker.")
+        return
+    }
+    child.close_stdin()
+    children.push_linear(move child)
+    s.connection.operation = "test"
+    s.connection.started = std.perf.now_ns()
+    s.connection.status = "Testing connection…"
+}
+
+priv fn poll_connection(mut c: Connection, mut children: Vec<std.sys.IoChild>) -> bool needs { std.sys.Process } {
+    let child = children.pop_linear() ?? { return false }
+    let eof = for _ in 0..8 {
+        match try child.read_stdout_within(mut c.bytes, 0) {
+            .Ok(n) => if n == 0 { break true }
+            .Err(e) => {
+                if e.kind != .TimedOut && e.kind != .WouldBlock {
+                    std.sys.IoChild.abort(move child)
+                    connection_error(mut c, "Cannot read provider response.")
+                    return true
+                }
+                break false
+            }
+        }
+    } else { false }
+    if std.perf.now_ns() - c.started > 60000000000 || c.bytes.len() > 524288 {
+        std.sys.IoChild.abort(move child)
+        connection_error(mut c, "Provider timed out or returned too much data.")
+        return true
+    }
+    if eof && (child.try_wait() ?? .None).is_some() {
+        let result = std.sys.IoChild.wait(move child) ?? .Unknown
+        finish_connection(mut c, if result is .Code(n) { n } else { 1u8 })
+        return true
+    }
+    children.push_linear(move child)
+    false
+}

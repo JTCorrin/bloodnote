@@ -1,0 +1,220 @@
+namespace desktop
+
+test "inline and notebook chat have distinct histories and follow the tab and cell" {
+    let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+    let before = std.json.encode(s.book)
+    open_chat(mut s, 2)
+    open_chat(mut s, 0)
+    open_chat(mut s, 2)
+    assert s.chat.drawer && s.chat.threads.len() == 2
+    s.chat.threads[0].draft = "What does this do?"
+    s.reply = .Some(ReplyJob { id: 2, generation: 0, request: [], started: 0, partial: "A private answer." })
+    end_chat(mut s, "")
+    assert s.chat.threads[0].turns.len() == 1 && s.chat.threads[1].turns.is_empty()
+    assert before == std.json.encode(s.book) && !s.dirty
+    s.book.swap(1, 2)
+    assert s.chat.threads[0].id == s.book.cells[2].id
+    s.reply = .Some(ReplyJob { id: 2, generation: 0, request: [], started: 0, partial: "Old response" })
+    activate(mut s, 1, Tab { file: "other.bnotes", book: notebook.starter() }, false)
+    open_chat(mut s, 2)
+    end_chat(mut s, "")
+    assert s.chat.threads[0].turns.is_empty()
+    assert s.tabs[0].chat.threads[0].turns[0].turn.answer == "A private answer."
+}
+
+test "assistant surfaces provide separate composers and a model picker" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        let work = ui.key("app").child("window").child("work")
+        let plus = scroll_key().child("cells").child("insert-1").child("assistant")
+        let toolbar = work.child("toolbar").child("assistant")
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(plus).is_some() && scene.rect_of(toolbar).is_some()
+        click(mut scene, mut s, plus)
+        assert s.messages.len() > 0 && s.messages[s.messages.len()-1] is .Chat(.Open(1))
+        open_chat(mut s, 1)
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let inline = scroll_key().child("cells").child("chat-0-1")
+        click(mut scene, mut s, inline.child("compose").child("send"))
+        assert s.messages[s.messages.len()-1] is .Chat(.Send(1))
+        click(mut scene, mut s, toolbar)
+        assert s.messages[s.messages.len()-1] is .Chat(.Open(0))
+        open_chat(mut s, 0)
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let drawer = ui.key("app").child("window").child("chat-0-0")
+        assert scene.rect_of(drawer.child("compose").child("send")).is_some()
+        assert scene.rect_of(inline).is_some()
+        click(mut scene, mut s, drawer.child("head").child("model"))
+        assert s.messages[s.messages.len()-1] is .Chat(.Setup(0))
+        open_model(mut s)
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(ui.key("app").child("assistant-settings").child("place").child("line").child("panel").child("apply")).is_some()
+    }
+}
+
+test "the chat pump streams from a child, cancels and preserves the notebook" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        open_chat(mut s, 0)
+        let children = Vec.new_linear<std.sys.IoChild>()
+        defer children.drain_with { move child => std.sys.IoChild.abort(move child) }
+        let cmd = std.sys.command("/bin/sh")
+        cmd.args = ["-c", "cat >/dev/null; printf 'answer 🩸'"]
+        children.push_linear(std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?)
+        s.chat.threads[0].draft = "Hello"
+        s.reply = .Some(ReplyJob { id: 0, generation: 0, started: std.perf.now_ns(), request: std.bytes.of_str(std.text.repeat("x", 131072)) })
+        let until = std.perf.now_ns() + 5000000000
+        while std.perf.now_ns() < until {
+            let _ = poll_chat(mut s, mut children)
+            if s.reply.is_none() { break }
+        }
+        assert s.reply.is_none() && s.chat.threads[0].error.is_empty()
+        assert s.chat.threads[0].turns.len() == 1 && s.chat.threads[0].turns[0].turn.answer == "answer 🩸"
+        cmd.args = ["-c", "cat >/dev/null"]
+        children.push_linear(std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?)
+        s.reply = .Some(ReplyJob { id: 0, generation: 0, started: std.perf.now_ns(), request: [] })
+        chat_action(mut s, .Stop, mut children)
+        assert children.is_empty() && s.reply.is_none() && !s.dirty
+    }
+}
+
+test "model settings survive restart and existing history cannot cross providers silently" {
+    provide { std.sys.Host, ui.WindowHost } { provide { std.sys.MemFs } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: ".", settings_path: "/app/settings.json" }
+        let children = Vec.new_linear<std.sys.IoChild>()
+        defer children.drain_with { move child => std.sys.IoChild.abort(move child) }
+        open_chat(mut s, 1)
+        s.chat.threads[0].draft = "Private follow-up"
+        s.chat.threads[0].provider = "Ollama"
+        s.chat.threads[0].turns.push(Exchange { turn: assistant.Turn { question: "Private", answer: "Local" } })
+        open_model(mut s)
+        chat_action(mut s, .Provider("Codex"), mut children)
+        chat_action(mut s, .Model("agent-model"), mut children)
+        chat_action(mut s, .SaveModel, mut children)
+        let saved = load_settings(s.settings_path)
+        assert saved.model == "agent-model" && saved.provider == "Codex"
+        assert !std.sys.Fs.read_text(s.settings_path)?.contains("Private")
+        chat_action(mut s, .Send(1), mut children)
+        assert children.is_empty() && s.chat.threads[0].error.contains("different provider")
+        chat_action(mut s, .Clear(1), mut children)
+        assert s.chat.threads[0].draft.is_empty() && s.chat.threads[0].turns.is_empty()
+    } }
+}
+
+test "code and error shortcuts prepare an editable question without sending or losing drafts" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        let failed = notebook.Output { ok: false, elapsed_ms: 2, text: "Cell 2, line 1\n[check] rejected type_mismatch" }
+        s.book.cells[1].output = .Some(failed.clone())
+        let before = std.json.encode(s.book)
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let cell = cell_key(s, 1)
+        let error = cell.child("result-bar").child("explain-error")
+        assert scene.rect_of(cell_key(s, 0).child("top").child("explain")).is_none()
+        click(mut scene, mut s, cell.child("top").child("explain"))
+        assert s.messages[s.messages.len()-1] is .Chat(.Explain { id: 2, error: false })
+        click(mut scene, mut s, error)
+        assert s.messages[s.messages.len()-1] is .Chat(.Explain { id: 2, error: true })
+        explain(mut s, 2, false)
+        assert s.chat.threads[0].draft.contains("Blood syntax")
+        s.chat.threads[0].draft = "New to Blood."
+        explain(mut s, 2, true)
+        explain(mut s, 2, true)
+        assert s.chat.threads[0].draft == "New to Blood. Explain this error and show the smallest fix."
+        assert s.chat.threads[0].epoch == 2 && s.reply.is_none() && s.reveal.is_some()
+        assert before == std.json.encode(s.book) && !s.dirty
+        s.book.cells[1].output = .Some(notebook.Output { stale: true, ..failed })
+        s.chat.threads[0].draft = ""
+        explain(mut s, 2, true)
+        assert s.chat.threads[0].draft.is_empty()
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(error).is_none()
+    }
+}
+
+test "the source viewer shows the original numbered excerpts for a reply" {
+    provide { ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        open_chat(mut s, 0)
+        s.chat.threads[0].draft = "Explain ownership"
+        let sources: Vec<assistant.Source> = [assistant.Source { title: "Blood guide", text: "A read borrow" }]
+        s.reply = .Some(ReplyJob { id: 0, generation: 0, started: 0, request: [], partial: "A borrow [1]", sources: move sources })
+        end_chat(mut s, "")
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let history = ui.key("app").child("window").child("chat-0-0").child("history-1")
+        click(mut scene, mut s, history.child("answers").child("turn-0").child("answer").child("sources"))
+        assert s.messages[s.messages.len()-1] is .Show(.Sources { id: 0, epoch: 0 })
+        s.panel = .Some(.Sources { id: 0, epoch: 0 })
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let panel = ui.key("app").child("chat-sources").child("place").child("line").child("panel")
+        assert scene.rect_of(panel.child("sources-0-0").child("list").child("source-0")).is_some()
+    }
+}
+
+test "the provider picker selects a returned ID, resets on switch and saves only public settings" {
+    provide { std.sys.Host, ui.WindowHost } { provide { std.sys.MemFs } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: ".", settings_path: "/app/settings.json" }
+        let children = Vec.new_linear<std.sys.IoChild>()
+        defer children.drain_with { move child => std.sys.IoChild.abort(move child) }
+        open_model(mut s)
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        let panel = ui.key("app").child("assistant-settings").child("place").child("line").child("panel")
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(panel.child("keys")).is_none()
+        click(mut scene, mut s, panel.child("connection").child("test"))
+        assert s.messages[s.messages.len()-1] is .Chat(.TestProvider)
+        s.connection.operation = "test"
+        s.connection.bytes.push_str("{\"models\":[\"test:7b\",\"local-code\"]}")
+        finish_connection(mut s.connection, 0)
+        assert s.connection.connected && s.connection.models.len() == 2
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        click(mut scene, mut s, panel.child("choices-Ollama-").child("models").child("pick-1"))
+        assert s.messages[s.messages.len()-1] is .Chat(.Select(1))
+        chat_action(mut s, .Select(1), mut children)
+        assert s.edit_model == "local-code"
+        chat_action(mut s, .SaveModel, mut children)
+        assert load_settings(s.settings_path).model == "local-code"
+        let settings = std.sys.Fs.read_text(s.settings_path)?
+        assert !settings.contains("test:7b") && !settings.contains("connected")
+        open_model(mut s)
+        chat_action(mut s, .Provider("Codex"), mut children)
+        assert !s.connection.connected && s.connection.models.is_empty() && s.edit_model.is_empty()
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.rect_of(panel.child("warning")).is_some()
+        assert scene.rect_of(panel.child("apply")).is_some()
+        assert scene.rect_of(panel.child("keys")).is_none()
+        chat_action(mut s, .Model("sk-fixture"), mut children)
+        chat_action(mut s, .SaveModel, mut children)
+        assert std.sys.Fs.read_text(s.settings_path)? == settings
+    } }
+}
+
+test "connection failures discard the raw response and never turn into chat answers" {
+    let c = Connection { provider: "Antigravity", operation: "test" }
+    c.bytes.push_str("sensitive provider error")
+    finish_connection(mut c, 14)
+    assert c.failed && !c.connected && c.status.contains("Sign in")
+    assert !c.status.contains("sensitive") && c.bytes.len() == 0 && c.operation.is_empty()
+    c = Connection { provider: "Codex", operation: "test" }
+    c.bytes.push_str("invalid")
+    finish_connection(mut c, 0)
+    assert c.failed && c.models.is_empty()
+}
