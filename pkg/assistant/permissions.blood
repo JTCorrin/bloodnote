@@ -1,0 +1,148 @@
+namespace assistant
+
+/// Only the desktop and its worker share this pipe. Neither the notebook
+/// directory nor model text can supply a decision or create a prompt.
+@derive(std.Json)
+pub struct Permission {
+    pub nonce: u64
+    pub title: str
+    pub detail: str
+    pub option: str
+}
+
+@derive(std.Json)
+pub struct AgentFrame {
+    pub text: str = ""
+    pub permission: Option<Permission> = .None
+}
+
+priv fn desktop_line(limit: u64) -> Option<str> needs { std.sys.Stdio } {
+    let buf = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Stdio.read_in(mut buf) ?? { return .None }
+        if n == 0 || buf.len() > limit + 1 { return .None }
+        if std.bytes.find_byte_opt(buf.view_of(), 10u8) is .Some(i) {
+            if i + 1 != buf.len() { return .None }
+            let line = buf.to_str() ?? { return .None }
+            return .Some(line.trim().clone())
+        }
+    }
+}
+
+priv fn emit_reply(interactive: bool, text: str) -> bool needs { std.sys.Stdio } {
+    if !interactive { return (try std.sys.Stdio.write_out(text)) is .Ok(_) }
+    let frame = std.json.encode(AgentFrame { text: text.clone() })
+    (try std.sys.Stdio.write_out("$frame\n")) is .Ok(_)
+}
+
+/// A permission request can contain only a toolCallId. Keep the matching
+/// announcements in order, including any changed inputs. Never infer the
+/// action from the last tool seen or from a different session.
+priv struct ToolDescription {
+    id: str
+    title: str = ""
+    detail: str = ""
+}
+
+priv fn describe_tool(calls: Vec<ToolDescription>, tool: std.json.Value, fresh: bool) -> Option<ToolDescription> {
+    let id = field(tool, "toolCallId")
+    if id.trim().is_empty() || id.len() > 512 { return .None }
+    let item = ToolDescription { id: id.clone() }
+    if !fresh {
+        for previous in calls {
+            if previous.id == id { item = previous.clone(); break }
+        }
+    }
+    let title = field(tool, "title")
+    if title.trim().is_empty() { title = field(tool, "name") }
+    if !title.trim().is_empty() { item.title = move title }
+    if item.title.len() > 512 { return .None }
+    if !item.detail.is_empty() { item.detail.push("\n\n") }
+    item.detail.push(std.json.encode(tool))
+    if item.detail.len() > 32768 { return .None }
+    .Some(move item)
+}
+
+priv fn remember_tool(mut s: Session, params: std.json.Value) {
+    if field(params, "sessionId") != s.id { return }
+    let tool = params.get_view("update") ?? { return }
+    let kind = field(tool, "sessionUpdate")
+    if kind != "tool_call" && kind != "tool_call_update" { return }
+    let next = describe_tool(s.calls, tool, kind == "tool_call")
+    let id = field(tool, "toolCallId")
+    for i in 0..s.calls.len() {
+        if s.calls[i].id == id { let _ = s.calls.swap_remove(i) ?? { return }; break }
+    }
+    let status = field(tool, "status")
+    if status == "completed" || status == "failed" { return }
+    if next is .Some(item) {
+        if s.calls.len() >= 16 { s.calls.drop_front(1) }
+        s.calls.push(item.clone())
+    }
+}
+
+priv fn once_request(params: std.json.Value, session: str, nonce: u64, calls: Vec<ToolDescription>) -> Option<Permission> {
+    if session.is_empty() || field(params, "sessionId") != session { return .None }
+    let tool = params.get_view("toolCall") ?? { return .None }
+    let item = describe_tool(calls, tool, false) ?? { return .None }
+    if item.title.is_empty() { return .None }
+    let options = params.get_view("options") ?? { return .None }
+    let .List { items } = options else { return .None }
+    if items.len() > 32 { return .None }
+    let ids: Vec<str> = []
+    let option = ""
+    for i in 0..items.len() {
+        let choice = items.get(i)
+        let id = field(choice, "optionId")
+        if id.trim().is_empty() || id.len() > 256 || ids.contains(id) { return .None }
+        if field(choice, "kind") == "allow_once" {
+            if !option.is_empty() { return .None }
+            option = id.clone()
+        }
+        ids.push(move id)
+    }
+    if option.is_empty() { return .None }
+    .Some(Permission { nonce, title: move item.title, detail: move item.detail, option: move option })
+}
+
+priv fn permission_reply(mut s: Session, packet: std.json.Value, key: std.json.Value) -> Option<str>
+    needs { std.sys.Stdio } {
+    let params = packet.get_view("params") ?? { return .None }
+    s.serial += 1
+    let ask = once_request(params, s.id, s.serial, s.calls) ?? { return .None }
+    let option = std.json.encode(ask.option)
+    let frame = std.json.encode(AgentFrame { permission: .Some(move ask) })
+    std.sys.Stdio.write_out("$frame\n") ?? { return .None }
+    let answer = desktop_line(64) ?? { return .None }
+    if answer != "allow-${s.serial}" { return .None }
+    let id = std.json.encode(key)
+    .Some("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"outcome\":{\"outcome\":\"selected\",\"optionId\":$option}}}\n")
+}
+
+test "ACP requires an unambiguous single-use option in the current session" {
+    let head = "{\"sessionId\":\"one\",\"toolCall\":{\"toolCallId\":\"a\",\"title\":\"insert_cell\"},\"options\":["
+    let once = "{\"kind\":\"allow_once\",\"optionId\":\"1\"}"
+    let always = "{\"kind\":\"allow_always\",\"optionId\":\"2\"}"
+    let params = std.json.decode<std.json.Value>("$head$always,$once]}")?
+    assert once_request(params, "two", 1, []).is_none()
+    let .Some(ask) = once_request(params, "one", 7, []) else { assert false; return }
+    assert ask.nonce == 7 && ask.option == "1" && ask.title == "insert_cell"
+    for options in [always, "$once,$once", "{\"kind\":\"allow_once\"}", "$once,{\"kind\":\"allow_always\",\"optionId\":\"1\"}"] {
+        let invalid = std.json.decode<std.json.Value>("$head$options]}")?
+        assert once_request(invalid, "one", 1, []).is_none()
+    }
+}
+
+test "ACP tool references resolve only active descriptions from the same session and call" {
+    let s = Session { id: "one" }
+    let params = std.json.decode<std.json.Value>("{\"sessionId\":\"one\",\"toolCall\":{\"toolCallId\":\"a\"},\"options\":[{\"optionId\":\"yes\",\"kind\":\"allow_once\"}]}")?
+    let call = "{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"a\",\"title\":\"insert_cell\"}"
+    remember_tool(mut s, std.json.decode<std.json.Value>("{\"sessionId\":\"other\",\"update\":$call}")?)
+    assert once_request(params, s.id, 1, s.calls).is_none()
+    remember_tool(mut s, std.json.decode<std.json.Value>("{\"sessionId\":\"one\",\"update\":$call}")?)
+    let update = "{\"sessionId\":\"one\",\"update\":{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"a\","
+    remember_tool(mut s, std.json.decode<std.json.Value>("$update\"rawInput\":{\"source\":\"42\"}}}")?)
+    assert once_request(params, s.id, 2, s.calls) is .Some(ask) && ask.title == "insert_cell" && ask.detail.contains("42")
+    remember_tool(mut s, std.json.decode<std.json.Value>("$update\"status\":\"completed\"}}")?)
+    assert once_request(params, s.id, 3, s.calls).is_none()
+}

@@ -363,8 +363,14 @@ prompt including the scoped context, sources and up to six completed turns
 from the same mode. Ask and Edit share the visible thread. A retry copies the
 question into an unsent draft and leaves the previous reply behind.
 
-Only text chunks from the matching session flow back to the desktop. The client
-rejects permission requests, filesystem and terminal operations. The agent may
+The worker extracts text chunks only from the matching session. Edit and
+Agent use newline-delimited JSON on private pipes to separate streamed text
+from ACP permission prompts. Only an active session with one unambiguous
+single-use option can prompt. A click must match the pending job, notebook
+revision and request number. The worker maps that answer back to the original
+option and RPC ID. Run approvals never grant tool access. Ask, inline chats,
+model tests and unattended workers cancel permission requests. The client
+rejects filesystem and terminal callbacks in every mode. The agent may
 have independent tools, logs and network access. The temporary directory and
 prompt instructions do not enforce an OS sandbox. The worker requests read-only
 mode for Codex and terminal sandboxing for Antigravity. Stop terminates the

@@ -71,6 +71,12 @@ def agent():
         server = servers[0]
         assert Path(server["command"]).samefile(os.environ["BLOODNOTE_APP"])
         assert server["args"][0] == "--notebook-mcp"
+        permission = dict(sessionId="example", toolCall=dict(title="bloodnote.insert_cell", toolCallId="insert",
+                          rawInput=dict(kind="markdown", source="# Tokenizer", after_id=0)),
+                          options=[dict(kind="allow_once", name="Allow once", optionId="once")])
+        print(json.dumps(dict(jsonrpc="2.0", id=51, method="session/request_permission", params=permission)), flush=True)
+        (home / "prompt").touch()
+        assert json.loads(input())["result"]["outcome"] == dict(outcome="selected", optionId="once")
         params = dict(protocolVersion="2025-11-25", capabilities={}, clientInfo=dict(name="fixture", version="1"))
         messages = [
             dict(id=1, method="initialize", params=params),
@@ -122,6 +128,7 @@ def desktop():
                 time.sleep(1)
                 return
             time.sleep(0.15)
+        subprocess.run(["import", "-window", "root", root / f"assistant-timeout-{marker}.png"], check=True)
         raise AssertionError(marker)
 
     with subprocess.Popen([app], env=env) as child:
@@ -130,7 +137,11 @@ def desktop():
             click(465, 40)
             send("asked")
             click(740, 90)
-            send("staged")
+            send("prompt")
+            assert not (home / "staged").exists()
+            subprocess.run(["import", "-window", "root", root / "assistant-tool.png"], check=True)
+            click(155, 703)
+            wait_for("staged", 100)
             subprocess.run(["import", "-window", "root", root / "assistant-review.png"], check=True)
             assert all("# Tokenizer" not in p.read_text() for p in home.rglob("*.bnotes"))
             click(722, 748)

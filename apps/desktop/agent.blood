@@ -79,7 +79,7 @@ priv fn receive_run(s: State, dir: str, mut task: AgentTask, request: assistant.
 priv fn authorize_run(mut s: State, nonce: u64, session: bool) {
     if !s.chat.drawer || !s.chat.agent_mode { return }
     let .Some(job) = s.reply.take() else { return }
-    if job.generation == s.generation && job.revision == s.chat.revision && job.task.limit > 0 &&
+    if job.generation == s.generation && job.revision == s.chat.revision && job.permission.is_none() && job.task.limit > 0 &&
         job.task.batch.take() is .Some(batch) {
         if batch.request.nonce == nonce && !batch.approved {
             batch.approved = true
@@ -187,7 +187,7 @@ priv fn poll_agent(mut s: State, mut jobs: Vec<compiler.Job>) -> bool
         return true
     }
     let .Some(job) = s.reply.take() else { return false }
-    let changed = drive_agent(mut s, job.edit_dir, mut job.task, mut jobs)
+    let changed = (job.permission.is_none() || !jobs.is_empty()) && drive_agent(mut s, job.edit_dir, mut job.task, mut jobs)
     s.reply = .Some(move job)
     changed
 }

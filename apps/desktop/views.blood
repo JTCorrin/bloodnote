@@ -160,7 +160,9 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                         action(mut v, "no", "Cancel", .Dismiss)
                     }
                 }
-                if s.chat.drawer && s.reply is .Some(job) && job.task.batch is .Some(batch) && !batch.approved {
+                if s.chat.drawer && s.reply is .Some(work) && work.permission is .Some(ask) {
+                    tool_prompt(s.settings.provider, work.started, ask, mut v)
+                } else if s.chat.drawer && s.reply is .Some(job) && job.task.batch is .Some(batch) && !batch.approved {
                     permission_view(batch, mut v)
                 } else if s.chat.drawer && s.chat.review is .Some(review) {
                     review_view(review, mut v)

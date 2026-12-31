@@ -67,6 +67,23 @@ text = prompt["params"]["prompt"][0]["text"]
 assert all(s in text for s in ["hello\\world", "Earlier reply", "[1] Blood", "Explain this", "update_cell" if editing else "read-only"])
 if editing:
     assert "read-only tutor" not in text and ("AGENT mode" if agent else "EDIT mode") in text and "insert_cell" in text
+if os.getenv("ONCE"):
+    for n in range(1, 4):
+        tool = dict(toolCallId=str(n), title="bloodnote.insert_cell", rawInput=dict(source="Hello 🩸"))
+        if n == 1:
+            send(method="session/update", params=dict(sessionId=sid, update=dict(sessionUpdate="tool_call", **tool)))
+            tool = dict(toolCallId=str(n))
+        send(id=f"ask-{n}", method="session/request_permission", params=dict(
+            sessionId=sid, toolCall=tool,
+            options=[dict(kind="allow_always", name="Always", optionId="permanent"),
+                     dict(kind="allow_once", name="Once", optionId='one-"use')]))
+        reply = json.loads(input())
+        assert reply["id"] == f"ask-{n}"
+        result = reply["result"]["outcome"]
+        if n == 1:
+            assert result == dict(outcome="selected", optionId='one-"use')
+        else:
+            assert result == dict(outcome="cancelled")
 send(id="ask", method="session/request_permission", params=dict(sessionId=sid))
 reply = json.loads(input())
 assert reply["id"] == "ask" and reply["result"]["outcome"]["outcome"] == "cancelled"
@@ -183,6 +200,22 @@ with tempfile.TemporaryDirectory() as root:
                            input=json.dumps(dict(request, edit_dir=str(folder), agent_limit=6)).encode(),
                            env=dict(env, EDIT=str(folder), BINARY=worker, AGENT_MODE="1"),
                            capture_output=True, timeout=15, check=True)
+        if provider == "Antigravity":
+            import signal
+            signal.alarm(20)
+            (folder / "changes.json").unlink()
+            with subprocess.Popen([worker, "--assistant", "--acp", "--interactive"], text=True,
+                                  env=dict(env, EDIT=str(folder), BINARY=worker, ONCE="1"),
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+                print(json.dumps(dict(request, edit_dir=str(folder))), file=proc.stdin, flush=True)
+                for n, decision in enumerate(("allow-1", "decline-2", "allow-1"), 1):
+                    ask = json.loads(proc.stdout.readline())["permission"]
+                    assert ask["nonce"] == n and ask["title"] == "bloodnote.insert_cell"
+                    assert json.loads(ask["detail"].split("\n\n")[0])["rawInput"]["source"] == "Hello 🩸"
+                    print(decision, file=proc.stdin, flush=True)
+                assert "".join(json.loads(line)["text"] for line in proc.stdout) == "First 🩸 second"
+                assert proc.wait(timeout=5) == 0
+            signal.alarm(0)
     failed = subprocess.run(settings + ["Codex"], env=dict(env, AUTH_ERROR="1"), capture_output=True, timeout=15)
     assert failed.returncode == 14 and not failed.stdout
     assert not list(Path(root).glob("bloodnote-acp-*"))

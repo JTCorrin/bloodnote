@@ -735,7 +735,7 @@ pub fn main() -> u8 {
                 if args.len() < 3 || args[args.len()-2] != "test" { return 1 }
                 let provider = args[args.len()-1]
                 if provider != "Ollama" { return assistant.test_agent(provider) }
-            } else if args.contains("--acp") { return assistant.agent_worker() }
+            } else if args.contains("--acp") { return assistant.agent_worker(args.contains("--interactive")) }
             else if !args.contains("--local") { return 1 }
             let config = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
             provide { std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(config), assistant.Provider } {

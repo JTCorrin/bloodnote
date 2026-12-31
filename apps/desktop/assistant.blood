@@ -38,6 +38,8 @@ priv struct Exchange {
 }
 
 priv struct ReplyJob {
+    permission: Option<assistant.Permission> = .None
+    last_prompt: u64 = 0
     task: AgentTask = AgentTask {}
     edit_dir: str = ""
     revision: u64 = 0
@@ -52,6 +54,7 @@ priv struct ReplyJob {
 }
 
 priv enum ChatAction {
+    Permit { started: u64, nonce: u64, allow: bool },
     Compose { ev: ui.InputEvent, advance: f32, width: u64, height: u64 },
     Details { epoch: u64 }, AgentMode, Limit, Revoke, Approve { nonce: u64, session: bool },
     Propose { id: u64, epoch: Option<u64> }, Detach,
@@ -193,6 +196,7 @@ priv fn begin_chat(mut s: State, id: u64, mut children: Vec<std.sys.IoChild>) ne
     let cmd = std.sys.command(s.painter)
     cmd.args = ["--assistant"]
     cmd.args.push(if assistant.agent(s.settings.provider) { "--acp" } else { "--local" })
+    if editing { cmd.args.push("--interactive"); data.push("\n") }
     let opts = std.sys.SpawnOptions.piped()
     opts.stderr = .Null
     let child = std.sys.spawn_io(cmd, opts) ?? { remove_edits(dir); s.chat.threads[k].error = "Cannot start the assistant."; return }
@@ -235,18 +239,20 @@ priv fn poll_chat(mut s: State, mut children: Vec<std.sys.IoChild>) -> bool need
         return true
     }
     let error = ""
-    if job.task.limit > 0 && (job.revision != s.chat.revision || !s.chat.drawer || !s.chat.agent_mode) {
+    let interactive = !job.edit_dir.is_empty()
+    if interactive && (job.revision != s.chat.revision || !s.chat.drawer || !s.chat.editing ||
+        (job.task.limit > 0) != s.chat.agent_mode) {
         error = "Notebook or mode changed. Agent stopped."
     }
-    let timeout = if job.task.limit > 0 { 600000000000u64 } else { 120000000000u64 }
+    let timeout = if interactive { 600000000000u64 } else { 120000000000u64 }
     if std.perf.now_ns() - job.started > timeout { error = "Assistant timed out." }
-    if job.sent < job.request.len() {
+    if error.is_empty() && job.sent < job.request.len() {
         let data = job.request.view_of()
         match try child.write_some(data[job.sent..data.len]) {
             .Ok(n) => job.sent += n
             .Err(e) => if e.kind != .WouldBlock { error = "Could not send request." }
         }
-        if job.sent == job.request.len() { child.close_stdin() }
+        if !interactive && job.sent == job.request.len() { child.close_stdin() }
     }
     let before = job.bytes.len()
     let eof = for _ in 0..8 {
@@ -259,7 +265,9 @@ priv fn poll_chat(mut s: State, mut children: Vec<std.sys.IoChild>) -> bool need
         }
     } else { false }
     let changed = before != job.bytes.len()
-    if job.bytes.len() > assistant.MAX_OUTPUT { error = "Reply too large." }
+    if interactive {
+        if (changed && !read_frames(mut job)) || (eof && job.bytes.len() > 0) { error = "Invalid assistant message." }
+    } else if job.bytes.len() > assistant.MAX_OUTPUT { error = "Reply too large." }
     else if changed && (try job.bytes.to_str()) is .Ok(text) { job.partial = move text }
     let empty = job.partial.is_empty()
     s.reply = .Some(move job)
@@ -314,6 +322,7 @@ priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std
             s.chat.limit = match s.chat.limit { 3 => 6, 6 => 12, _ => 3 }
         }
         .Revoke => s.chat.granted = false
+        .Permit { started, nonce, allow } => decide_tool(mut s, started, nonce, allow)
         .Approve { nonce, session } => authorize_run(mut s, nonce, session)
         .Propose { id, epoch } => prepare_cell_edit(mut s, id, epoch)
         .Detach => if s.reply.is_none() { detach_cell(mut s) }

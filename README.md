@@ -147,7 +147,7 @@ The agent handles sign-in and any remote connections. You can also use Ollama.
 
 **Use a trusted agent and trusted notebooks.** An agent may send content to its
 provider, save logs or transcripts, and use tools independently. Bloodnote
-declines ACP permission requests and exposes no file or terminal operations.
+exposes no ACP file or terminal operations. Ask and inline chats decline tool permission requests.
 The agent runs as your OS user. Local pipes alone do not sandbox it. Never paste
 a key into a cell, chat or model field. Agent processes and notebook programs
 can inherit environment variables.
@@ -186,8 +186,16 @@ the reply. **Retry in Edit** puts your last question back in the composer.
 Review it and press **Send edit**. Earlier Ask answers and unsuccessful edits
 stay visible in the drawer and are excluded from the new Edit request.
 
-If no changes arrive, the drawer reports whether the agent connected to
-the MCP tools or asked for an ACP permission that Bloodnote declined.
+In **Edit** and **Agent**, providers such as Antigravity can ask permission
+to call a tool. Check the tool name and details supplied by the agent in the
+main pane. Choose **Allow once** for that call, **Decline** to refuse it, or
+**Stop** to end the task. If you expect a notebook edit and see an unrelated
+command, decline it. These prompts are independent of notebook execution
+permissions. A tool can have effects outside the notebook.
+
+Bloodnote declines requests without a clear, single-use option. If no changes
+arrive, the drawer reports whether the agent connected to the notebook tools
+or encountered a declined request.
 **Test connection** checks the agent session and model list only.
 
 ### Run and debug with Agent

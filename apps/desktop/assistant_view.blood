@@ -51,9 +51,9 @@ priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
             v.scroll("history-${t.epoch}", ui.Box { h: height }) { mut v =>
                 v.col("answers", ui.Box { gap: 10.0 }) { mut v =>
                     if asking && s.reply is .Some(job) {
-                        v.text("pending", t.draft, small)
+                        v.text_box("pending", t.draft, .Fill, .Hug, small)
                         if job.task.limit > 0 { agent_activity(job.task.activity, false, mut v) }
-                        v.text_box("stream", if job.partial.is_empty() { "Waiting for a reply…" } else { job.partial.clone() }, .Fill, .Hug, body)
+                        v.text_box("stream", if job.permission.is_some() && job.partial.is_empty() { "Review the tool request in the main pane." } else if job.partial.is_empty() { "Waiting for a reply…" } else { job.partial.clone() }, .Fill, .Hug, body)
                     }
                     if referenced && s.chat.target is .Some(target) {
                         let attachment = cell_attachment(s, target) ?? "Reference unavailable. Remove it and try again."
@@ -116,7 +116,7 @@ priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
         } else {
             v.row("compose", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                 if asking {
-                    let status = if s.reply is .Some(work) && work.task.limit > 0 { agent_status(work.task) } else { "Responding…" }
+                    let status = if s.reply is .Some(job) && job.permission.is_some() { "Waiting for tool permission" } else if s.reply is .Some(work) && work.task.limit > 0 { agent_status(work.task) } else { "Responding…" }
                     v.text("working", status, small)
                     v.space()
                     action(mut v, "stop", "Stop", .Chat(.Stop))
