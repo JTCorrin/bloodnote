@@ -322,7 +322,7 @@ output. The assistant package limits context and history and creates a typed
 request. The desktop pumps it through a nonblocking pipe to a child copy of
 Bloodnote. Only the worker constructs the AIConnect model and calls the network.
 The local client permits cleartext only for the fixed Ollama endpoint. Cloud
-providers use the default HTTPS policy and look up their own environment keys.
+providers use the default HTTPS policy and resolve credentials in the worker.
 
 One request can run alongside a compiler job. The host checks the active notebook
 generation and cell ID before accepting a reply. Stop, tab switches, reloads and
@@ -348,3 +348,19 @@ completed exchange. The worker numbers them in order in the user message.
 The Sources sheet resolves an exchange by thread and epoch and renders those
 excerpts with links disabled. Follow-up requests replay just the questions and
 answers, then look up fresh excerpts for the current question.
+
+### Provider settings
+
+The desktop uses one worker slot for chat and provider operations. A paste action
+reads the clipboard on demand and writes a bounded token directly to a private
+stdin pipe. The UI never queues the token as a message. The worker rejects
+partial writes and uses Blood's `ui.desktop.CredentialHost` on macOS and
+`/usr/bin/secret-tool` on Linux. Only a missing or unsupported store falls back
+to the provider environment variable. The settings file contains no credentials.
+
+Test connection uses fixed endpoints. Ollama lists installed tags without
+authentication. The cloud providers list models with their own authentication
+headers. OpenRouter also gets a separate key check because its catalog is public.
+The worker validates and deduplicates model IDs. The UI retains the last check
+in memory and resets it on provider or key changes. The model ID field allows
+manual entry when the provider limits the list or uses aliases.

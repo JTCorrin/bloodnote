@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 target=$1
-version=${GITHUB_REF_NAME#v}
+version=${BLOODNOTE_TAG#v}
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || version=0.0.0
 name="Bloodnote-$version-$target"
 mkdir -p dist

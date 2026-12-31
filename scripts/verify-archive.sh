@@ -5,7 +5,7 @@ temp=$(mktemp -d "$RUNNER_TEMP/verify.XXXXXXXX")
 trap 'rm -rf "$temp"' EXIT
 cd "$temp"
 expected=development
-if [[ ${GITHUB_REF_TYPE:-} == tag ]]; then expected=$GITHUB_REF_NAME; fi
+if [[ -n ${BLOODNOTE_TAG:-} ]]; then expected=$BLOODNOTE_TAG; fi
 if [[ $1 == macos-arm64 ]]; then
   # Install it the way a person would: open the image, then copy the app out.
   mkdir volume

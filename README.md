@@ -118,13 +118,23 @@ table and Bloodnote Reference. Try asking “What does move do here?” Open
 Check the model’s advice against them. A question with no matching references
 still works and has no Sources button.
 
-Choose **Model** in a chat or **Settings → Assistant** to change the app-wide provider
-and model ID. By default Bloodnote uses Ollama on `127.0.0.1:11434`. Start Ollama and
-install `qwen2.5-coder:7b` or select a model you already have.
+Choose **Model** in a chat or **Settings → Assistant** to configure the app-wide provider.
 
-For cloud models, set the corresponding environment variable before launching the
-Bloodnote executable from that shell. Choose the provider and enter a model ID
-available to your account.
+1. Choose Ollama, OpenAI, Anthropic or OpenRouter. For local chat, start Ollama on
+   `127.0.0.1:11434` and install a chat model. The default is `qwen2.5-coder:7b`.
+2. For cloud chat, copy the API key and choose **Paste and save key**. This immediately
+   replaces the key for that provider in macOS Keychain or Linux Secret Service.
+   On Arch and Omarchy, install `libsecret` for `secret-tool` and unlock a Secret
+   Service keyring such as GNOME Keyring. Clear sensitive clipboard history after use.
+3. Choose **Test connection** to check provider access and fetch the model list.
+   This sends no notebook data. The result describes the last check. A listed
+   model may require additional permissions or may not support chat.
+4. Select a chat model or enter its exact ID, then choose **Save model**.
+   Ask a question to verify that the chosen model can generate replies.
+
+**Remove key** asks for confirmation. Key changes take effect independently of
+**Save model**. If no stored key is available, Bloodnote can use an environment
+variable set before launch. Removing a stored key leaves environment variables intact.
 
 | Provider | Environment variable |
 | --- | --- |
