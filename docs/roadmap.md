@@ -15,6 +15,56 @@ The UI and compiler run on the same machine. The notebook and execution packages
 | 7 · UI playground | Counter lesson, previews that respond on the page and in a resizable drawer | Check keyboard focus and scaling on physical Apple Silicon and Wayland desktops |
 | 8 · Media output | SVG drawings, PNG, JPEG, GIF and WebP pictures, and WAV playback | Listen to a sound on macOS and on PipeWire |
 
+## Proposed for v1 · Library locations
+
+A **location** is a folder containing notebooks and their workspaces. Keep the existing
+`~/Bloodnote/` or legacy `~/Blood Notes/` library as **On this computer**. Users can add
+another local folder or a share they have already mounted in macOS or Linux. The OS
+handles the connection and credentials. Direct server connections, offline sync and
+simultaneous editing are outside the v1 scope.
+
+### Using locations
+
+- In **Settings → Locations**, choose an existing folder and give it a name such as
+  **Studio NAS**. Show its full path. Allow renaming the label and forgetting a location.
+  Forgetting it leaves every file in place. Keep the original library available.
+- Put the active location above **New notebook** in the left drawer. Open the menu to
+  switch locations or choose **Manage locations…**. Show only that location's workspaces.
+  New notebooks, moves, relative links, backups and exports stay within it.
+- Remember the last successful selection. If it is unavailable on launch, open the
+  original library with a visible notice and **Retry**. Keep the saved location listed.
+- When switching back, reopen the last saved notebook in that location if it still
+  exists. Read it from disk and ask for trust before running code.
+
+### Implementation order
+
+1. **Make storage failures visible.** Distinguish an empty folder from a failed scan.
+   Keep slow file operations off the UI thread. For added locations, verify the mounted
+   volume and directory before writing. Never recreate a missing location or write into
+   the local directory exposed by an unmount. Preserve the existing recovery behavior
+   for the original library.
+2. **Add the settings and drawer controls.** Store stable IDs, labels, absolute paths and
+   the last selection in local settings. Load older settings unchanged. Reject duplicate
+   folders and validate the destination before leaving the current library. Show a
+   read-only location as such and disable changes to its files.
+3. **Switch one library at a time.** Wait for active runs and agent edits to finish.
+   Save pending edits before closing the current tabs. On failure, stay put with edits
+   intact. On success, clear file menus, previews and execution approvals, then load the
+   new library. Ignore late results from the previous location.
+4. **Recover from disconnects.** Keep open edits and the last good listing visible.
+   Pause autosave and offer **Retry** or **Save a copy on this computer**. The latter
+   must create a new file in the original library, even when the share is unreachable.
+   On reconnect, check the file revision before resuming. Treat a missing previously
+   saved file as a conflict. Recommend one writer per notebook.
+
+### Release checks
+
+- Test two folders with identical notebook names. Switch both ways, restart, follow a
+  link, rename, export and forget a location. Verify isolation of files and run approvals.
+- Test mounted shares on macOS and Linux. Check a read-only share, a slow scan, startup
+  offline, disconnect during save, recovery to a local copy and reconnect after an
+  external edit. Verify that no writes land under an unmounted path.
+
 ## Notebook dependencies
 
 - **8.1 · Manifest editor** supports a single declaration, a list, a full manifest or a file path.
