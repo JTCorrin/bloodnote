@@ -102,6 +102,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           xvfb-run -a bash scripts/editor.sh
+          xvfb-run -a python3 scripts/director-ui.py "$RUNNER_TEMP"/Bloodnote-*-linux-x86_64/bloodnote
           xvfb-run -a python3 scripts/assistant-ui.py
           xvfb-run -a python3 scripts/assistant-edits-ui.py
           xvfb-run -a bash scripts/packages.sh

@@ -1,0 +1,47 @@
+namespace desktop
+
+test "Director takes and MCP calls share a closed set of controls and run permission" {
+    let tape = std.json.decode<Vec<Cue>>(r#"[{"action":"type_code","id":2,"text":"3","find":"2"},{"action":"run_cell","id":3}]"#)?
+    assert cue_error(tape[0], false).is_empty()
+    assert !cue_error(tape[1], false).is_empty() && cue_error(tape[1], true).is_empty()
+    assert !cue_error(Cue { action: "run_all" }, false).is_empty()
+    assert !cue_error(Cue { action: "pause", ms: 30001 }, true).is_empty()
+    assert !cue_error(Cue { action: "open_lesson" }, true).is_empty()
+    for target in ["confirm", "execute", "all", "settings", "apply", "open"] {
+        assert !cue_error(Cue { action: "click", target: target.clone(), id: 2 }, true).is_empty()
+    }
+    let raw: Option<Cue> = try std.json.decode<Cue>(r#"{"action":"click","target":"new","x":2}"#)
+    assert raw.is_none()
+}
+
+test "Director replaces a literal in the real editor, invalidates output and preserves undo" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: ".",
+            director_pointer: .Some(Spot { x: 100.0, y: 120.0 }) }
+        s.book.cells[2].output = .Some(notebook.Output { text: "42", ok: true, elapsed_ms: 12 })
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        let cue = Cue { action: "type_code", id: 2, find: "2", text: "30" }
+        let p = Performance { cue: move cue, generation: 0 }
+        let done = false
+        for n in 1..35u64 {
+            scene.invalidate()
+            let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+            if perform(mut p, mut s, mut scene, n * 100) is .Some(error) {
+                assert error.is_empty()
+                done = true
+                break
+            }
+            let messages = std.mem.replace(mut s.messages, [])
+            for msg in move messages { update(mut s, move msg, mut jobs) }
+        }
+        assert done && s.focused == 2 && s.book.cells[1].source.contains("x * 30")
+        assert s.book.cells[2].output is .Some(out) && out.stale
+        let k = select_cell(mut s, 1)
+        s.buffers[k].history(false)
+        assert s.buffers[k].doc.text() == notebook.starter().cells[1].source
+    }
+}
