@@ -12,6 +12,7 @@ pub struct Permission {
 
 @derive(std.Json)
 pub struct AgentFrame {
+    pub progress: str = ""
     pub text: str = ""
     pub permission: Option<Permission> = .None
 }

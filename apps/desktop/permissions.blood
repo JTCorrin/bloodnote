@@ -4,8 +4,10 @@ priv fn read_frames(mut job: ReplyJob) -> bool {
     while std.bytes.find_byte_opt(job.bytes.view_of(), 10u8) is .Some(n) {
         let frame = std.json.decode_bytes<assistant.AgentFrame>(job.bytes.view_range(0, n)) ?? { return false }
         job.bytes.consume(n + 1)
+        if !frame.progress.is_empty() { progress(mut job, frame.progress) }
         if frame.permission is .Some(ask) {
             if job.permission.is_some() || !frame.text.is_empty() || ask.nonce <= job.last_prompt { return false }
+            progress(mut job, "Permission requested · ${assistant.tool_label(ask.title)}")
             job.last_prompt = ask.nonce
             job.permission = .Some(ask.clone())
         } else {
@@ -21,9 +23,7 @@ priv fn decide_tool(mut s: State, started: u64, nonce: u64, allow: bool) {
     let .Some(job) = s.reply.take() else { return }
     if job.started == started && job.generation == s.generation && job.revision == s.chat.revision &&
         !job.edit_dir.is_empty() && job.permission is .Some(ask) && ask.nonce == nonce {
-        job.request = std.bytes.of_str(if allow { "allow-$nonce\n" } else { "decline-$nonce\n" })
-        job.sent = 0
-        job.permission = .None
+        answer_permission(mut job, allow, false)
     }
     s.reply = .Some(move job)
 }

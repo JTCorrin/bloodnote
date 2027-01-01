@@ -62,7 +62,7 @@ priv fn remove_edits(dir: str) needs { std.sys.Fs } {
 /// with completed=false, even if the agent has already written changes.
 priv fn finish_chat(mut s: State, error: str, completed: bool) needs { std.sys.Fs } {
     let message = error.clone()
-    if !completed || !error.is_empty() { s.chat.granted = false }
+    if !completed || !error.is_empty() { reset_access(mut s.chat) }
     if s.reply is .Some(job) && !job.edit_dir.is_empty() {
         if completed && error.is_empty() && job.id == 0 && job.generation == s.generation {
             if job.revision != s.chat.revision { message = "Notebook changed. Request fresh edits." }
@@ -84,6 +84,11 @@ priv fn finish_chat(mut s: State, error: str, completed: bool) needs { std.sys.F
             } else { message = "Could not read proposals. Nothing applied." }
         }
         remove_edits(job.edit_dir)
+    }
+    if s.reply is .Some(done) {
+        let outcome = if !completed { "stopped" } else if !message.is_empty() { "failed" } else { "received" }
+        let count = if s.chat.review is .Some(pending) && done.id == 0 { pending.changes.len() } else { 0u64 }
+        note(mut s.journal, "Assistant · reply $outcome · ${done.partial.len()} bytes · $count proposed edits")
     }
     end_chat(mut s, message)
 }

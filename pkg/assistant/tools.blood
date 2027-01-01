@@ -67,9 +67,10 @@ priv fn handle_tool(dir: str, mut book: notebook.Notebook, mut edits: Vec<Change
     mcp.Tool.Result.text("Staged ${change.action} of cell ${change.id} for review.")
 }
 
-/// One server per Edit turn. Only snapshot.json and changes.json are used.
+/// One server per Plan or Build turn.
 /// Rebuild the working copy on restart so subsequent reads see staged edits.
 pub fn notebook_tools(dir: str, agent_mode: bool) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let steps = tool_steps(dir)
     let book = read_snapshot(dir) ?? { return 1 }
     let edits = read_changes(dir) ?? { return 1 }
     if !edits.is_empty() { book = candidate(book, edits, Set.new()) ?? { return 1 } }
@@ -103,9 +104,12 @@ pub fn notebook_tools(dir: str, agent_mode: bool) -> u8 needs { std.sys.Stdio, s
             match move event {
                 .Initialized { .. } => { std.sys.write_text(std.path.join(dir, "connected"), "1") ?? () }
                 .CallTool(call) => {
+                    report_tool(dir, mut steps, call.name, "calling")
                     let out = if agent_mode && call.name != "read_cell" && !proposal_name(call.name) {
                         agent_tool(dir, mut book, call)
                     } else { handle_tool(dir, mut book, mut edits, call) }
+                    let outcome = if out.is_error() { "failed" } else if proposal_name(call.name) { "staged" } else { "returned" }
+                    report_tool(dir, mut steps, call.name, outcome)
                     let _ = session.reply_tool(call.id, move out)
                 }
                 _ => ()

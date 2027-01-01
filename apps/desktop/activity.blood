@@ -1,0 +1,64 @@
+namespace desktop
+
+priv fn mode_name(editing: bool, agent: bool) -> str {
+    if agent { "Build" } else if editing { "Plan" } else { "Ask" }
+}
+
+/// Only fixed descriptions and counts reach the journal. Keep the actual
+/// prompt, tool arguments, response and compiler output out of log files.
+priv fn progress(mut job: ReplyJob, line: str) {
+    if line.is_empty() || job.steps.len() >= 512 { return }
+    job.steps.push(line.clone())
+}
+
+priv fn flush_steps(mut j: Journal, mut job: ReplyJob) needs { std.sys.Fs } {
+    while job.logged < job.steps.len() {
+        note(mut j, "Assistant · ${job.steps[job.logged]}")
+        job.logged += 1
+    }
+}
+
+priv fn collect_tools(book: notebook.Notebook, mut job: ReplyJob, force: bool) -> bool needs { std.sys.Fs } {
+    if job.edit_dir.is_empty() { return false }
+    let now = std.perf.now_ns()
+    if !force && now < job.next_check { return false }
+    job.next_check = now + 150000000
+    let events = assistant.tool_steps(job.edit_dir)
+    if events.len() <= job.seen { return false }
+    let preview = false
+    for i in job.seen..events.len() {
+        let item = events[i]
+        let label = if item.outcome == "calling" { "Calling ${item.name}…" }
+            else { "${item.name} · ${item.outcome}" }
+        progress(mut job, label)
+        if item.outcome == "staged" { preview = true }
+    }
+    job.seen = events.len()
+    if preview && !force && assistant.read_changes(job.edit_dir) is .Some(changes) && !changes.is_empty() {
+        let draft = Review { changes: changes.clone() }
+        preview_selection(book, mut draft)
+        if draft.valid { job.preview = .Some(move draft) }
+    }
+    true
+}
+
+priv fn answer_permission(mut job: ReplyJob, allow: bool, automatic: bool) {
+    let .Some(ask) = job.permission.take() else { return }
+    let choice = if automatic { "allowed automatically" } else if allow { "allowed once" } else { "declined" }
+    progress(mut job, "${assistant.tool_label(ask.title)} · $choice")
+    job.request = std.bytes.of_str(if allow { "allow-${ask.nonce}\n" } else { "decline-${ask.nonce}\n" })
+    job.sent = 0
+}
+
+priv fn auto_permit(chat: Chat, generation: u64, mut job: ReplyJob) {
+    if chat.full && chat.drawer && chat.editing && job.id == 0 && !job.edit_dir.is_empty() &&
+        job.generation == generation && job.revision == chat.revision && (job.task.limit > 0) == chat.agent_mode {
+        answer_permission(mut job, true, true)
+    }
+}
+
+priv fn reset_access(mut chat: Chat) {
+    chat.full = false
+    chat.granted = false
+    chat.menu = ""
+}

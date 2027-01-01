@@ -84,23 +84,24 @@ priv fn diff_view(old: str, c: assistant.Change, mut v: ui.View<Msg>) {
     if !lines.is_empty() { v.text_box("suffix", lines, .Fill, .Hug, neutral) }
 }
 
-priv fn review_view(review: Review, mut v: ui.View<Msg>) {
+priv fn review_view(review: Review, mut v: ui.View<Msg>, live: bool = false) {
     let heading = v.style(text(16.0, ui.FACE_SEMIBOLD, grey(246)))
     let label = v.style(text(14.0, ui.FACE_SEMIBOLD, grey(221)))
     let muted = v.style(text(13.0, ui.FACE_REGULAR, grey(160)))
     let frame = panel_style(mut v, 14.0)
-    v.scroll("review", ui.Box { h: .Fill }) { mut v =>
+    v.scroll(if live { "live-${review.changes.len()}" } else { "review" }, ui.Box { h: .Fill }) { mut v =>
         v.col("changes", ui.Box { gap: 12.0 }) { mut v =>
-            v.text("title", "Review notebook changes", heading)
-            v.text("help", "Changes are pending. Skip any you want to leave out.", muted)
-            for i in 0..review.changes.len() {
+            v.text("title", if live { "Drafting · ${review.changes.len()} proposed edits" } else { "Review notebook changes" }, heading)
+            v.text("help", if live { "Latest first. Review these edits when the agent finishes." } else { "Changes are pending. Skip any you want to leave out." }, muted)
+            for index in 0..review.changes.len() {
+                let i = if live { review.changes.len() - 1 - index } else { index }
                 let c = review.changes[i]
                 let skipped = review.skipped.contains(i)
                 v.col("change-$i", ui.Box { style: frame, gap: 5.0 }) { mut v =>
                     v.row("head", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
                         v.text("title", change_title(c), if skipped { muted } else { label })
                         v.space()
-                        action(mut v, "toggle", if skipped { "Include" } else { "Skip" }, .Chat(.ToggleChange(i)))
+                        if !live { action(mut v, "toggle", if skipped { "Include" } else { "Skip" }, .Chat(.ToggleChange(i))) }
                     }
                     if !skipped && c.action != "move" { diff_view(review.before[i], c, mut v) }
                 }

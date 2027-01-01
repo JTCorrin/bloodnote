@@ -191,6 +191,11 @@ with tempfile.TemporaryDirectory() as root:
                                   env=dict(env, EDIT=str(folder), BINARY=worker), capture_output=True, timeout=15, check=True)
             assert edit.stdout.decode() == "First 🩸 second"
             assert (folder / "snapshot.json").read_text() == snapshot
+            events = json.loads((folder / "activity.json").read_text())
+            assert dict(name="insert_cell", outcome="staged") in events
+            assert dict(name="move_cell", outcome="failed") in events
+            assert all(set(event) == {"name", "outcome"} for event in events)
+            assert "New 🩸" not in str(events)
             assert (folder / "connected").exists() and (folder / "declined").exists()
             plan = json.loads((folder / "changes.json").read_text())
             assert [(e["action"], e["id"]) for e in plan] == [("update", 1), ("insert", 3), ("move", 3), ("delete", 2)]
@@ -209,11 +214,16 @@ with tempfile.TemporaryDirectory() as root:
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
                 print(json.dumps(dict(request, edit_dir=str(folder))), file=proc.stdin, flush=True)
                 for n, decision in enumerate(("allow-1", "decline-2", "allow-1"), 1):
+                    if n == 1:
+                        assert json.loads(proc.stdout.readline())["progress"] == "Calling insert_cell…"
                     ask = json.loads(proc.stdout.readline())["permission"]
                     assert ask["nonce"] == n and ask["title"] == "bloodnote.insert_cell"
                     assert json.loads(ask["detail"].split("\n\n")[0])["rawInput"]["source"] == "Hello 🩸"
                     print(decision, file=proc.stdin, flush=True)
-                assert "".join(json.loads(line)["text"] for line in proc.stdout) == "First 🩸 second"
+                frames = [json.loads(line) for line in proc.stdout]
+                assert "".join(frame["text"] for frame in frames) == "First 🩸 second"
+                assert any(frame.get("progress") == "Thinking…" for frame in frames)
+                assert "private thought" not in str(frames)
                 assert proc.wait(timeout=5) == 0
             signal.alarm(0)
     failed = subprocess.run(settings + ["Codex"], env=dict(env, AUTH_ERROR="1"), capture_output=True, timeout=15)

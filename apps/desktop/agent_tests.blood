@@ -160,3 +160,29 @@ test "tool decisions are scoped to one job and one prompt regardless of executio
     let .Some(done) = s.reply else { assert false; return }
     assert done.permission.is_none() && done.request == std.bytes.of_str("decline-8\n")
 }
+
+test "live tools show validated draft edits before review and journal no source or arguments" {
+    provide { std.sys.Host } {
+        let root = std.r#test.TempDir.with_prefix("bloodnote-steps")?
+        defer root.close_quiet()
+        let s = simulated_agent(root.path())
+        let .Some(job) = s.reply.take() else { assert false; return }
+        let changes: Vec<assistant.Change> = [assistant.Change { action: "insert", id: 5, after_id: 0, kind: "markdown", source: "Hidden notebook text" }]
+        let path = std.path.join(job.edit_dir, "activity.json")
+        std.sys.write_text(std.path.join(job.edit_dir, "changes.json"), std.json.encode(changes))?
+        std.sys.write_text(path, r#"[{"name":"expose sensitive","outcome":"calling"}]"#)?
+        assert assistant.tool_steps(job.edit_dir).is_empty()
+        std.sys.write_text(path, r#"[{"name":"insert_cell","outcome":"calling"},{"name":"insert_cell","outcome":"staged"}]"#)?
+        assert collect_tools(s.book, mut job, false) && !collect_tools(s.book, mut job, true)
+        assert job.preview is .Some(preview) && preview.valid && preview.changes[0].source == "Hidden notebook text"
+        flush_steps(mut s.journal, mut job)
+        flush_steps(mut s.journal, mut job)
+        assert s.journal.lines.len() == 2 && s.journal.lines[1].contains("insert_cell · staged")
+        assert !std.json.encode(s.journal.lines).contains("Hidden")
+        assert s.chat.review.is_none() && s.book.cells.len() == 4 && !s.dirty
+        s.reply = .Some(move job)
+        finish_chat(mut s, "", true)
+        assert s.chat.review.is_some() && s.book.cells.len() == 4
+        assert s.chat.threads[0].turns[0].steps.len() == 2
+    }
+}

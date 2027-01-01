@@ -366,6 +366,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             if index_of_cell(s, id).is_none() { return }
             if s.play.live != 0 && s.play.live != id { end_preview(mut s, mut jobs) }
             s.show_reference = false
+            reset_access(mut s.chat)
             s.chat.drawer = false
             s.play.drawer = id
             return
