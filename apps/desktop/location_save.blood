@@ -1,0 +1,145 @@
+namespace desktop
+
+/// Only notebook data and the names reserved by other tabs cross the pipe.
+/// Keep editor state in the window and reuse the normal conflict and backup path.
+@derive(std.Json)
+priv struct SaveRequest {
+    location: Location
+    book: notebook.Notebook
+    file: str
+    revision: Vec<u8>
+    backup: bool
+    create: bool
+    retitled: bool
+    names: Vec<str>
+}
+
+@derive(std.Json)
+priv struct SaveResult {
+    saved: bool
+    conflict: bool
+    file: str
+    revision: Vec<u8>
+    backup: bool
+    create: bool
+    status: str
+}
+
+priv struct PendingSave {
+    input: Vec<u8>
+    sent: u64 = 0
+    output: std.bytes.Bytes = std.bytes.Bytes.new()
+    started: u64
+    generation: u64
+    title: str
+}
+
+priv fn save_request(s: State, location: Location) -> SaveRequest {
+    let names = s.org.library.files.clone()
+    for tab in s.tabs { names.push(tab.file.clone()) }
+    SaveRequest { location: location.clone(), book: s.book.clone(), file: s.file.clone(), revision: storage.revision_bytes(s.revision),
+        backup: s.backup_needed, create: s.create_needed, retitled: s.retitled, names: move names }
+}
+
+priv fn write_snapshot(move request: SaveRequest) -> SaveResult needs { std.sys.Fs } {
+    let s = State { book: move request.book, folder: request.location.path.clone(), file: move request.file, scratch: "",
+        dirty: true, revision: storage.read_revision(request.revision), backup_needed: request.backup, create_needed: request.create,
+        retitled: request.retitled, places: Locations { local: "." } }
+    s.org.library.files = move request.names
+    s.settings.locations.push(move request.location)
+    let saved = persist(mut s)
+    SaveResult { saved, conflict: s.conflict, file: move s.file, revision: storage.revision_bytes(s.revision), backup: s.backup_needed,
+        create: s.create_needed, status: move s.status }
+}
+
+priv fn save_worker() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let data = std.sys.Stdio.read_all_bytes(268435456) ?? { return 1 }
+    let request = std.json.decode<SaveRequest>(std.text.from_utf8_lossy(data.view_of())) ?? { return 1 }
+    if !request.location.path.starts_with("/") || !request.book.valid() { return 1 }
+    if !request.create && request.revision.len() != 32 { return 1 }
+    let result = write_snapshot(move request)
+    std.sys.Stdio.write_out(std.json.encode(result)) ?? { return 1 }
+    0
+}
+
+priv fn ready_to_save(s: State) -> bool {
+    s.dirty && !s.conflict && !s.places.unavailable && !s.places.readonly &&
+        s.active.is_none() && s.reply.is_none() && !s.deps.open && s.places.saving.is_none() && s.places.pending.is_none()
+}
+
+priv fn begin_autosave(mut s: State, mut writes: Vec<std.sys.IoChild>) needs { std.sys.Process } {
+    if !ready_to_save(s) { return }
+    let i = location_index(s, s.folder) ?? { unavailable(mut s); return }
+    let cmd = std.sys.command(s.painter)
+    cmd.args = ["--save-library"]
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stderr = .Null
+    let child = std.sys.spawn_io(cmd, opts) ?? { unavailable(mut s); return }
+    let request = save_request(s, s.settings.locations[i])
+    let data = std.json.encode(request)
+    s.places.saving = .Some(PendingSave { input: std.bytes.of_str(data), generation: s.generation,
+        title: s.book.title.clone(), started: std.perf.now_ns() })
+    writes.push_linear(move child)
+    s.status = "Saving…"
+    // Subsequent edits set a fresh deadline while this snapshot is in flight.
+    s.deadline = 0
+}
+
+priv fn saved_snapshot(mut s: State, result: SaveResult, title: str) {
+    if result.file != s.file {
+        let old = s.file.clone()
+        renamed(mut s, result.file)
+        for i in 0..s.org.library.files.len() {
+            if s.org.library.files[i] == old { let _ = s.org.library.files.remove(i) ?? { break }; break }
+        }
+    }
+    s.backup_needed = result.backup
+    s.create_needed = result.create
+    s.revision = storage.read_revision(result.revision)
+    s.conflict = result.conflict
+    s.status = result.status.clone()
+    if !result.saved {
+        if !s.conflict { unavailable(mut s) }
+        return
+    }
+    if !s.org.library.files.contains(s.file) {
+        s.org.library.files.push(s.file.clone())
+        s.org.library.files.sort()
+    }
+    if s.book.title == title { s.retitled = false }
+    if s.deadline == 0 { s.dirty = false; s.leaving = false }
+    else { s.status = "Edited" }
+}
+
+priv fn poll_autosave(mut s: State, mut writes: Vec<std.sys.IoChild>) -> bool needs { std.sys.Process } {
+    let child = writes.pop_linear() ?? { return false }
+    let pending = s.places.saving.take() ?? { child.abort(); return false }
+    let failed = false
+    for _ in 0..16 {
+        if pending.sent == pending.input.len() { break }
+        let bytes = pending.input.view_of()
+        match try child.write_some(bytes[pending.sent..bytes.len]) {
+            .Ok(n) => pending.sent += n
+            .Err(e) => { failed = e.kind != .WouldBlock; break }
+        }
+        if pending.sent == pending.input.len() { child.close_stdin() }
+    }
+    let eof = (child.read_stdout_within(mut pending.output, 0) ?? 1) == 0
+    if failed || std.perf.now_ns() - pending.started > 30000000000 || pending.output.len() > 65536 {
+        child.abort()
+    } else if eof && (child.try_wait() ?? .None).is_some() {
+        let status = child.wait() ?? .Unknown
+        let text = std.text.from_utf8_lossy(pending.output.view_of())
+        if pending.generation != s.generation { return true }
+        if status is .Code(0) && (try std.json.decode<SaveResult>(text)) is .Ok(result) {
+            saved_snapshot(mut s, result, pending.title)
+            return true
+        }
+    } else {
+        writes.push_linear(move child)
+        s.places.saving = .Some(move pending)
+        return false
+    }
+    unavailable(mut s)
+    true
+}

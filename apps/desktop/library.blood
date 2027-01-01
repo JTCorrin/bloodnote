@@ -23,6 +23,7 @@ priv fn open_organizer(mut s: State, action: LibraryAction, mut cmds: ui.Cmds<Ms
 }
 
 priv fn add_space(mut s: State) needs { std.sys.Fs } {
+    if !accessible(mut s, true) { return }
     let name = s.org.draft.trim().clone()
     if !storage.valid_name(name) {
         s.status = "Choose a workspace name without path separators or a leading dot."
@@ -46,6 +47,7 @@ priv fn add_space(mut s: State) needs { std.sys.Fs } {
 }
 
 priv fn change_path(mut s: State, file: str, space: str, name: str) needs { std.sys.Fs } {
+    if !accessible(mut s, true) { return }
     let dest = storage.relative(space, name)
     if file == dest { s.org.panel = .None; return }
     if !space.is_empty() && space != storage.LEARN && !s.org.library.spaces.contains(space) { return }

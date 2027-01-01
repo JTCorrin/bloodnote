@@ -1,0 +1,389 @@
+namespace desktop
+
+/// The canonical path is the stable settings key. A path alone is insufficient
+/// for writes: unmounting a share can expose a perfectly writable directory.
+@derive(std.Json)
+priv struct Location {
+    name: str
+    path: str
+    identity: str
+    last: str = ""
+}
+
+priv enum LocationAction {
+    Menu, Manage, Browse, Label { value: str }, Path { value: str }, Add, Edit { path: str },
+    Rename, Cancel, Forget { path: str }, Switch { path: str }, Retry, Rescue
+}
+
+priv struct Locations {
+    local: str = ""
+    menu: bool = false
+    label: str = ""
+    path: str = ""
+    editing: str = ""
+    error: str = ""
+    unavailable: bool = false
+    readonly: bool = false
+    retry: str = ""
+    pending: Option<ScanRequest> = .None
+    saving: Option<PendingSave> = .None
+    after_save: Option<Msg> = .None
+    bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+priv struct ScanRequest {
+    path: str
+    adding: str = ""
+    started: u64
+    generation: u64
+    startup: bool = false
+    browsing: bool = false
+}
+
+@derive(std.Json)
+priv struct Listing {
+    path: str
+    identity: str
+    readonly: bool
+    library: storage.Library
+}
+
+priv fn location_index(s: State, path: str) -> Option<u64> {
+    for i in 0..s.settings.locations.len() {
+        if s.settings.locations[i].path == path { return .Some(i) }
+    }
+    .None
+}
+
+priv fn additional(s: State) -> bool {
+    !s.places.local.is_empty() && s.folder != s.places.local
+}
+
+priv fn location_name(s: State) -> str {
+    if location_index(s, s.folder) is .Some(i) { return s.settings.locations[i].name.clone() }
+    "On this computer"
+}
+
+priv fn identity(path: str) -> str needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) ?? { return "" }
+    if st.kind != .Dir || st.inode == 0 { return "" }
+    "${st.dev}/${st.inode}"
+}
+
+priv fn unavailable(mut s: State) {
+    s.places.unavailable = true
+    s.deadline = 0
+    s.status = "Location unavailable. Edits kept open."
+}
+
+/// No implicit mkdir or fallback to another folder for an added location.
+priv fn accessible(mut s: State, writing: bool) -> bool needs { std.sys.Fs } {
+    if !additional(s) { return true }
+    if s.places.unavailable { s.status = "Location unavailable. Retry or save a local copy."; return false }
+    if writing && s.places.readonly { s.status = "Location is read-only."; return false }
+    let i = location_index(s, s.folder) ?? { unavailable(mut s); return false }
+    let id = identity(s.folder)
+    if id.is_empty() || id != s.settings.locations[i].identity { unavailable(mut s); return false }
+    true
+}
+
+priv fn inspect_location(path: str) -> Option<Listing> needs { std.sys.Fs, std.sys.Process } {
+    if !path.starts_with("/") { return .None }
+    let root = std.sys.Fs.resolve(path) ?? { return .None }
+    let id = identity(root)
+    if id.is_empty() { return .None }
+    let library = storage.scan_checked(root) ?? { return .None }
+    if identity(root) != id { return .None }
+    let cmd = std.sys.command("/bin/test")
+    cmd.args = ["-w", root.clone()]
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true }) ?? { return .None }
+    let readonly = !((child.wait() ?? .Unknown) is .Code(0))
+    .Some(Listing { path: move root, identity: move id, readonly, library: move library })
+}
+
+/// Only the child waits for a sleeping NAS. The parent can cancel the scan
+/// without changing tabs or trusting a partial directory listing.
+priv fn scan_worker(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    let listing = inspect_location(path) ?? { return 1 }
+    std.sys.Stdio.write_out(std.json.encode(listing)) ?? { return 1 }
+    0
+}
+
+priv fn scan_error(mut s: State, req: ScanRequest, message: str) {
+    s.places.error = message.clone()
+    s.status = message.clone()
+    if req.startup { s.places.retry = req.path.clone() }
+    if req.path == s.folder && additional(s) { unavailable(mut s) }
+}
+
+/// Use a native chooser when installed. The path field also works on minimal desktops.
+priv fn browse_folder(mut s: State, mut scans: Vec<std.sys.IoChild>) needs { std.sys.Process, std.sys.Fs } {
+    let cmd = std.sys.command("/usr/bin/osascript")
+    if std.os.macos() {
+        cmd.args = ["-e", "POSIX path of (choose folder with prompt \"Choose a notebook folder\")"]
+    } else if std.sys.Fs.exists("/usr/bin/zenity") ?? false {
+        cmd = std.sys.command("/usr/bin/zenity")
+        cmd.args = ["--file-selection", "--directory", "--title=Choose a notebook folder"]
+    } else if std.sys.Fs.exists("/usr/bin/kdialog") ?? false {
+        cmd = std.sys.command("/usr/bin/kdialog")
+        cmd.args = ["--getexistingdirectory"]
+    } else {
+        s.places.error = "No folder picker found. Paste the full folder path instead."
+        return
+    }
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(cmd, opts) ?? { s.places.error = "Paste the full folder path here."; return }
+    scans.push_linear(move child)
+    s.places.pending = .Some(ScanRequest { path: "", started: std.perf.now_ns(), generation: s.generation, browsing: true })
+    s.places.bytes = std.bytes.Bytes.new()
+}
+
+priv fn start_scan(mut s: State, mut scans: Vec<std.sys.IoChild>, path: str, adding: str, startup: bool)
+    needs { std.sys.Process } {
+    if s.places.pending.is_some() { return }
+    let req = ScanRequest { path: path.clone(), adding: adding.clone(), started: std.perf.now_ns(), generation: s.generation, startup }
+    let cmd = std.sys.command(s.painter)
+    cmd.args = ["--scan-library", path.clone()]
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(cmd, opts) ?? { scan_error(mut s, req, "Could not check the folder."); return }
+    scans.push_linear(move child)
+    s.places.pending = .Some(move req)
+    s.places.bytes = std.bytes.Bytes.new()
+    s.places.error = ""
+    s.status = "Checking location…"
+}
+
+priv fn remember_file(mut s: State) {
+    if s.create_needed { return }
+    if location_index(s, s.folder) is .Some(i) { s.settings.locations[i].last = s.file.clone() }
+    else { s.settings.local_last = s.file.clone() }
+}
+
+priv fn change_location(mut s: State, move listing: Listing, last: str, mut jobs: Vec<compiler.Job>)
+    needs { std.sys.Fs, std.sys.Process } {
+    if s.active.is_some() || s.confirm.is_some() || s.reply.is_some() || s.deps.open {
+        s.status = "Finish the current task before switching locations."
+        return
+    }
+    if s.dirty && !save(mut s) { return }
+    remember_file(mut s)
+    end_preview(mut s, mut jobs)
+    s.tabs.clear()
+    s.org = Organizer { library: move listing.library }
+    s.folder = move listing.path
+    s.settings.selected_folder = if additional(s) { s.folder.clone() } else { "" }
+    s.places.readonly = listing.readonly
+    s.places.unavailable = false
+    s.places.retry = ""
+    s.places.menu = false
+    s.panel = .None
+    s.reveal = .None
+    s.finding = false
+    s.find_text = ""
+    s.show_reference = false
+    s.leaving = false
+    s.file = ""
+    let starter = notebook.starter()
+    let file = draft_name(s, starter.title)
+    activate(mut s, 0, Tab { book: move starter, file: move file, trusted: true, create_needed: true }, true)
+    if !last.is_empty() && s.org.library.files.contains(last) {
+        if (storage.read_newer(std.path.join(s.folder, last), .None) ?? .None) is .Some(snap) {
+            activate(mut s, 0, Tab { book: move snap.book, file: last.clone(), revision: .Some(snap.revision), backup_needed: true }, true)
+        } else { s.status = "Could not reopen the previous notebook." }
+    }
+    keep_settings(mut s)
+}
+
+priv fn finish_scan(mut s: State, req: ScanRequest, move listing: Listing, mut jobs: Vec<compiler.Job>)
+    needs { std.sys.Fs, std.sys.Process } {
+    if !req.adding.is_empty() {
+        if listing.path == s.places.local || listing.identity == identity(s.places.local) {
+            scan_error(mut s, req, "This is the original library.")
+            return
+        }
+        for item in s.settings.locations {
+            if item.path == listing.path || item.identity == listing.identity {
+                scan_error(mut s, req, "That folder is already listed.")
+                return
+            }
+        }
+        s.settings.locations.push(Location { name: req.adding.clone(), path: move listing.path, identity: move listing.identity })
+        s.places.label = ""
+        s.places.path = ""
+        s.status = "Location added"
+        keep_settings(mut s)
+        return
+    }
+    if req.generation != s.generation || (req.startup && (s.dirty || !s.create_needed)) { s.status = "Switch cancelled"; return }
+    if req.path == s.places.local {
+        let last = s.settings.local_last.clone()
+        listing.path = req.path.clone()
+        listing.readonly = false
+        change_location(mut s, move listing, last, mut jobs)
+        return
+    }
+    let i = location_index(s, req.path) ?? { return }
+    if listing.identity != s.settings.locations[i].identity || listing.path != req.path {
+        scan_error(mut s, req, "Folder identity changed. Check the mount before reconnecting.")
+        return
+    }
+    if s.folder == req.path {
+        s.places.unavailable = false
+        s.places.readonly = listing.readonly
+        s.status = "Library refreshed"
+        apply_listing(mut s, move listing.library)
+        refresh_book(mut s, false, false)
+        if s.dirty && !s.conflict && !s.places.readonly { let _ = save(mut s) }
+        return
+    }
+    let last = s.settings.locations[i].last.clone()
+    change_location(mut s, move listing, last, mut jobs)
+}
+
+priv fn poll_scan(mut s: State, mut scans: Vec<std.sys.IoChild>, mut jobs: Vec<compiler.Job>) -> bool
+    needs { std.sys.Process, std.sys.Fs } {
+    let child = scans.pop_linear() ?? { return false }
+    let req = s.places.pending.take() ?? { child.abort(); return false }
+    let eof = for _ in 0..8 {
+        let n = child.read_stdout_within(mut s.places.bytes, 0) ?? { break false }
+        if n == 0 { break true }
+    } else { false }
+    if (!req.browsing && std.perf.now_ns() - req.started > 15000000000) || s.places.bytes.len() > 16777216 {
+        child.abort()
+    } else if eof && (child.try_wait() ?? .None).is_some() {
+        let status = child.wait() ?? .Unknown
+        let data = std.text.from_utf8_lossy(s.places.bytes.view_of())
+        s.places.bytes = std.bytes.Bytes.new()
+        if req.browsing {
+            if status is .Code(0) && data.starts_with("/") { s.places.path = data.trim_end().clone() }
+            return true
+        }
+        if status is .Code(0) && (try std.json.decode<Listing>(data)) is .Ok(listing) {
+            finish_scan(mut s, req, move listing, mut jobs)
+            return true
+        }
+    } else {
+        scans.push_linear(move child)
+        s.places.pending = .Some(move req)
+        return false
+    }
+    scan_error(mut s, req, "Cannot read the folder. Check the mount and permissions.")
+    true
+}
+
+/// Do not touch the share, even for a directory listing. Keep the editor and
+/// its undo stack attached to the new local file only after a successful save.
+priv fn rescue(mut s: State, mut jobs: Vec<compiler.Job>) needs { std.sys.Fs, std.sys.Process } {
+    if !additional(s) || s.active.is_some() || s.reply.is_some() || s.confirm.is_some() { return }
+    let base = storage.title_name("${storage.stem(s.file)} (local)")
+    let number: u64 = 0
+    loop {
+        number += 1
+        let file = "${storage.numbered(base, number)}.bnotes"
+        let path = std.path.join(s.places.local, file)
+        if std.sys.Fs.exists("$path.bak") ?? { s.status = "Cannot check local backups."; return } { continue }
+        let stamp = storage.create_version(path, s.book) ?? { s.status = "Local save failed. Edits kept open."; return }
+        if stamp.is_none() { continue }
+        remember_file(mut s)
+        end_preview(mut s, mut jobs)
+        s.folder = s.places.local.clone()
+        s.places = Locations { local: s.folder.clone() }
+        s.settings.selected_folder = ""
+        s.org = Organizer { library: storage.scan(s.folder) }
+        s.tabs.clear()
+        s.current = 0
+        s.file = move file
+        s.revision = stamp
+        s.backup_needed = false
+        s.create_needed = false
+        s.retitled = false
+        s.conflict = false
+        s.dirty = false
+        s.deadline = 0
+        s.leaving = false
+        s.generation += 1
+        s.status = "Saved on this computer"
+        remember_file(mut s)
+        keep_settings(mut s)
+        return
+    }
+}
+
+priv fn clear_location_fields(mut p: Locations) {
+    p.path = ""
+    p.label = ""
+    p.editing = ""
+    p.error = ""
+}
+
+priv fn location_action(mut s: State, action: LocationAction, mut scans: Vec<std.sys.IoChild>, mut jobs: Vec<compiler.Job>)
+    needs { std.sys.Process, std.sys.Fs } {
+    if action is .Menu { s.places.menu = !s.places.menu; return }
+    s.places.menu = false
+    if action is .Manage {
+        clear_location_fields(mut s.places)
+        s.panel = .Some(.Locations)
+        return
+    }
+    if action is .Cancel {
+        if (try scans.pop_linear()) is .Ok(child) { child.abort() }
+        s.places.pending = .None
+        clear_location_fields(mut s.places)
+        s.status = "Ready"
+        return
+    }
+    if s.places.pending.is_some() { return }
+    s.places.error = ""
+    if action is .Browse { browse_folder(mut s, mut scans); return }
+    if action is .Edit(path) && location_index(s, path) is .Some(i) {
+        s.places.editing = path.clone()
+        s.places.label = s.settings.locations[i].name.clone()
+        return
+    }
+    if action is .Forget(path) && path != s.folder && location_index(s, path) is .Some(i) {
+        let _ = s.settings.locations.remove(i) ?? { return }
+        if s.settings.selected_folder == path { s.settings.selected_folder = "" }
+        if s.places.retry == path { s.places.retry = "" }
+        clear_location_fields(mut s.places)
+        keep_settings(mut s)
+        return
+    }
+    if action is .Add | .Rename {
+        let name = s.places.label.trim().clone()
+        if !storage.valid_name(name) || name.len() > 32 {
+            s.places.error = "Enter a short location name without path separators."
+            return
+        }
+        let lower = std.text.lower(name)
+        for loc in s.settings.locations {
+            if loc.path != s.places.editing && std.text.lower(loc.name) == lower {
+                s.places.error = "That name is already in use."
+                return
+            }
+        }
+        if lower == "on this computer" { s.places.error = "That name is already in use."; return }
+        if action is .Rename {
+            let i = location_index(s, s.places.editing) ?? { return }
+            s.settings.locations[i].name = move name
+            clear_location_fields(mut s.places)
+            keep_settings(mut s)
+            return
+        }
+        let path = s.places.path.trim().clone()
+        if !path.starts_with("/") { s.places.error = "Enter the full path of a mounted folder, starting with /."; return }
+        start_scan(mut s, mut scans, path, name, false)
+        return
+    }
+    if s.active.is_some() || s.confirm.is_some() || s.reply.is_some() || s.deps.open {
+        s.status = "Finish the current task before switching locations."
+        return
+    }
+    if action is .Rescue { rescue(mut s, mut jobs); return }
+    let path = if action is .Switch(target) { target.clone() }
+        else if action is .Retry && !s.places.retry.is_empty() { s.places.retry.clone() }
+        else { s.folder.clone() }
+    if path != s.places.local && location_index(s, path).is_none() { return }
+    if path == s.folder && !(action is .Retry) { return }
+    s.panel = .None
+    start_scan(mut s, mut scans, path, "", false)
+}

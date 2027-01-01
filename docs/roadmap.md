@@ -15,6 +15,18 @@ The UI and compiler run on the same machine. The notebook and execution packages
 | 7 · UI playground | Counter lesson, previews that respond on the page and in a resizable drawer | Check keyboard focus and scaling on physical Apple Silicon and Wayland desktops |
 | 8 · Media output | SVG drawings, PNG, JPEG, GIF and WebP pictures, and WAV playback | Listen to a sound on macOS and on PipeWire |
 
+## Library locations · v1 release checks
+
+The [location switcher](../README.md#local-and-network-locations) supports folders on
+local disks and mounted shares. Before release, test real shares on macOS and Linux.
+
+- Add two libraries with identical filenames. Switch both ways and restart. Check the
+  active location, last file, relative links, run approvals, backups, exports and moves.
+- Try a slow folder and a read-only share. Disconnect during autosave and recover a local
+  copy. Verify that no writes appear in the directory underneath the mount.
+- Reconnect after another editor changes the file. Verify that saving pauses for a
+  conflict. Launch offline and check that the original library and Retry remain usable.
+
 ## Notebook dependencies
 
 - **8.1 · Manifest editor** supports a single declaration, a list, a full manifest or a file path.

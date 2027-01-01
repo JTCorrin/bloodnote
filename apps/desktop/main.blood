@@ -1,6 +1,7 @@
 namespace desktop
 
 priv enum Msg {
+    Location { action: LocationAction },
     Chat { action: ChatAction },
     Upgrade { action: UpdateAction },
     Packages { action: PackageAction },
@@ -28,6 +29,7 @@ priv enum Msg {
 priv struct State {
     book: notebook.Notebook
     folder: str
+    places: Locations = Locations {}
     file: str
     scratch: str
     tabs: Vec<Tab> = []
@@ -104,8 +106,10 @@ priv struct State {
 priv const RETRY_NS: u64 = 5000000000
 
 priv fn save(mut s: State) -> bool needs { std.sys.Fs } {
+    if s.places.saving.is_some() { s.deadline = std.perf.now_ns(); return false }
     if !persist(mut s) {
-        s.deadline = if s.conflict { 0 } else { std.perf.now_ns() + RETRY_NS }
+        if additional(s) && !s.conflict && !s.places.readonly { unavailable(mut s) }
+        s.deadline = if s.conflict || additional(s) { 0 } else { std.perf.now_ns() + RETRY_NS }
         return false
     }
     s.deadline = 0
@@ -139,10 +143,13 @@ priv fn create(mut s: State) -> bool needs { std.sys.Fs } {
 }
 
 priv fn persist(mut s: State) -> bool needs { std.sys.Fs } {
-    // The folder may have been moved or deleted while the notebook was open.
-    std.sys.Fs.make_dir_all(std.path.parent(std.path.join(s.folder, s.file)) ?? s.folder.clone()) ?? {
-        s.status = "Save failed. Check folder permissions."
-        return false
+    // Only the original library may automatically recreate a missing directory.
+    if !additional(s) {
+        let parent = std.path.parent(std.path.join(s.folder, s.file)) ?? s.folder.clone()
+        std.sys.Fs.make_dir_all(parent) ?? {
+            s.status = "Save failed. Check folder permissions."
+            return false
+        }
     }
     if !safe_to_save(mut s) { return false }
     follow_title(mut s)
@@ -176,7 +183,7 @@ priv fn fresh(folder: str, scratch: str) -> State needs { std.sys.Fs } {
     let lessons: Vec<str> = []
     for i in 0..notebook.LESSONS { lessons.push(notebook.lesson(i).title.clone()) }
     let s = State {
-        book: notebook.starter(), folder: folder.clone(), scratch: scratch.clone(),
+        book: notebook.starter(), folder: folder.clone(), places: Locations { local: folder.clone() }, scratch: scratch.clone(),
         file: "", org: Organizer { library: move library }, lessons: move lessons, trusted: true,
         create_needed: true,
     }
@@ -359,6 +366,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         }
     }
     match move msg {
+        .Location(_) => return
         .Packages(action) => { package_action(mut s, move action, mut jobs); return }
         .Tick | .Copy { .. } | .ToggleLessons | .Quit | .Discard | .StayOpen => return
         .Chat(_) | .Upgrade(_) | .Organize(_) | .DragFile { .. } | .ClosePreview | .StopPreview | .Play(_) | .StopSound => return
@@ -390,7 +398,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         }
         .FileMenu(menu) => { s.org.menu = .Some(move menu); return }
         .AskDelete(file) => { s.org.menu = .None; s.org.doomed = .Some(move file); return }
-        .KeepFile => { s.org.menu = .None; s.org.doomed = .None; s.panel = .None; return }
+        .KeepFile => { s.org.menu = .None; s.org.doomed = .None; s.panel = .None; s.places.menu = false; return }
         .DeleteFile => { delete_file(mut s, mut jobs); return }
         .Draft(name) => { s.org.draft = move name; return }
         .ApplyName => { apply_name(mut s); return }
@@ -405,6 +413,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             return
         }
         .Export => {
+            if !accessible(mut s, true) { return }
             let name = storage.export_markdown(s.folder, s.file, s.book) ?? {
                 s.status = "Could not export Markdown. Check folder permissions."
                 return
@@ -547,12 +556,23 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Cl
     defer transfers.drain_with { move child => std.sys.IoChild.abort(move child) }
     let player = Vec.new_linear<std.sys.IoChild>()
     defer player.drain_with { move child => std.sys.IoChild.abort(move child) }
+    let writes = Vec.new_linear<std.sys.IoChild>()
+    defer writes.drain_with { move child => child.abort() }
+    let scans = Vec.new_linear<std.sys.IoChild>()
+    defer scans.drain_with { move child => child.abort() }
     let held = Vec.new_linear<std.os.Fd>()
     defer held.drain_with { move fd => let _ = try std.sys.Fs.close(move fd) }
     let s = fresh(folder, dir.path())
     s.painter = std.sys.Process.self_path() ?? ""
     s.settings_path = settings_file(home)
     s.settings = load_settings(s.settings_path)
+    let selected = s.settings.selected_folder.clone()
+    if location_index(s, selected).is_some() { start_scan(mut s, mut scans, selected, "", true) }
+    else if !s.settings.locations.is_empty() && s.org.library.files.contains(s.settings.local_last) {
+        let last = s.settings.local_last.clone()
+        open_path(mut s, last)
+        if !s.create_needed { s.tabs.clear(); s.current = 0 }
+    }
     let logs = log_folder(home)
     let wall = std.sys.Clock.wall()
     let zone = std.sys.Clock.zone_offset(wall) ?? 0
@@ -564,7 +584,7 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Cl
     defer runner.close()
     let first = true
     loop {
-        let brisk = !answers.is_empty() || !transfers.is_empty() || !s.deps.resolving.is_empty() || s.active.is_some() || s.play.waiting || !probes.is_empty() || !s.types.queue.is_empty()
+        let brisk = !writes.is_empty() || !scans.is_empty() || !answers.is_empty() || !transfers.is_empty() || !s.deps.resolving.is_empty() || s.active.is_some() || s.play.waiting || !probes.is_empty() || !s.types.queue.is_empty()
         let wait: u64 = if brisk { 22 } else { 200 }
         runner.set_idle_wait_ms(wait)
         at = step(s.journal, held, "drawing the window or waiting for input")
@@ -581,9 +601,22 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Cl
             let name = describe(msg)
             if name.is_empty() { name = "handling input" } else { note(mut s.journal, name) }
             at = step(s.journal, held, name)
+            if additional(s) && ready_to_save(s) && (msg is .Quit | .Location(.Switch(_)) | .New | .Learn(_) | .Tab(_) |
+                .Open(_) | .FollowLink(_) | .Save) {
+                begin_autosave(mut s, mut writes)
+                if msg is .Save && s.places.saving.is_some() { continue }
+            }
+            if s.places.saving.is_some() && (msg is .Quit | .Location(_) | .Tab(_) | .CloseTab(_) | .DeleteFile |
+                .ApplyName | .MoveTo(_) | .DragFile { .. } | .Open(_) | .Save | .Refresh | .New | .Learn(_) | .FollowLink(_) |
+                .Run(_) | .All | .Packages(_) | .Export | .Chat(_) | .Upgrade(_)) {
+                if msg is .Quit || s.places.after_save.is_none() { s.places.after_save = .Some(move msg) }
+                continue
+            }
             if msg is .Quit { quit = true; continue }
             if msg is .Discard { s.dirty = false; quit = true; continue }
             if s.generation != generation { continue }
+            if msg is .Location(action) { location_action(mut s, action, mut scans, mut jobs); continue }
+            if msg is .Refresh && additional(s) { location_action(mut s, .Retry, mut scans, mut jobs); continue }
             if msg is .DragFile { file, event } {
                 drag_file(mut s, mut runner, file, event)
                 continue
@@ -598,6 +631,11 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Cl
             update(mut s, move msg, mut jobs)
             slow(mut s.journal, name, at, SLOW_MS)
         }
+        if poll_autosave(mut s, mut writes) {
+            if s.places.after_save.take() is .Some(next) { s.messages.push(move next) }
+            changed = true
+        }
+        if poll_scan(mut s, mut scans, mut jobs) { changed = true }
         if poll_chat(mut s, mut answers) { changed = true }
         if poll_agent(mut s, mut automated) { changed = true }
         if poll_upgrade(mut s.updater, mut transfers) { changed = true }
@@ -612,9 +650,10 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Cl
             if s.active.is_none() || s.tick == 0 { changed = true }
         } else if poll_preview(mut s, mut jobs) { changed = true }
         slow(mut s.journal, "reading results", at, SLOW_MS)
-        if s.dirty && !s.conflict && s.deadline != 0 && std.perf.now_ns() >= s.deadline {
+        if !quit && s.dirty && !s.conflict && s.deadline != 0 && std.perf.now_ns() >= s.deadline && (!additional(s) || ready_to_save(s)) {
             at = step(s.journal, held, "saving")
-            if !save(mut s) { note(mut s.journal, "Saving failed") }
+            if additional(s) { begin_autosave(mut s, mut writes) }
+            else if !save(mut s) { note(mut s.journal, "Saving failed") }
             changed = true
             slow(mut s.journal, "saving", at, SLOW_MS)
         }
@@ -628,6 +667,7 @@ priv fn run() -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Cl
         slow(mut s.journal, "measuring the page and loading pictures", at, SLOW_MS)
     }
     if s.dirty { let _ = save(mut s) }
+    if !s.settings.locations.is_empty() { remember_file(mut s); keep_settings(mut s) }
     if runner.open_error_count() > 0 { note(mut s.journal, "The window failed to open") }
     note(mut s.journal, "Bloodnote closed")
     let _ = step(s.journal, held, CLOSED)
@@ -654,6 +694,8 @@ priv fn receive(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         if msg is .Packages(_) | .KeepFile | .Cancel | .Quit { s.messages.push(move msg) }
         return
     }
+    if msg is .Location(.Label(name)) { s.places.label = name.clone(); return }
+    if msg is .Location(.Path(path)) { s.places.path = path.clone(); return }
     if msg is .Organize(action) {
         if s.active.is_none() && s.confirm.is_none() { open_organizer(mut s, action, mut cmds) } else { s.status = waiting(s) }
         return
@@ -727,7 +769,9 @@ pub fn main() -> u8 {
         if args.contains("--version") {
             std.sys.Stdio.write_out("${updates.CURRENT}\n") ?? { return 1 }
             0
-        } else if args.contains("--draw-svg") { draw_file(args[args.len() - 1]) }
+        } else if args.len() == 2 && args[0] == "--scan-library" { scan_worker(args[1]) }
+        else if args.len() == 1 && args[0] == "--save-library" { save_worker() }
+        else if args.contains("--draw-svg") { draw_file(args[args.len() - 1]) }
         else if args.len() >= 2 && args[args.len()-2] == "--notebook-mcp" { assistant.notebook_tools(args[args.len()-1], false) }
         else if args.len() >= 2 && args[args.len()-2] == "--notebook-agent" { assistant.notebook_tools(args[args.len()-1], true) }
         else if args.contains("--assistant") || args.contains("--assistant-settings") {

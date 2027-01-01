@@ -3,9 +3,21 @@ namespace desktop
 /// Do this before following a changed title. A rename would otherwise move
 /// another editor's version before we noticed the conflict.
 priv fn safe_to_save(mut s: State) -> bool needs { std.sys.Fs } {
-    if s.conflict { return false }
+    if s.conflict || !accessible(mut s, true) { return false }
+    if additional(s) && !storage.valid_target(s.folder, s.file) {
+        unavailable(mut s)
+        return false
+    }
     let .Some(stamp) = s.revision else { return true }
     let path = std.path.join(s.folder, s.file)
+    if additional(s) {
+        let exists = std.sys.Fs.exists(path) ?? { unavailable(mut s); return false }
+        if !exists {
+            s.conflict = true
+            s.status = "File missing. Save paused."
+            return false
+        }
+    }
     let changed = storage.changed(path, stamp) ?? {
         s.status = "Cannot check the file. Changes remain unsaved."
         return false
@@ -19,6 +31,7 @@ priv fn safe_to_save(mut s: State) -> bool needs { std.sys.Fs } {
 /// Reuse the normal tab activation path so new code never inherits execution
 /// trust, package approval, undo buffers or running previews from the old copy.
 priv fn refresh_book(mut s: State, manual: bool, discard: bool) needs { std.sys.Fs } {
+    if !accessible(mut s, false) { return }
     if manual { refresh_library(mut s) }
     if s.create_needed {
         if manual { s.status = "Library refreshed. This is a new notebook." }
@@ -56,7 +69,7 @@ priv fn refresh_book(mut s: State, manual: bool, discard: bool) needs { std.sys.
 /// Keep both files in the same workspace. Claim a fresh name before changing
 /// the tab identity, so a failed copy never discards edits or touches the original.
 priv fn save_local_copy(mut s: State) needs { std.sys.Fs } {
-    if !s.conflict || !s.dirty { return }
+    if !s.conflict || !s.dirty || !accessible(mut s, true) { return }
     let base = storage.title_name("${storage.stem(s.file)} (local)")
     let space = storage.workspace(s.file)
     let number: u64 = 0

@@ -3,6 +3,7 @@ namespace storage
 pub const LEARN: str = "Learn Blood"
 
 /// Relative paths are either a notebook name or one workspace plus a name.
+@derive(std.Json)
 pub struct Library {
     pub files: Vec<str> = []
     pub spaces: Vec<str> = []
@@ -99,14 +100,24 @@ test "a title becomes a safe filename and only names Bloodnote chose follow it" 
 }
 
 pub fn scan(folder: str) -> Library needs { std.sys.Fs } {
+    list_library(folder, false) ?? Library {}
+}
+
+/// Mounted libraries must distinguish an inaccessible folder from an empty one.
+pub fn scan_checked(folder: str) -> Library needs { std.sys.Fs } fails { std.sys.IoError } {
+    list_library(folder, true)?
+}
+
+priv fn list_library(folder: str, strict: bool) -> Library needs { std.sys.Fs } fails { std.sys.IoError } {
     let library = Library {}
-    let entries = std.sys.Fs.list(folder) ?? []
+    let entries = std.sys.Fs.list(folder)?
     for e in entries {
         if e.kind == .File && e.name.ends_with(".bnotes") {
             library.files.push(e.name.clone())
         } else if e.kind == .Dir && valid_name(e.name) {
             if e.name != LEARN { library.spaces.push(e.name.clone()) }
-            let children = std.sys.Fs.list(std.path.join(folder, e.name)) ?? []
+            let dir = std.path.join(folder, e.name)
+            let children = if strict { std.sys.Fs.list(dir)? } else { std.sys.Fs.list(dir) ?? [] }
             for child in children {
                 if child.kind == .File && child.name.ends_with(".bnotes") {
                     library.files.push(relative(e.name, child.name))
@@ -147,6 +158,15 @@ priv fn checked(folder: str, file: str) -> str needs { std.sys.Fs } fails { std.
         if std.sys.Fs.stat(parent)?.kind != .Dir { fail std.sys.io(.Invalid, parent) }
     }
     std.path.join(folder, file)
+}
+
+/// Check a relative notebook path just before a worker writes it. A workspace
+/// replaced with a link after the scan must never redirect a save.
+pub fn valid_target(folder: str, file: str) -> bool needs { std.sys.Fs } {
+    let path = checked(folder, file) ?? { return false }
+    if !(std.sys.Fs.exists(path) ?? true) { return true }
+    let st = std.sys.Fs.stat(path) ?? { return false }
+    st.kind == .File
 }
 
 pub fn move_notebook(folder: str, file: str, target: str) needs { std.sys.Fs } fails { std.sys.IoError } {
