@@ -100,6 +100,14 @@ ordinary text beside a link to edit the Markdown. Code samples and raw output st
 Bloodnote checks notebook links against your library and leaves other file types and
 unsupported URL schemes inactive.
 
+## Record a walkthrough
+
+[Director mode](docs/director.md) lets a local MCP client drive a separate Bloodnote
+window. Record the window with your screen recorder, save the actions as JSON and
+replay them for another take. Start with `bloodnote --director` in your MCP client.
+The session uses a temporary library. Running code requires `--allow-runs` and
+executes with your account’s permissions.
+
 ## Ask the assistant
 
 Select **+ Assistant** below a code or Markdown cell to ask about that cell.

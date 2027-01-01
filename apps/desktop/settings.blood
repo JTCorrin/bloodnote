@@ -54,6 +54,8 @@ priv fn sheet(key: str, title: str, width: f32, mut v: ui.View<Msg>, body: |mut 
                         v.space()
                         if key == "settings" {
                             action(mut v, "locations", "Locations", .Location(.Manage))
+                        }
+                        if key == "settings" || key == "director-settings" {
                             action(mut v, "assistant", "Assistant", .Chat(.Setup(0)))
                         }
                         action(mut v, "close", "Close", .KeepFile)
@@ -82,7 +84,7 @@ priv fn setting_switch(mut v: ui.View<Msg>, key: str, on: bool, title: str, deta
 }
 
 priv fn settings_panel(s: State, mut v: ui.View<Msg>) {
-    sheet("settings", "Settings", 480.0, mut v) { mut v =>
+    sheet(if s.director_pointer.is_some() { "director-settings" } else { "settings" }, "Settings", 480.0, mut v) { mut v =>
         setting_switch(mut v, "types", s.settings.hints, "Show inferred types",
             "Adds the type Blood worked out, in grey, after names without one. It is never part of your code.") { next => .SetHints(next) }
         setting_switch(mut v, "runs", s.settings.allow_all_runs, "Allow All",

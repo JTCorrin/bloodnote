@@ -1,0 +1,15 @@
+[
+  {"action":"pause","ms":1200},
+  {"action":"click","target":"new"},
+  {"action":"type_title","text":"Double a number"},
+  {"action":"type_code","id":1,"text":"pub fn double(x: u64) -> u64 {\n    x * 2\n}","ms":69},
+  {"action":"pause","ms":800},
+  {"action":"click","target":"code"},
+  {"action":"type_code","id":2,"text":"double(21)"},
+  {"action":"run_cell","id":2},
+  {"action":"pause","ms":1600},
+  {"action":"click","target":"code"},
+  {"action":"type_code","id":3,"text":"test \"double a number\" {\n    assert double(21) == 42\n}","ms":58},
+  {"action":"run_cell","id":3},
+  {"action":"pause","ms":2300}
+]

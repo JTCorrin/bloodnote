@@ -1,0 +1,360 @@
+namespace desktop
+
+/// The same bounded vocabulary drives live calls and editable JSON takes.
+/// No screen coordinates, key combinations, paths or permission buttons.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Cue {
+    action: str = ""
+    target: str = ""
+    id: u64 = 0
+    text: str = ""
+    find: str = ""
+    ms: u64 = 0
+}
+
+priv fn cue_error(c: Cue, allow: bool) -> str {
+    if !allow && (c.action == "run_cell" || c.action == "run_all") { return "Running code requires --director --allow-runs." }
+    match c.action {
+        "observe" | "run_all" => ()
+        "open_lesson" | "run_cell" | "scroll_to" => { if c.id == 0 { return "Supply a positive id." } }
+        "pause" => { if c.ms == 0 || c.ms > 30000 { return "Pause must be 1 to 30000 ms." } }
+        "type_title" | "type_code" => {
+            if c.action == "type_title" {
+                if c.text.trim().is_empty() || c.text.len() > 120 || c.text.contains("\n") || c.text.contains("\r") || c.text.contains("\t") {
+                    return "Supply a single-line title up to 120 bytes."
+                }
+            } else if c.id == 0 || c.text.is_empty() || c.text.len() > 4096 || c.find.len() > 4096 { return "Supply an id and 1 to 4096 bytes of text." }
+            if c.ms != 0 && (c.ms < 10 || c.ms > 250) { return "Typing delay must be 10 to 250 ms." }
+        }
+        "click" => {
+            match c.target {
+                "new" | "reference" | "hint" | "save" | "code" | "markdown" => ()
+                "tab" | "cell" | "render" | "up" | "down" | "delete" | "inspect" | "reset" => {
+                    if c.id == 0 { return "Supply a cell id or tab number." }
+                }
+                _ => return "Unknown click target."
+            }
+        }
+        _ => return "Unknown Director action."
+    }
+    ""
+}
+
+@derive(std.Json)
+priv struct DirectorCell {
+    id: u64
+    kind: notebook.Kind
+    source: str
+    output: str = ""
+    ok: Option<bool> = .None
+    stale: bool = false
+}
+
+@derive(std.Json)
+priv struct DirectorView {
+    title: str
+    selected: u64
+    status: str
+    allow_runs: bool
+    hint_open: bool
+    reference_open: bool
+    tab: u64
+    tabs: Vec<str> = []
+    lessons: Vec<str>
+    cells: Vec<DirectorCell> = []
+    truncated: bool = false
+}
+
+priv fn summary_text(value: str) -> str {
+    if value.len() <= 2048 { return value.clone() }
+    let end: u64 = 2048
+    while value.byte(end) >= 128 && value.byte(end) < 192 { end -= 1 }
+    "${value[0..end]}…"
+}
+
+priv fn director_snapshot(s: State, allow: bool) -> str {
+    let selected = if s.selected < s.book.cells.len() { s.book.cells[s.selected].id } else { 0 }
+    let view = DirectorView { title: s.book.title.clone(), selected, status: s.status.clone(), allow_runs: allow,
+        hint_open: s.show_hint, reference_open: s.show_reference, tab: s.current + 1, lessons: s.lessons.clone() }
+    for i in 0..s.tabs.len() + 1 { view.tabs.push(tab_name(s, i)) }
+    for cell in s.book.cells {
+        if view.cells.len() >= 64 { view.truncated = true; break }
+        let row = DirectorCell { id: cell.id, kind: cell.kind, source: summary_text(cell.source) }
+        if cell.output is .Some(out) {
+            row.ok = .Some(out.ok)
+            row.stale = out.stale
+            row.output = if out.encoded() { "[media]" } else { summary_text(out.text) }
+        }
+        view.cells.push(move row)
+    }
+    std.json.encode(view)
+}
+
+@derive(Copy, Eq)
+priv enum Phase { Locate, Glide, SelectText, Type, Running, Hold }
+
+priv struct Performance {
+    cue: Cue
+    generation: u64
+    phase: Phase = .Locate
+    start: u64 = 0
+    due: u64 = 0
+    from: Spot = Spot { x: 0.0, y: 0.0 }
+    offset: u64 = 0
+    began: u64 = 0
+    expected: str = ""
+}
+
+/// Resolve stable IDs again on every frame. In particular a run can move
+/// every subsequent control, and a collapsed cell has no Run button yet.
+priv fn director_target(s: State, c: Cue) -> Option<ui.Id> {
+    let window = ui.key("app").child("window")
+    let side = window.child("sidebar")
+    let work = window.child("work")
+    let bar = work.child("toolbar")
+    if c.action == "open_lesson" {
+        if c.id > s.lessons.len() { return .None }
+        return .Some(side.child("lessons").child("topics").child("lesson-${c.id - 1}"))
+    }
+    if c.action == "run_all" { return .Some(bar.child("all")) }
+    if c.action == "type_title" { return .Some(bar.child("name-${s.generation}")) }
+    if c.action == "click" {
+        match c.target {
+            "new" => return .Some(side.child("new"))
+            "save" | "reference" | "hint" => return .Some(bar.child(c.target))
+            "code" | "markdown" => {
+                let at = if s.book.cells.is_empty() { 0 } else { s.selected + 1 }
+                let key = if c.target == "code" { "code" } else { "md" }
+                return .Some(scroll_key().child("cells").child("insert-$at").child(key))
+            }
+            "tab" => return .Some(work.child("tabs").child("tab-${c.id - 1}").child("name"))
+            _ => ()
+        }
+    }
+    let i = index_of_cell(s, c.id)?
+    if c.action == "scroll_to" { return .Some(cell_key(s, i)) }
+    if c.action == "type_code" || (c.action == "click" && c.target == "cell") { return .Some(source_key(s, i)) }
+    let top = cell_key(s, i).child("top")
+    if c.action == "run_cell" {
+        if s.book.cells[i].kind == .Markdown { return .None }
+        return .Some(top.child("execute"))
+    }
+    .Some(top.child(c.target))
+}
+
+priv fn cue_scroll(s: State, c: Cue, target: ui.Id) -> Option<(ui.Id, ui.Id, ui.Id)> {
+    if c.action == "open_lesson" {
+        let lessons = ui.key("app").child("window").child("sidebar").child("lessons")
+        return .Some((lessons, lessons.child("topics"), target))
+    }
+    if c.action == "click" {
+        if c.target == "code" || c.target == "markdown" { return .Some((scroll_key(), scroll_key().child("cells"), target)) }
+        if c.target == "new" || c.target == "tab" || c.target == "reference" || c.target == "hint" || c.target == "save" { return .None }
+    }
+    if c.action == "run_all" || c.action == "type_title" { return .None }
+    let i = index_of_cell(s, c.id)?
+    .Some((scroll_key(), scroll_key().child("cells"), cell_key(s, i)))
+}
+
+priv fn director_input(mut scene: ui.Scene<Msg>, mut s: State, event: ui.Input) {
+    scene.input_with(mut s, event, draw) { mut s, move msg, move cmds =>
+        receive(mut s, move msg, mut cmds)
+        move cmds
+    }
+}
+
+priv fn hold(mut p: Performance, now: u64, ms: u64) {
+    p.phase = .Hold
+    p.due = now + ms
+}
+
+priv fn select_script_text(mut s: State, mut p: Performance) -> bool {
+    let i = index_of_cell(s, p.cue.id) ?? { return false }
+    let k = select_cell(mut s, i)
+    let before = s.book.cells[i].source.clone()
+    let find = p.cue.find
+    let a = if find.is_empty() { 0 } else { std.text.find(before, find) ?? { return false } }
+    let z = if find.is_empty() { before.len() } else { a + find.len() }
+    s.buffers[k].place(a, false)
+    s.buffers[k].place(z, true)
+    if s.buffers[k].anchor != a || s.buffers[k].caret != z { return false }
+    s.focused = p.cue.id
+    p.expected = "${before[0..a]}${p.cue.text}${before[z..before.len()]}"
+    let target = source_key(s, i)
+    aim(mut s, i, target, true)
+    true
+}
+
+priv fn type_step(mut p: Performance, mut s: State, mut scene: ui.Scene<Msg>, target: ui.Id, now: u64) -> Option<str> {
+    let title = p.cue.action == "type_title"
+    if p.phase == .SelectText {
+        if scene.focused() != target { return .Some("Could not focus the editor.") }
+        if title {
+            director_input(mut scene, mut s, .Key { key: .Char('a'), mods: ui.Mods { cmd: true } })
+            p.expected = p.cue.text.clone()
+        } else if !select_script_text(mut s, mut p) { return .Some("Could not select the requested text.") }
+        // Rest the pointer in the gutter, clear of the source.
+        p.from = s.director_pointer ?? { return .Some("Director is off.") }
+        p.start = now
+        p.phase = .Type
+        return .None
+    }
+    if scene.focused() != target || (!title && s.focused != p.cue.id) { return .Some("Editor lost focus.") }
+    if p.offset == 0 {
+        let t = std.num.min(1.0, (now - p.start).to_f32() / 230.0)
+        let f = t * t * (3.0 - 2.0 * t)
+        let at = Spot { x: p.from.x - 24.0 * f, y: p.from.y + (if title { 22.0 } else { 5.0 }) * f }
+        s.director_pointer = .Some(at)
+        director_input(mut scene, mut s, .Move { x: at.x, y: at.y })
+        if t < 1.0 { return .None }
+    }
+    let i = if title { 0 } else { index_of_cell(s, p.cue.id) ?? { return .Some("Cell disappeared.") } }
+    if p.offset == p.cue.text.len() {
+        let actual = if title { s.book.title } else { s.book.cells[i].source }
+        if actual != p.expected { return .Some("Editor contents changed during typing.") }
+        s.suggest = .None
+        hold(mut p, now, 200)
+        return .None
+    }
+    let end = std.text.next_grapheme(p.cue.text, p.offset)
+    let ch = p.cue.text[p.offset..end].clone()
+    let delay = if p.cue.ms == 0 { 65 } else { p.cue.ms }
+    p.due = now + if ch == "\n" { delay * 3 } else { delay * (85 + end * 17 % 31) / 100 }
+    p.offset = end
+    director_input(mut scene, mut s, .Commit { text: move ch })
+    if !title { aim(mut s, i, target, true) }
+    return .None
+}
+
+/// Returns a problem, an empty string on completion, or None while in progress.
+/// All timing is monotonic. Only one input is committed per rendered turn.
+priv fn perform(mut p: Performance, mut s: State, mut scene: ui.Scene<Msg>, now: u64) -> Option<str> {
+    if now < p.due { return .None }
+    if p.phase == .Hold { return .Some("") }
+    if p.generation != s.generation { return .Some("Notebook changed during the action.") }
+    if p.cue.action == "observe" { return .Some("") }
+    if p.cue.action == "pause" { hold(mut p, now, p.cue.ms); return .None }
+    if p.phase == .Running {
+        if s.active.is_some() { return .None }
+        if s.began == p.began || s.confirm.is_some() || s.all { return .Some("Run did not start or needs attention.") }
+        if s.touched || s.status == "Cancelled" { return .Some("Run interrupted.") }
+        hold(mut p, now, 300)
+        return .None
+    }
+    if s.active.is_some() || s.panel.is_some() || s.deps.open || s.confirm.is_some() || s.org.doomed.is_some() || s.org.menu.is_some() || s.conflict || s.leaving {
+        return .Some("Finish the current run or close the open dialog first.")
+    }
+    let target = director_target(s, p.cue) ?? { return .Some("Unknown lesson, cell or target.") }
+    if p.phase == .SelectText || p.phase == .Type { return type_step(mut p, mut s, mut scene, target, now) }
+    let title = p.cue.action == "type_title"
+    if p.phase == .Locate {
+        if p.start == 0 {
+            if p.cue.action == "type_code" {
+                let i = index_of_cell(s, p.cue.id) ?? { return .Some("Unknown cell.") }
+                if !p.cue.find.is_empty() && !s.book.cells[i].source.contains(p.cue.find) { return .Some("Text was not found in this cell.") }
+                p.cue.text = p.cue.text.replace("\r\n", "\n").replace("\r", "\n")
+            }
+            p.start = now
+            s.suggest = .None
+        }
+        if now - p.start > 4000 { return .Some("Could not scroll to the requested control.") }
+        if cue_scroll(s, p.cue, target) is .Some((port_key, body_key, area_key)) {
+            let port = scene.rect_of(port_key) ?? { return .Some("Scroll area is hidden.") }
+            let body = scene.rect_of(body_key) ?? { return .Some("Scroll contents are hidden.") }
+            let area = scene.rect_of(area_key) ?? { return .Some("Target is hidden.") }
+            let shift = scroll_shift(area, port)
+            // Do not overshoot by a pixel and oscillate around a tall cell.
+            let distance = shift.abs()
+            let dy = if now - p.start >= 650 || distance < 3.0 { distance }
+                else { std.num.min(64.0, std.num.max(2.0, distance * 0.24)) }
+            if shift != 0.0 && scene.eph.scroll_by(port_key, if shift < 0.0 { -dy } else { dy }, std.num.max(0.0, body.h - port.h), scene.now_ns) {
+                return .None
+            }
+        }
+        if p.cue.action == "scroll_to" { hold(mut p, now, 150); return .None }
+        p.from = s.director_pointer ?? { return .Some("Director is off.") }
+        p.start = now
+        p.phase = .Glide
+    }
+    let rect = scene.rect_of(target) ?? { return .Some("Control is unavailable in this view.") }
+    let source = p.cue.action == "type_code" || (p.cue.action == "click" && p.cue.target == "cell")
+    let x = rect.x + if source { std.num.min(35.0, rect.w / 2.0) } else { rect.w / 2.0 }
+    let y = rect.y + if source { std.num.min(12.0, rect.h / 2.0) } else { rect.h / 2.0 }
+    let dx = x - p.from.x
+    let dy = y - p.from.y
+    let duration = 240.0 + std.num.min(480.0, std.f32.sqrt(dx * dx + dy * dy) * 0.65)
+    let t = std.num.min(1.0, (now - p.start).to_f32() / duration)
+    let f = t * t * (3.0 - 2.0 * t)
+    let at = Spot { x: p.from.x + dx * f, y: p.from.y + dy * f - 0.16 * dx * f * (1.0 - f) }
+    s.director_pointer = .Some(at)
+    director_input(mut scene, mut s, .Move { x: at.x, y: at.y })
+    if t < 1.0 { return .None }
+    if scene.control(target).is_none() { return .Some("Control is off screen or disabled.") }
+    if source || title {
+        director_input(mut scene, mut s, .Focus(target))
+        if title || p.cue.action == "type_code" {
+            p.phase = .SelectText
+            p.due = now + 110
+            return .None
+        }
+    } else {
+        director_input(mut scene, mut s, .Activate(target))
+    }
+    if p.cue.action == "run_cell" || p.cue.action == "run_all" || (p.cue.action == "click" && p.cue.target == "inspect") {
+        p.began = s.began
+        p.phase = .Running
+    } else { hold(mut p, now, 230) }
+    .None
+}
+
+priv fn direct(mut d: Director, mut s: State, mut runner: ui.app.Runner<u64, Msg>)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Poll } {
+    if d.server.take() is .Some(server) {
+        d.done = !director_io(mut server, mut d.active, d.allow_runs, d.tape.len() >= MAX_CUES, mut s)
+        d.server = .Some(move server)
+        if d.done { return }
+    } else if d.active.is_none() {
+        if d.next == d.tape.len() { d.done = true; return }
+        d.active = .Some(Performance { cue: d.tape[d.next].clone(), generation: s.generation })
+        d.next += 1
+    }
+    let .Some(p) = d.active.take() else { return }
+    let now = std.perf.now_ns() / 1000000
+    if p.due > now { d.active = .Some(move p); return }
+    let slot = runner.find_slot(1) ?? { d.failed = true; return }
+    let held = runner.take_slot(slot) ?? { d.failed = true; return }
+    let result = perform(mut p, mut s, mut held.session.scene, now)
+    runner.restore_slot(slot, move held)
+    if result is .Some(error) { finish_cue(mut d, s, move p.cue, error) }
+    else {
+        if p.phase != .Running { runner.invalidate_all() }
+        d.active = .Some(move p)
+    }
+}
+
+/// Painted in the app, so a window-only recording gets the same pointer
+/// on Linux and macOS. Leave the system pointer and other apps alone.
+priv fn director_cursor(at: Spot, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.canvas_styled("director-pointer", v.vp(), style) { mut c, _ =>
+        let a = ui.canvas.Pt.new(at.x, at.y)
+        let b = a.translate(1.0, 18.0)
+        let d = a.translate(6.0, 13.0)
+        let e = a.translate(15.0, 12.0)
+        let tip = a.translate(10.0, 21.0)
+        for width in [6.0f32, 3.0] {
+            let ink = if width > 3.0 { grey(8) } else { grey(255) }
+            c.line(d, tip, ui.canvas.StrokeStyle { width, ink })
+            if width > 3.0 {
+                let edge = ui.canvas.StrokeStyle { width: 2.5, ink }
+                c.line(a, b, edge)
+                c.line(b, d, edge)
+                c.line(d, e, edge)
+                c.line(e, a, edge)
+            }
+        }
+        c.tri_solid(a, b, d, grey(255), 0)
+        c.tri_solid(a, d, e, grey(255), 0)
+    }
+}
