@@ -137,7 +137,14 @@ priv fn follow_title(mut s: State) needs { std.sys.Fs } {
 /// A suggestion is not a file identity. A newly discovered file may already own
 /// that name, even when the unsaved draft is parked in another tab.
 priv fn refresh_library(mut s: State) needs { std.sys.Fs } {
-    s.org.library = storage.scan(s.folder)
+    if !accessible(mut s, false) { return }
+    let library = if additional(s) { storage.scan_checked(s.folder) ?? { unavailable(mut s); return } }
+        else { storage.scan(s.folder) }
+    apply_listing(mut s, move library)
+}
+
+priv fn apply_listing(mut s: State, move library: storage.Library) {
+    s.org.library = move library
     if s.create_needed && s.org.library.files.contains(s.file) {
         let name = draft_name(s, s.book.title)
         renamed(mut s, name)
@@ -174,6 +181,7 @@ priv fn open_path(mut s: State, path: str) needs { std.sys.Fs } {
     let file = path.clone()
     if tab_for(s, file) is .Some(index) { switch_tab(mut s, index, false); return }
     if s.dirty && !save(mut s) { return }
+    if !accessible(mut s, false) { return }
     let loaded = storage.read_newer(std.path.join(s.folder, file), .None) ?? {
         s.status = "Invalid or unsupported notebook"
         return

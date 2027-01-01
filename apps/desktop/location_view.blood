@@ -1,0 +1,107 @@
+namespace desktop
+
+priv fn location_button(s: State, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: .Some(grey(32)), hover_bg: .Some(grey(50)), radius: 5.0,
+        ..text(13.0, ui.FACE_SEMIBOLD, grey(233)) })
+    v.button_box("location", "${location_name(s)}  ▾", .Fill, .Fixed(30.0), style, .Location(.Menu))
+}
+
+priv fn location_menu(s: State, mut v: ui.View<Msg>) {
+    cover("location-menu", 0.15, mut v) { mut v =>
+        v.col("place", ui.Box.fill()) { mut v =>
+            v.spacer("top", .Fixed(0.0), .Fixed(if s.settings.locations.is_empty() { 56.0 } else { 98.0 }))
+            v.row("line", ui.Box { h: .Hug }) { mut v =>
+                v.spacer("left", .Fixed(12.0), .Fixed(0.0))
+                v.col("panel", ui.Box { style: panel_style(mut v, 8.0), w: .Fixed(256.0), h: .Hug, gap: 6.0 }) { mut v =>
+                    let count = s.settings.locations.len() + 1
+                    let height = std.num.min(count, 7u64).to_f32() * 32.0
+                    v.scroll("choices", ui.Box { h: .Fixed(height) }) { mut v =>
+                        v.col("list", ui.Box { gap: 2.0 }) { mut v =>
+                            for i in 0..count {
+                                let path = if i == 0 { s.places.local } else { s.settings.locations[i-1].path }
+                                let name = if i == 0 { "On this computer" } else { s.settings.locations[i-1].name }
+                                let active = path == s.folder
+                                let style = v.style(ui.Style { bg: .Some(if active { grey(50) } else { grey(25) }),
+                                    hover_bg: .Some(grey(60)), radius: 4.0, ..text(13.0, ui.FACE_SEMIBOLD, grey(230)) })
+                                v.button_box("choice-$i", if active { "✓  $name" } else { name }, .Fill, .Fixed(30.0), style,
+                                    .Location(.Switch(path.clone())))
+                            }
+                        }
+                    }
+                    action(mut v, "manage", "Manage locations…", .Location(.Manage))
+                }
+            }
+        }
+    }
+}
+
+priv fn locations_panel(s: State, mut v: ui.View<Msg>) {
+    sheet("locations", "Library locations", 550.0, mut v) { mut v =>
+        let body = v.style(text(13.0, ui.FACE_REGULAR, grey(195)))
+        let label = v.style(text(14.0, ui.FACE_SEMIBOLD, grey(236)))
+        let alert = v.style(text(13.0, ui.FACE_REGULAR, ui.Color.srgb(248, 172, 142, 1.0)))
+        v.text_box("help", "Mount a network drive first, then enter its folder path. Forgetting a location leaves its files in place.", .Fill, .Hug, body)
+        v.scroll("locations", ui.Box { h: .Fixed(std.num.min(190.0, v.height() * 0.27)) }) { mut v =>
+            v.col("list", ui.Box { gap: 12.0 }) { mut v =>
+                for i in 0..s.settings.locations.len() + 1 {
+                    let path = if i == 0 { s.places.local } else { s.settings.locations[i-1].path }
+                    let name = if i == 0 { "On this computer" } else { s.settings.locations[i-1].name }
+                    v.col("place-$i", ui.Box { gap: 3.0 }) { mut v =>
+                        v.row("line", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                            v.text_box("name", name, .Fill, .Hug, label)
+                            if s.folder == path { v.text("active", "Current", body) }
+                            else { action(mut v, "switch", "Open", .Location(.Switch(path.clone()))) }
+                            if i > 0 {
+                                action(mut v, "edit", "Rename", .Location(.Edit(path.clone())))
+                                if s.folder != path { action(mut v, "forget", "Forget", .Location(.Forget(path.clone()))) }
+                            }
+                        }
+                        v.text_box("path", path, .Fill, .Hug, body)
+                    }
+                }
+            }
+        }
+        let editing = !s.places.editing.is_empty()
+        v.text("heading", if editing { "Rename location" } else { "Add a folder" }, label)
+        v.field("label", "Location name", s.places.label, ui.FieldSpec {}) { move name => .Location(.Label(move name)) }
+        if !editing {
+            v.row("path", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.field("folder", if std.os.macos() { "/Volumes/Studio/Notebooks" } else { "/mnt/studio/Notebooks" },
+                    s.places.path, ui.FieldSpec {}) { move path => .Location(.Path(move path)) }
+                action(mut v, "browse", "Browse…", .Location(.Browse))
+            }
+        }
+        if !s.places.error.is_empty() { v.text_box("error", s.places.error, .Fill, .Hug, alert) }
+        v.row("actions", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            if s.places.pending is .Some(req) {
+                v.text("busy", if req.browsing { "Choosing folder…" } else { "Checking folder…" }, body)
+                v.space()
+                action(mut v, "cancel", "Cancel", .Location(.Cancel))
+            } else {
+                v.space()
+                if editing { action(mut v, "cancel", "Cancel", .Location(.Cancel)) }
+                action(mut v, "apply", if editing { "Rename" } else { "Add location" },
+                    .Location(if editing { LocationAction.Rename } else { LocationAction.Add }))
+            }
+        }
+    }
+}
+
+priv fn location_notice(s: State, mut v: ui.View<Msg>) {
+    let busy = s.places.pending.is_some()
+    if !busy && !s.places.unavailable && !s.places.readonly && s.places.retry.is_empty() && !(additional(s) && s.conflict) { return }
+    v.row("location-notice", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        if busy {
+            v.label("Checking location…")
+            action(mut v, "cancel", "Cancel", .Location(.Cancel))
+            return
+        }
+        if !s.places.retry.is_empty() { v.label("Previous location unavailable. Using this computer.") }
+        else if s.places.unavailable { v.label("Location unavailable. Autosave paused.") }
+        else if s.places.readonly { v.label("Read-only location") }
+        if !s.conflict || s.places.unavailable || s.places.readonly {
+            action(mut v, "retry", "Retry", .Location(.Retry))
+        }
+        if additional(s) && s.dirty { action(mut v, "rescue", "Save a copy on this computer", .Location(.Rescue)) }
+    }
+}

@@ -10,6 +10,20 @@ pub struct Revision {
     digest: [u8; 32]
 }
 
+/// The fixed-size digest travels over the desktop worker pipe as a JSON byte list.
+pub fn revision_bytes(stamp: Option<Revision>) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    if stamp is .Some(r) { for i in 0..32 { bytes.push(r.digest[i]) } }
+    move bytes
+}
+
+pub fn read_revision(bytes: Vec<u8>) -> Option<Revision> {
+    if bytes.len() != 32 { return .None }
+    let digest: [u8; 32] = [0u8; 32]
+    for i in 0..32 { digest[i] = bytes[i] }
+    .Some(Revision { digest })
+}
+
 priv fn revision(source: str) -> Revision {
     Revision { digest: std.hash.blake3(std.bytes.of_str(source).view_of()) }
 }
