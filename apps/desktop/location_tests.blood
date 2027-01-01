@@ -1,0 +1,209 @@
+namespace desktop
+
+priv fn register_folder(mut s: State, path: str, name: str, mut jobs: Vec<compiler.Job>)
+    needs { std.sys.Fs, std.sys.Process } {
+    let listing = inspect_location(path) ?? { assert false; return }
+    finish_scan(mut s, ScanRequest { path: path.clone(), adding: name.clone(), started: 0, generation: s.generation }, move listing, mut jobs)
+}
+
+priv fn select_folder(mut s: State, path: str, mut jobs: Vec<compiler.Job>)
+    needs { std.sys.Fs, std.sys.Process } {
+    let listing = inspect_location(path) ?? { assert false; return }
+    finish_scan(mut s, ScanRequest { path: path.clone(), started: 0, generation: s.generation }, move listing, mut jobs)
+}
+
+test "locations isolate identical names, remember files and reset trust" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.with_prefix("bloodnote-locations")?
+        defer home.close_quiet()
+        let root = home.path()
+        let local = std.path.join(root, "Local")
+        let remote = std.path.join(root, "Studio NAS")
+        std.sys.Fs.make_dir_all(local)?
+        std.sys.Fs.make_dir_all(remote)?
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => job.child.abort() }
+        let scans = Vec.new_linear<std.sys.IoChild>()
+        defer scans.drain_with { move child => child.abort() }
+        let s = fresh(local, root)
+        s.settings_path = std.path.join(root, "settings.json")
+        std.sys.write_text(s.settings_path, "{\"hints\":false,\"provider\":\"Ollama\",\"model\":\"local\"}")?
+        s.settings = load_settings(s.settings_path)
+        assert !s.settings.hints && s.settings.locations.is_empty()
+        register_folder(mut s, remote, "Studio", mut jobs)
+        register_folder(mut s, "$remote/.", "Duplicate", mut jobs)
+        register_folder(mut s, local, "Duplicate", mut jobs)
+        assert s.settings.locations.len() == 1
+        let path = s.settings.locations[0].path.clone()
+        let filename = s.file.clone()
+        s.book.title = "Local copy"
+        edited(mut s)
+        storage.save(std.path.join(remote, filename), notebook.lesson(1))?
+        s.org.doomed = .Some(filename.clone())
+        select_folder(mut s, path, mut jobs)
+        assert s.folder == path && !s.dirty && s.org.doomed.is_none()
+        assert storage.load(std.path.join(local, filename))?.title == "Local copy"
+        open_path(mut s, filename)
+        assert s.book.title == notebook.lesson(1).title && !s.trusted
+        s.trusted = true
+        s.book.title = "Share copy"
+        edited(mut s)
+        select_folder(mut s, local, mut jobs)
+        assert s.tabs.is_empty() && s.book.title == "Local copy" && !s.trusted
+        select_folder(mut s, path, mut jobs)
+        assert !s.trusted && s.book.title == "Share copy" && s.file == filename
+        let settings = load_settings(s.settings_path)
+        assert settings.selected_folder == path && settings.locations[0].last == filename && !settings.hints
+        location_action(mut s, .Edit(path.clone()), mut scans, mut jobs)
+        s.places.label = "Work"
+        location_action(mut s, .Rename, mut scans, mut jobs)
+        assert location_name(s) == "Work"
+        select_folder(mut s, local, mut jobs)
+        location_action(mut s, .Forget(path.clone()), mut scans, mut jobs)
+        assert load_settings(s.settings_path).locations.is_empty()
+        assert storage.load(std.path.join(remote, filename))?.title == "Share copy"
+    }
+}
+
+test "locations never recreate a lost mount or save into a replacement directory" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.with_prefix("bloodnote-disconnected")?
+        defer home.close_quiet()
+        let root = home.path()
+        let local = std.path.join(root, "Local")
+        let remote = std.path.join(root, "Share")
+        let away = std.path.join(root, "Offline")
+        std.sys.Fs.make_dir_all(local)?
+        std.sys.Fs.make_dir_all(remote)?
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => job.child.abort() }
+        let s = fresh(local, root)
+        register_folder(mut s, remote, "Studio", mut jobs)
+        let path = s.settings.locations[0].path.clone()
+        select_folder(mut s, path, mut jobs)
+        assert save(mut s)
+        let file = s.file.clone()
+        std.sys.Fs.rename(remote, away)?
+        s.book.title = "Offline edits"
+        edited(mut s)
+        select_folder(mut s, local, mut jobs)
+        assert s.folder == path && s.dirty && s.places.unavailable && s.deadline == 0
+        assert !std.sys.Fs.exists(remote)?
+        assert s.org.library.files.contains(file)
+        std.sys.Fs.make_dir_all(remote)?
+        select_folder(mut s, path, mut jobs)
+        assert s.places.unavailable && !save(mut s) && std.sys.Fs.list(remote)?.is_empty()
+        s.org.draft = "Wrong place"
+        add_space(mut s)
+        assert std.sys.Fs.list(remote)?.is_empty()
+        std.sys.Fs.remove_tree(remote)?
+        std.sys.Fs.rename(away, remote)?
+        storage.save(std.path.join(remote, file), notebook.lesson(1))?
+        select_folder(mut s, path, mut jobs)
+        assert s.conflict && s.dirty && s.book.title == "Offline edits"
+        std.sys.Fs.rename(remote, away)?
+        rescue(mut s, mut jobs)
+        assert !s.dirty && !s.conflict && s.folder == local
+        assert storage.load(std.path.join(local, s.file))?.title == "Offline edits"
+        assert storage.load(std.path.join(away, file))?.title == notebook.lesson(1).title
+    }
+}
+
+test "locations distinguish a failed scan, a missing file and a read-only library" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.with_prefix("bloodnote-unavailable")?
+        defer home.close_quiet()
+        let root = home.path()
+        let path = std.path.join(root, "NAS")
+        assert inspect_location(path).is_none()
+        std.sys.Fs.make_dir_all(path)?
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => job.child.abort() }
+        let s = fresh(root, root)
+        register_folder(mut s, path, "NAS", mut jobs)
+        let canonical = s.settings.locations[0].path.clone()
+        let request = ScanRequest { path: canonical.clone(), started: 0, generation: 0, startup: true }
+        scan_error(mut s, request, "Unavailable")
+        assert s.folder == root && s.places.retry == canonical
+        select_folder(mut s, canonical, mut jobs)
+        assert s.places.retry.is_empty()
+        s.places.readonly = true
+        edited(mut s)
+        assert !save(mut s) && s.dirty && std.sys.Fs.list(path)?.is_empty()
+        s.places.readonly = false
+        assert save(mut s)
+        let file = std.path.join(path, s.file)
+        std.sys.Fs.remove(file)?
+        edited(mut s)
+        assert !save(mut s) && s.conflict && !std.sys.Fs.exists(file)?
+    }
+}
+
+test "locations are reachable in the drawer and settings" {
+    let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+    let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+    let host = ui.FakeShell {}
+    let app = ui.key("app")
+    s.settings.locations.push(Location { name: "Team", path: "/mnt/team", identity: "1/2" })
+    s.places.menu = true
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(app.child("window").child("sidebar").child("location")).is_some()
+    assert scene.rect_of(app.child("location-menu").child("place").child("line").child("panel").child("manage")).is_some()
+    s.places.menu = false
+    s.panel = .Some(.Locations)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let panel = app.child("locations").child("place").child("line").child("panel")
+    assert scene.rect_of(panel.child("path").child("folder")).is_some() && scene.rect_of(panel.child("actions").child("apply")).is_some()
+}
+
+test "location autosave keeps newer edits, follows titles and refuses a stale revision" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.with_prefix("bloodnote-snapshot")?
+        defer home.close_quiet()
+        let root = home.path()
+        let path = std.path.join(root, "Team")
+        std.sys.Fs.make_dir_all(path)?
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => job.child.abort() }
+        let s = fresh(root, root)
+        register_folder(mut s, path, "Remote", mut jobs)
+        let canonical = s.settings.locations[0].path.clone()
+        select_folder(mut s, canonical, mut jobs)
+        retitle(mut s, "Todo")
+        edited(mut s)
+        let encoded = std.json.encode(save_request(s, s.settings.locations[0]))
+        let result = write_snapshot(std.json.decode<SaveRequest>(encoded)?)
+        assert result.saved && result.file == "Todo.bnotes"
+        retitle(mut s, "Tasks")
+        edited(mut s)
+        saved_snapshot(mut s, result, "Todo")
+        assert s.dirty && s.retitled && !s.create_needed && s.revision.is_some()
+        let next = write_snapshot(save_request(s, s.settings.locations[0]))
+        s.deadline = 0
+        saved_snapshot(mut s, next, "Tasks")
+        assert !s.dirty && !s.retitled && s.file == "Tasks.bnotes" && s.org.library.files == ["Tasks.bnotes"]
+        let file = std.path.join(path, s.file)
+        storage.save(file, notebook.lesson(2))?
+        edited(mut s)
+        let conflict = write_snapshot(save_request(s, s.settings.locations[0]))
+        assert !conflict.saved && conflict.conflict && storage.load(file)?.title == notebook.lesson(2).title
+    }
+}
+
+test "location workers reject absolute paths, traversal and a replaced workspace" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.with_prefix("bloodnote-targets")?
+        defer home.close_quiet()
+        let root = home.path()
+        storage.create_space(root, "Team")?
+        assert storage.valid_target(root, "Team/Notes.bnotes")
+        for file in ["../Notes.bnotes", "/tmp/file.bnotes", "Team/../file.bnotes", "Team/.hidden.bnotes", "notes.md"] {
+            assert !storage.valid_target(root, file)
+        }
+        let space = std.path.join(root, "Team")
+        std.sys.Fs.remove_tree(space)?
+        std.sys.write_text(space, "a file")?
+        assert !storage.valid_target(root, "Team/Notes.bnotes")
+    }
+}

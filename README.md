@@ -440,8 +440,31 @@ macOS and `~/.local/state/bloodnote/bloodnote.log` on Linux.
 
 ## Your files
 
-Notebooks are JSON files ending in `.bnotes`, stored in `~/Bloodnote/`. An existing `~/Blood Notes/`
-library from an early preview keeps working in place.
+Notebooks are JSON files ending in `.bnotes`. The original library, **On this computer**,
+uses `~/Bloodnote/` or an existing `~/Blood Notes/` folder from an early preview.
+
+### Local and network locations
+
+1. Mount the share in macOS or Linux. Use a dedicated folder for the library.
+2. Open **Settings → Locations**. Enter a name, then browse or paste a folder path such as
+   `/Volumes/Studio/Notebooks` or `/mnt/studio/Notebooks`. Click **Add location**.
+3. Choose **Open** or use the location menu above **New notebook** in the left drawer.
+   Switching saves pending edits and closes the current tabs. Bloodnote remembers the last
+   saved notebook in each location and asks for trust again when you reopen it.
+
+Each location has its own workspaces. Rename changes the label on this computer. To
+remove a location, switch away from it and choose **Forget**. Its files stay in place.
+
+If a share is unavailable at launch, Bloodnote opens the original library. If it disconnects
+while you edit, autosave pauses. Reconnect and choose **Retry**, or use **Save a copy on
+this computer** to continue locally. You can also use this option for edits to a read-only
+library. If the OS assigns a different identity to the remounted folder, verify the mount,
+switch to the original library, then forget and add the folder again.
+
+The operating system manages connections and credentials. Use one editor at a time per
+notebook. Bloodnote does not sync offline copies or lock files across computers.
+
+### Saving and refreshing
 
 Bloodnote checks for external edits when you return to a tab. While an agent is editing the
 current notebook, use **Refresh** beside **Move** or press **⌘ R** on macOS or **Ctrl R**
@@ -453,7 +476,7 @@ a separate file in the same workspace and leaves the agent's original in the sid
 **Discard my edits and reload** replaces your edits with the current file after validating it.
 If the file is temporarily missing or incomplete, wait for the writer to finish and refresh again.
 
-- Changes save automatically after a short pause, and failed saves retry every five seconds.
+- Changes save automatically after a short pause. The original library retries failed saves every five seconds.
 - Files are named after the notebook's title and follow it when you change it. A second notebook with the
   same title gets a number.
 - Before changing a reopened notebook, Bloodnote keeps the earlier version in a `.bnotes.bak` file beside it.

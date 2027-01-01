@@ -15,6 +15,7 @@ priv fn delete_file(mut s: State, mut jobs: Vec<compiler.Job>) needs { std.sys.F
     let draft = if tab is .Some(i) { if i == s.current { s.create_needed } else { s.tabs[parked(s, i)].create_needed } } else { false }
     let clean = true
     if !draft {
+        if !accessible(mut s, true) { return }
         clean = storage.delete_notebook(s.folder, file) ?? {
             refresh_library(mut s)
             s.status = "Could not delete ${storage.stem(file)}. Check folder permissions."
@@ -29,7 +30,7 @@ priv fn delete_file(mut s: State, mut jobs: Vec<compiler.Job>) needs { std.sys.F
             s.leaving = false
         }
         if s.tabs.is_empty() {
-            s.org.library = storage.scan(s.folder)
+            refresh_library(mut s)
             let book = notebook.Notebook { title: "Untitled" }
             book.append(.Code, "")
             s.file = ""

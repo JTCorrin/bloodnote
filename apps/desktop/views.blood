@@ -128,7 +128,12 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                     v.row("brand", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                         book_logo(mut v)
                         v.text("name", "Bloodnote", title)
+                        if s.settings.locations.is_empty() { v.text("arrow", "▾", muted) }
                     }
+                    if s.settings.locations.is_empty() {
+                        v.on_click(.Location(.Menu))
+                        v.describe_click_label("Library locations")
+                    } else { location_button(s, mut v) }
                     action(mut v, "new", "+  New notebook", .New)
                     sidebar(s, mut v)
                     v.text("version", "Blood  0.0.25", muted)
@@ -158,7 +163,8 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                 if s.show_reference { reference_panel(s, mut v) }
                 if s.show_hint { v.text("lesson-hint", notebook.hint(s.book.lesson_number), muted) }
                 if !s.tabs.is_empty() { tab_strip(s, mut v) }
-                if s.conflict {
+                location_notice(s, mut v)
+                if s.conflict && !s.places.unavailable && !s.places.readonly {
                     v.row("conflict", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                         v.label("File changed on disk. Autosave paused.")
                         action(mut v, "copy", "Save my edits as a copy", .SaveLocalCopy)
@@ -228,6 +234,8 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
             } else if s.play.drawer != 0 { preview_drawer(s, mut v) }
         }
         suggestion_list(s, mut v)
+        if s.places.menu { location_menu(s, mut v) }
+        if s.panel == .Some(.Locations) { locations_panel(s, mut v) }
         if s.org.menu is .Some(menu) { file_menu(menu, mut v) }
         if s.org.doomed is .Some(file) { delete_warning(file, mut v) }
         if s.panel is .Some(.Sources { id, epoch }) { source_sheet(s, id, epoch, mut v) }
