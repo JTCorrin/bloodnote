@@ -51,7 +51,10 @@ priv fn review_message(mut s: State, message: str) {
 priv fn invalidate_review(mut s: State) {
     s.chat.revision += 1
     s.chat.undo = .None
-    if s.chat.review.take().is_some() { review_message(mut s, "Notebook changed. Request fresh edits.") }
+    if s.chat.review.take().is_some() {
+        settle(mut s.chat, "Edits not applied because the notebook changed")
+        review_message(mut s, "Notebook changed. Request fresh edits.")
+    }
 }
 
 priv fn remove_edits(dir: str) needs { std.sys.Fs } {
@@ -136,6 +139,7 @@ priv fn accept_changes(mut s: State) needs { std.sys.Fs } {
         if (try s.buffers.swap_remove(i)) is .Ok(buffer) { removed.push(buffer.clone()) }
     }
     s.selected = if selected < previous.cells.len() { index_of_cell(s, previous.cells[selected].id) ?? 0 } else { 0 }
+    settle(mut s.chat, "$APPLIED$count of ${review.changes.len()} edits")
     changed_by_review(mut s)
     s.chat.undo = .Some(UndoReview { book: move previous, buffers: move removed, selected })
     s.status = "Applied $count changes"
@@ -157,5 +161,6 @@ priv fn undo_changes(mut s: State) needs { std.sys.Fs } {
     s.book = move undo.book
     s.selected = undo.selected
     changed_by_review(mut s)
+    settle_undo(mut s.chat)
     s.status = "Undid assistant edits"
 }

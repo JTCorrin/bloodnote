@@ -154,6 +154,9 @@ priv fn advance(mut s: State, mut scene: ui.Scene<Msg>, changed: bool) -> Step {
     }
     let step = reveal(mut s, mut scene)
     if follow_chat(mut s, mut scene) { step.again = true }
+    let moved = follow_inline(mut s, mut scene)
+    if moved != 0.0 { step.shift += moved; step.again = true }
+    else if s.reveal.is_none() && resume_typing(mut s, scene) is .Some(target) { step.focus = .Some(target); step.again = true }
     let seen = observe(s, scene, step.shift)
     s.observed_frame = scene.frames
     if follow(mut s, move seen, changed || step.shift != 0.0) { step.again = true }

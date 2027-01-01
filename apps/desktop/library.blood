@@ -71,9 +71,14 @@ priv fn change_path(mut s: State, file: str, space: str, name: str) needs { std.
         s.status = "File unchanged. Check the name, existing backups and permissions."
         return
     }
+    // The open tab saves its own conversation under the new name.
     if current { s.file = dest.clone() }
+    else { move_chat(s.chats, std.path.join(s.folder, source), std.path.join(s.folder, dest)) }
     for i in 0..s.tabs.len() {
-        if s.tabs[i].file == file { s.tabs[i].file = dest.clone() }
+        if s.tabs[i].file == file {
+            s.tabs[i].file = dest.clone()
+            s.tabs[i].chat.stored = std.path.join(s.folder, dest)
+        }
     }
     if space == storage.LEARN { s.lessons_open = true }
     let _ = s.org.collapsed.remove(space)

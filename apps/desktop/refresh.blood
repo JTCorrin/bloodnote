@@ -56,7 +56,17 @@ priv fn refresh_book(mut s: State, manual: bool, discard: bool) needs { std.sys.
         return
     }
     let selected = if s.selected < s.book.cells.len() { s.book.cells[s.selected].id } else { 0 }
-    let tab = Tab { file: s.file.clone(), book: move snapshot.book, revision: .Some(snapshot.revision), backup_needed: true }
+    // The conversation is about this notebook, not one version of it. Proposals are.
+    interrupt_reply(mut s, "Stopped because the notebook was reloaded.")
+    settle(mut s.chat, "Edits not applied because the notebook was reloaded")
+    let chat = std.mem.replace(mut s.chat, Chat {})
+    keep_known(mut chat, snapshot.book)
+    chat.review = .None
+    chat.undo = .None
+    chat.target = .None
+    chat.revision += 1
+    reset_access(mut chat)
+    let tab = Tab { chat: move chat, file: s.file.clone(), book: move snapshot.book, revision: .Some(snapshot.revision), backup_needed: true }
     let index = s.current
     activate(mut s, index, move tab, true)
     s.selected = index_of_cell(s, selected) ?? 0
@@ -84,6 +94,9 @@ priv fn save_local_copy(mut s: State) needs { std.sys.Fs } {
         }
         if stamp.is_none() { continue }
         renamed(mut s, file)
+        // The original keeps its conversation. This copy continues with its own.
+        s.chat.stored = ""
+        s.chat.unsaved = true
         s.revision = stamp
         s.backup_needed = false
         s.retitled = false

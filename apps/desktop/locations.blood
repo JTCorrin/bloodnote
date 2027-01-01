@@ -188,7 +188,8 @@ priv fn change_location(mut s: State, move listing: Listing, last: str, mut jobs
     activate(mut s, 0, Tab { book: move starter, file: move file, trusted: true, create_needed: true }, true)
     if !last.is_empty() && s.org.library.files.contains(last) {
         if (storage.read_newer(std.path.join(s.folder, last), .None) ?? .None) is .Some(snap) {
-            activate(mut s, 0, Tab { book: move snap.book, file: last.clone(), revision: .Some(snap.revision), backup_needed: true }, true)
+            let chat = load_chat(s.chats, std.path.join(s.folder, last), snap.book)
+            activate(mut s, 0, Tab { chat: move chat, book: move snap.book, file: last.clone(), revision: .Some(snap.revision), backup_needed: true }, true)
         } else { s.status = "Could not reopen the previous notebook." }
     }
     keep_settings(mut s)

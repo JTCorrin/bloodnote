@@ -209,7 +209,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                                 }
                                 let id = s.book.cells[i].id
                                 if thread_index(s.chat, id) is .Some(k) && s.chat.threads[k].open {
-                                    chat_panel(s, s.chat.threads[k], false, mut v)
+                                    cell_chat(s, s.chat.threads[k], mut v)
                                 }
                             }
                         }
@@ -232,7 +232,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                 }
             }
             if s.chat.drawer && thread_index(s.chat, 0) is .Some(k) {
-                chat_panel(s, s.chat.threads[k], true, mut v)
+                chat_panel(s, s.chat.threads[k], mut v)
             } else if s.play.drawer != 0 { preview_drawer(s, mut v) }
         }
         suggestion_list(s, mut v)

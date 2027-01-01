@@ -19,6 +19,7 @@ priv struct RunBatch {
     approved: bool = false
 }
 
+@derive(std.Json)
 priv struct RunEntry {
     label: str
     ok: bool

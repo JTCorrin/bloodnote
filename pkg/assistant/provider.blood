@@ -15,14 +15,23 @@ priv fn user_message(r: Request) -> str {
     move text
 }
 
+/// Without this, a model repeats an earlier refusal after the person switches modes, or
+/// answers from source it saw several edits ago.
+priv const CONTINUITY: str = "This is one ongoing conversation about the notebook. Use the earlier messages to understand what the user refers to. They may come from another mode, where you could do more or less than now. Only the instructions above say what you can do now. Never repeat an earlier claim that you cannot do something unless it is still true. The notebook data with the latest question is current and replaces any source or output quoted earlier."
+
+priv fn omission(r: Request) -> str {
+    if r.omitted == 0 { "" } else { "${r.omitted} older exchanges are not included. Ask if you need something from them." }
+}
+
 priv fn prompt(r: Request) -> aiconnect.GenerateRequest {
     let messages: Vec<aiconnect.Message> = []
     for t in r.history {
         messages.push(aiconnect.Message.user(t.question))
-        messages.push(aiconnect.Message.assistant(t.answer))
+        messages.push(aiconnect.Message.assistant(if t.note.is_empty() { t.answer.clone() } else { "${t.answer}\n\n[Bloodnote status: ${t.note}]" }))
     }
     messages.push(aiconnect.Message.user(user_message(r)))
-    aiconnect.GenerateRequest.from_messages(move messages).with_system(SYSTEM).with_max_tokens(2048)
+    let system = if r.history.is_empty() { SYSTEM.clone() } else { "$SYSTEM $CONTINUITY ${omission(r)}" }
+    aiconnect.GenerateRequest.from_messages(move messages).with_system(system).with_max_tokens(2048)
 }
 
 /// Only local Ollama uses the HTTP worker. Keep diagnostics, tool calls

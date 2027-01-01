@@ -84,6 +84,8 @@ priv struct State {
     updater: Updater = Updater {}
     settings: Settings = Settings {}
     settings_path: str = ""
+    /// Where conversations are saved. Empty in tests, which then keep them in memory.
+    chats: str = ""
     panel: Option<Panel> = .None
     journal: Journal = Journal {}
     types: Types = Types {}
@@ -468,7 +470,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             if save(mut s) { refresh_library(mut s) }
             return
         }
-        .Select(i) => { if i < s.book.cells.len() { s.selected = i }; return }
+        .Select(i) => { leave_chat(mut s); if i < s.book.cells.len() { s.selected = i }; return }
         .Run(i) => {
             if i >= s.book.cells.len() { return }
             s.selected = i
@@ -549,6 +551,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         .Focus(_) => return
         .Pick(n) => { if !pick_suggestion(mut s, n) { return } }
         .Input { id, ev, advance, width } => {
+            leave_chat(mut s)
             if !handle_input(mut s, id, ev, advance, width) { return }
         }
     }
@@ -608,6 +611,7 @@ priv fn run(mut director: Director) -> u8 needs { std.sys.Poll, std.sys.Stdio, s
     if directing { s.director_pointer = .Some(Spot { x: 660.0, y: 120.0 }) }
     s.settings_path = if directing { std.path.join(dir.path(), "settings.json") } else { settings_file(home) }
     s.settings = load_settings(s.settings_path)
+    s.chats = if directing { std.path.join(dir.path(), "chats") } else { chat_folder(home) }
     let selected = s.settings.selected_folder.clone()
     if location_index(s, selected).is_some() { start_scan(mut s, mut scans, selected, "", true) }
     else if !s.settings.locations.is_empty() && s.org.library.files.contains(s.settings.local_last) {
@@ -647,6 +651,8 @@ priv fn run(mut director: Director) -> u8 needs { std.sys.Poll, std.sys.Stdio, s
             let name = describe(msg)
             if name.is_empty() { name = "handling input" } else { note(mut s.journal, name) }
             at = step(s.journal, held, name)
+            // Anything else may replace this tab, so its conversation has to be safe first.
+            if s.generation == generation && !(msg is .Input { .. } | .Chat(_)) { keep_chat(mut s, true) }
             if additional(s) && ready_to_save(s) && (msg is .Quit | .Location(.Switch(_)) | .New | .Learn(_) | .Tab(_) |
                 .Open(_) | .FollowLink(_) | .Save) {
                 begin_autosave(mut s, mut writes)
@@ -684,6 +690,7 @@ priv fn run(mut director: Director) -> u8 needs { std.sys.Poll, std.sys.Stdio, s
         if poll_scan(mut s, mut scans, mut jobs) { changed = true }
         if poll_chat(mut s, mut answers) { changed = true }
         if poll_agent(mut s, mut automated) { changed = true }
+        keep_chat(mut s, false)
         if poll_upgrade(mut s.updater, mut transfers) { changed = true }
         if poll_player(mut s, mut player) { changed = true }
         at = step(s.journal, held, "reading results")
@@ -712,7 +719,9 @@ priv fn run(mut director: Director) -> u8 needs { std.sys.Poll, std.sys.Stdio, s
         if look(mut s, mut runner, changed) || changed || moving { runner.invalidate_all() }
         slow(mut s.journal, "measuring the page and loading pictures", at, SLOW_MS)
     }
+    interrupt_reply(mut s, "Stopped when Bloodnote closed.")
     if s.dirty { let _ = save(mut s) }
+    keep_chat(mut s, true)
     if !s.settings.locations.is_empty() { remember_file(mut s); keep_settings(mut s) }
     if runner.open_error_count() > 0 { note(mut s.journal, "The window failed to open") }
     note(mut s.journal, "Bloodnote closed")
@@ -801,7 +810,7 @@ priv fn receive(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     // The press on the list may have moved the focus. Typing goes on in the cell.
     if msg is .Pick(_) && s.suggest is .Some(g) && index_of_cell(s, g.cell) is .Some(i) { cmds.focus(source_key(s, i)) }
     if msg is .Chat(.Draft { id, value }) {
-        if thread_index(s.chat, id) is .Some(k) { s.chat.threads[k].draft = value.clone() }
+        if thread_index(s.chat, id) is .Some(k) { s.chat.threads[k].draft = value.clone(); typed_draft(mut s.chat) }
         return
     }
     if msg is .Chat(.Filter(value)) { s.connection.query = value.clone(); return }

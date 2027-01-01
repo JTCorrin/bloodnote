@@ -5,6 +5,10 @@ namespace assistant
 pub struct Turn {
     pub question: str
     pub answer: str
+    /// Ask, Plan or Build. One conversation can move between them.
+    pub mode: str = ""
+    /// What Bloodnote knows happened to the reply, such as edits that were rejected.
+    pub note: str = ""
 }
 
 @derive(std.Json)
@@ -16,6 +20,8 @@ pub struct Request {
     pub context: str
     pub sources: Vec<Source> = []
     pub history: Vec<Turn>
+    /// Older exchanges that are still on screen but were too much to send.
+    pub omitted: u64 = 0
     pub question: str
 }
 
@@ -26,6 +32,30 @@ pub fn excerpt(value: str, limit: u64) -> str {
     if value.len() <= limit { return value.clone() }
     "${value[0..value.floor_char_boundary(limit)]}\n[truncated]"
 }
+
+/// Keep the newest exchanges that fit, oldest first. The last one is always complete because
+/// a follow-up usually refers to it. Earlier replies are shortened so more of them fit.
+pub fn recall(turns: Vec<Turn>, budget: u64) -> Vec<Turn> {
+    let kept: Vec<Turn> = []
+    let used = 0u64
+    let i = turns.len()
+    while i > 0 {
+        i -= 1
+        let t = turns[i].clone()
+        if !kept.is_empty() {
+            t.question = excerpt(t.question, 2000)
+            t.answer = excerpt(t.answer, 4000)
+        }
+        used += t.question.len() + t.answer.len() + t.note.len()
+        if !kept.is_empty() && used > budget { break }
+        kept.push(move t)
+    }
+    kept.reverse()
+    move kept
+}
+
+/// Local models have small context windows. Agents manage much longer ones.
+pub fn recall_budget(provider: str) -> u64 { if agent(provider) { 98304 } else { 24576 } }
 
 pub fn shareable(out: notebook.Output) -> bool {
     !out.stale && !out.encoded() && !out.text.is_empty() && !out.text.starts_with("image/svg+xml\n")
@@ -86,4 +116,16 @@ test "cell scope, whole notebook scope and textual outputs" {
     for provider in ["OpenAI", "OpenRouter", "Anthropic", "Other"] {
         assert !valid(provider, "model") && !valid(provider, "")
     }
+}
+
+test "recall keeps the newest exchanges in order, whole at the end and shortened before it" {
+    let turns: Vec<Turn> = []
+    for i in 0..30 { turns.push(Turn { question: "Question $i", answer: std.text.repeat("🩸", 2000), mode: "Ask" }) }
+    let kept = recall(turns, 24576)
+    assert kept.len() > 1 && kept.len() < 6
+    assert kept[kept.len() - 1].question == "Question 29" && kept[kept.len() - 1].answer.len() == 8000
+    assert kept[0].question == "Question ${30 - kept.len()}" && kept[0].answer.ends_with("[truncated]")
+    assert recall(turns, 98304).len() > kept.len()
+    // One reply over the budget is still worth more than no context at all.
+    assert recall(turns, 1).len() == 1 && recall([], 1).is_empty()
 }

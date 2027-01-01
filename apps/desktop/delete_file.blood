@@ -21,6 +21,7 @@ priv fn delete_file(mut s: State, mut jobs: Vec<compiler.Job>) needs { std.sys.F
             s.status = "Could not delete ${storage.stem(file)}. Check folder permissions."
             return
         }
+        let _ = remove_chat(s.chats, std.path.join(s.folder, file))
     }
     if tab is .Some(i) {
         if i == s.current {
@@ -90,7 +91,7 @@ priv fn delete_warning(file: str, mut v: ui.View<Msg>) {
                     v.describe_dialog()
                     v.text("title", "Delete ${storage.stem(file)}?", title)
                     v.text("where", "From ${space_label(storage.workspace(file))}", body)
-                    v.text("warning", "This permanently deletes the notebook and its backup. You can't undo it.", body)
+                    v.text("warning", "This permanently deletes the notebook, its backup and its conversations. You can't undo it.", body)
                     v.row("choices", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                         v.space()
                         action(mut v, "keep", "Cancel", .KeepFile)

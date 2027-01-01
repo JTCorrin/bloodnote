@@ -92,7 +92,9 @@ priv fn reveal(mut s: State, mut scene: ui.Scene<Msg>) -> Step {
     Step { focus: .Some(r.target), again: true }
 }
 
-/// `receive` would start another jump.
-priv fn refocus(mut _s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+/// `receive` would start another jump. The drawer's composer draws its own caret, so it has to
+/// hear about focus changes.
+priv fn refocus(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if msg is .Focus(target) { cmds.focus(target) }
+    else if msg is .Chat(.Compose { .. }) { s.messages.push(move msg) }
 }

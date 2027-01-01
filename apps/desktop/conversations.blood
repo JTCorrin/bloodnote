@@ -1,0 +1,174 @@
+namespace desktop
+
+/// Conversations outlive the window but stay out of the notebook, which people share. Each
+/// notebook has one private file, named after a digest of the notebook's path.
+@derive(std.Json)
+priv struct SavedChat {
+    version: u64 = 1
+    notebook: str
+    threads: Vec<Thread>
+}
+
+priv const CHAT_BYTES: u64 = 67108864
+/// Exchanges kept for each thread. Only the newest that fit are sent with a question.
+priv const CHAT_TURNS: u64 = 40
+/// Wait for a pause in typing before saving an unsent draft.
+priv const DRAFT_NS: u64 = 1000000000
+
+priv fn chat_folder(home: str) -> str needs { std.sys.Env } {
+    std.path.join(private_folder(home, "Library/Application Support/Bloodnote", "XDG_STATE_HOME", ".local/state"), "chats")
+}
+
+priv fn chat_file(folder: str, notebook: str) -> str {
+    let digest = std.hash.blake3(std.bytes.of_str(notebook).view_of())
+    let name = ""
+    for i in 0..32 {
+        name.push_byte(std.enc.hex_digit_lower((digest[i] >> 4).to_u64()) & 127)
+        name.push_byte(std.enc.hex_digit_lower((digest[i] & 15).to_u64()) & 127)
+    }
+    std.path.join(folder, "$name.json")
+}
+
+priv fn notebook_path(s: State) -> str { std.path.join(s.folder, s.file) }
+
+/// Nothing a person would miss: an opened chat without a message or a draft.
+priv fn blank(t: Thread) -> bool { t.turns.is_empty() && t.draft.trim().is_empty() }
+
+priv fn load_chat(folder: str, notebook: str, book: notebook.Notebook) -> Chat needs { std.sys.Fs } {
+    let chat = Chat { stored: notebook.clone() }
+    if folder.is_empty() { return move chat }
+    let path = chat_file(folder, notebook)
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, CHAT_BYTES) ?? { return move chat }
+    let saved = std.json.decode_bytes<SavedChat>(bytes.view_of()) ?? SavedChat { version: 0, notebook: "", threads: [] }
+    if saved.version != 1 || saved.notebook != notebook {
+        // Possibly from a newer Bloodnote. Keep it, because the next save uses the same name.
+        let _ = try std.sys.Fs.rename(path, "$path.unreadable")
+        return move chat
+    }
+    chat.threads = move saved.threads
+    keep_known(mut chat, book)
+    for k in 0..chat.threads.len() { chat.threads[k].error = "" }
+    // Proposals live in memory only, so an unanswered review cannot be picked up again.
+    settle(mut chat, "Edits not applied")
+    chat.unsaved = false
+    move chat
+}
+
+/// Cell IDs are never reused, so a thread without its cell can never come back.
+priv fn keep_known(mut chat: Chat, book: notebook.Notebook) {
+    let all = std.mem.replace(mut chat.threads, [])
+    for t in move all {
+        if t.id == 0 || assistant.locate(book, t.id).is_some() { chat.threads.push(move t) }
+    }
+}
+
+priv fn write_chat(folder: str, notebook: str, chat: Chat) -> bool needs { std.sys.Fs } {
+    let path = chat_file(folder, notebook)
+    let threads: Vec<Thread> = []
+    for t in chat.threads { if !blank(t) { threads.push(t.clone()) } }
+    if threads.is_empty() { return remove_chat(folder, notebook) }
+    let data = std.json.encode(SavedChat { notebook: notebook.clone(), threads: move threads })
+    if data.len() > CHAT_BYTES { return false }
+    if !(std.sys.Fs.exists(folder) ?? false) {
+        std.sys.Fs.make_dir_all(std.path.parent(folder) ?? ".") ?? { return false }
+        std.sys.Fs.create_dir_mode(folder, 448) ?? { return false }
+    }
+    // Readable by this account only. Rename last, so a crash leaves the old or the new chat.
+    let staged = std.sys.AtomicFile.create(path, 384) ?? { return false }
+    std.sys.AtomicFile.write_all(staged, std.bytes.of_str(data).view_of()) ?? {
+        std.sys.AtomicFile.abort(move staged)
+        return false
+    }
+    std.sys.AtomicFile.commit(move staged) ?? { return false }
+    true
+}
+
+priv fn remove_chat(folder: str, notebook: str) -> bool needs { std.sys.Fs } {
+    if folder.is_empty() { return true }
+    let path = chat_file(folder, notebook)
+    if !(std.sys.Fs.exists(path) ?? { return false }) { return true }
+    std.sys.Fs.remove(path) ?? { return false }
+    true
+}
+
+/// A notebook that is not open in this tab got another path.
+priv fn move_chat(folder: str, old: str, new: str) needs { std.sys.Fs } {
+    if folder.is_empty() || old == new { return }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(chat_file(folder, old), CHAT_BYTES) ?? { return }
+    let saved = std.json.decode_bytes<SavedChat>(bytes.view_of()) ?? { return }
+    if write_chat(folder, new, Chat { threads: move saved.threads }) { let _ = remove_chat(folder, old) }
+}
+
+priv fn typed_draft(mut chat: Chat) {
+    chat.unsaved = true
+    chat.due = std.perf.now_ns() + DRAFT_NS
+}
+
+/// Save the open conversation if it changed or its notebook was renamed. `now` skips the
+/// pause for typing, for example before another tab takes its place.
+priv fn keep_chat(mut s: State, now: bool) needs { std.sys.Fs } {
+    if s.chats.is_empty() { return }
+    let clock = std.perf.now_ns()
+    // Leaving a tab can add the part of a reply that had arrived.
+    for i in 0..s.tabs.len() {
+        if !s.tabs[i].chat.unsaved || s.tabs[i].create_needed || clock < s.tabs[i].chat.due { continue }
+        let path = std.path.join(s.folder, s.tabs[i].file)
+        if write_chat(s.chats, path, s.tabs[i].chat) {
+            s.tabs[i].chat.stored = move path
+            s.tabs[i].chat.unsaved = false
+        } else { s.tabs[i].chat.due = clock + RETRY_NS }
+    }
+    if clock < s.chat.due && !now { return }
+    if s.create_needed {
+        // A conversation belongs to a file. Save the notebook first, as running a cell does.
+        let started = false
+        for t in s.chat.threads { if !t.turns.is_empty() { started = true } }
+        if !started || !s.chat.unsaved || s.places.readonly || s.places.unavailable { return }
+        s.dirty = true
+        if additional(s) {
+            if s.deadline == 0 { s.deadline = clock }
+            return
+        }
+        if !save(mut s) { s.chat.due = clock + RETRY_NS; return }
+    }
+    let path = notebook_path(s)
+    if !s.chat.unsaved && s.chat.stored == path { return }
+    if !write_chat(s.chats, path, s.chat) {
+        s.chat.unsaved = true
+        s.chat.due = clock + RETRY_NS
+        s.status = "Could not save the conversation. It is still open."
+        note(mut s.journal, "Assistant · conversation not saved")
+        return
+    }
+    if !s.chat.stored.is_empty() && s.chat.stored != path { let _ = remove_chat(s.chats, s.chat.stored) }
+    s.chat.stored = move path
+    s.chat.unsaved = false
+}
+
+/// Record what became of the last proposals. The next request tells the model about it.
+priv fn settle(mut chat: Chat, outcome: str) {
+    let k = thread_index(chat, 0) ?? { return }
+    let i = chat.threads[k].turns.len()
+    while i > 0 {
+        i -= 1
+        if chat.threads[k].turns[i].outcome != WAITING { continue }
+        chat.threads[k].turns[i].outcome = outcome.clone()
+        chat.unsaved = true
+        return
+    }
+}
+
+priv const WAITING: str = "Edits waiting for your review"
+priv const APPLIED: str = "Applied "
+
+priv fn settle_undo(mut chat: Chat) {
+    let k = thread_index(chat, 0) ?? { return }
+    let i = chat.threads[k].turns.len()
+    while i > 0 {
+        i -= 1
+        if !chat.threads[k].turns[i].outcome.starts_with(APPLIED) { continue }
+        chat.threads[k].turns[i].outcome = "Applied, then undone"
+        chat.unsaved = true
+        return
+    }
+}
