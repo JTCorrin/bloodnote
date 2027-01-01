@@ -437,7 +437,7 @@ library from an early preview keeps working in place.
 Bloodnote checks for external edits when you return to a tab. While an agent is editing the
 current notebook, use **Refresh** beside **Move** or press **⌘ R** on macOS or **Ctrl R**
 on Linux. This also rescans the sidebar. An unchanged file keeps its undo history. A changed
-file loads with fresh editor buffers and asks for approval before code runs again.
+file loads with fresh editor buffers and, by default, asks for approval before code runs again.
 
 If both copies changed, autosave pauses. **Save my edits as a copy** keeps your changes in
 a separate file in the same workspace and leaves the agent's original in the sidebar.
@@ -450,7 +450,11 @@ If the file is temporarily missing or incomplete, wait for the writer to finish 
 - Before changing a reopened notebook, Bloodnote keeps the earlier version in a `.bnotes.bak` file beside it.
 - Avoid editing the same file in two windows. The last save wins, and a new title in one window leaves the
   other saving under the old name.
-- Reopened files ask for trust before running anything.
+
+By default, reopened notebooks ask you to **Trust and run**. To skip this prompt for **Run** and
+**Run all** in every notebook, turn on **Settings → Allow All**. Bloodnote remembers the setting
+across restarts. Only enable it if you trust the code you run, since it runs with your account’s
+permissions. Inspect, package installation and assistant permissions stay separate.
 
 **Workspaces** are folders one level below the library. Click **+** beside Workspaces to add one, then
 drag a notebook onto it or choose **Move**. The grid shows all other folders and scrolls after three rows. **Rename** changes the filename, which then

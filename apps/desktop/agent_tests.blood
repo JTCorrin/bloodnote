@@ -34,6 +34,8 @@ test "agent checks and corrects staged Blood with permission then applies verifi
         let jobs = Vec.new_linear<compiler.Job>()
         defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
         let s = simulated_agent(root.path())
+        // Allow All only applies to the user's Run and Run all actions.
+        s.settings.allow_all_runs = true
         let before = std.json.encode(s.book)
         let bad = assistant.Change { action: "update", id: 3, source: "missing_name(22)" }
         request_fixture(s, assistant.RunRequest { nonce: 1, ids: [3], check_only: true }, [bad.clone()])

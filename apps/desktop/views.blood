@@ -91,6 +91,25 @@ priv fn cell(s: State, i: u64, mut v: ui.View<Msg>) {
     }
 }
 
+/// Keep the decision visible above the scroll area while the notebook stays editable.
+priv fn trust_prompt(s: State, i: u64, mut v: ui.View<Msg>) {
+    let frame = v.style(ui.Style { bg: .Some(grey(18)), border: .Some(grey(89)), border_w: 1.0, radius: 5.0 })
+    let title = v.style(text(14.0, ui.FACE_SEMIBOLD, grey(246)))
+    let detail = v.style(text(13.0, ui.FACE_REGULAR, grey(211)))
+    let approve = v.style(ui.Style { bg: .Some(ui.Color.srgb(187, 32, 45, 1.0)), hover_bg: .Some(ui.Color.srgb(211, 40, 54, 1.0)),
+        radius: 4.0, pad: ui.Insets.xy(10.0, 5.0), ..text(12.0, ui.FACE_SEMIBOLD, grey(255)) })
+    let target = permission_target(s, i)
+    v.col("trust", ui.Box { style: frame, pad: ui.Insets.xy(12.0, 9.0), gap: 5.0 }) { mut v =>
+        v.text_box("title", if s.inspecting { "Inspect $target?" } else { "Trust this notebook to run $target?" }, .Fill, .Hug, title)
+        v.text_box("detail", if s.inspecting { "This sends code to the local Blood language server once." }
+            else { "This runs native code with your permissions." }, .Fill, .Hug, detail)
+        v.row("choices", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.button_styled("yes", permission_action(s), approve, .Confirm)
+            action(mut v, "no", "Cancel", .Dismiss)
+        }
+    }
+}
+
 priv fn draw(s: State, mut v: ui.View<Msg>) {
     let base = v.style(ui.Style { bg: .Some(grey(11)) })
     let rail = v.style(ui.Style { bg: .Some(grey(18)), border: .Some(grey(49)), border_w: 1.0 })
@@ -153,13 +172,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                         action(mut v, "stay", "Keep editing", .StayOpen)
                     }
                 }
-                if s.confirm.is_some() {
-                    v.row("trust", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                        v.label(if s.inspecting { "Send this code to the local Blood language server?" } else { "This runs native code with your permissions." })
-                        action(mut v, "yes", if s.inspecting { "Inspect once" } else { "Trust and run" }, .Confirm)
-                        action(mut v, "no", "Cancel", .Dismiss)
-                    }
-                }
+                if s.confirm is .Some(i) { trust_prompt(s, i, mut v) }
                 if s.chat.drawer && s.reply is .Some(work) && work.permission is .Some(ask) {
                     tool_prompt(s.settings.provider, work.started, ask, mut v)
                 } else if s.chat.drawer && s.reply is .Some(job) && job.task.batch is .Some(batch) && !batch.approved {

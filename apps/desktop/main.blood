@@ -10,7 +10,7 @@ priv enum Msg {
     Quit, Discard, StayOpen, Refresh, SaveLocalCopy, ReloadDisk,
     Expand { id: u64 }, ClosePreview, StopPreview, PreviewEvent { event: PreviewInput },
     Play { id: u64 }, StopSound,
-    Show { panel: Panel }, SetHints { on: bool }, CopyLogs,
+    Show { panel: Panel }, SetHints { on: bool }, SetAllowAllRuns { on: bool }, CopyLogs,
     FileMenu { menu: FileMenu }, AskDelete { file: str }, DeleteFile, KeepFile,
     ResizePreview { event: ui.DragEvent, width: f32 },
     Tab { index: u64 }, CloseTab { index: u64 },
@@ -191,7 +191,7 @@ priv fn launch(mut s: State, mut jobs: Vec<compiler.Job>, index: u64)
     while i < s.book.cells.len() && s.book.cells[i].kind == .Markdown { i += 1 }
     if i >= s.book.cells.len() { s.all = false; return }
     if needs_restore(s) { s.all = false; show_packages(mut s); return }
-    if !s.trusted { s.confirm = .Some(i); return }
+    if !s.trusted && !s.settings.allow_all_runs { ask_permission(mut s, i, false); return }
     end_preview(mut s, mut jobs)
     let plan = execution.plan(s.book, i)
     let visual = plan.ui
@@ -274,13 +274,30 @@ priv fn conclude(mut s: State, mut jobs: Vec<compiler.Job>, i: u64, status: str)
 priv fn calm(msg: Msg) -> bool {
     msg is .Input { .. } | .Title(_) | .Select(_) | .Save | .Raw(_) | .RenderMarkdown(_) | .HideFind | .FindText(_)
         | .StepMatch(_) | .ToggleHint | .Reference | .Search(_) | .CopyExample(_) | .HideInspection | .ToggleSpace(_)
-        | .ResizePreview { .. } | .Show(_) | .SetHints(_) | .CopyLogs | .KeepFile | .ClosePanel | .Draft(_)
+        | .ResizePreview { .. } | .Show(_) | .SetHints(_) | .SetAllowAllRuns(_) | .CopyLogs | .KeepFile | .ClosePanel | .Draft(_)
+}
+
+priv fn permission_action(s: State) -> str {
+    if s.inspecting { "Inspect once" } else { "Trust and run" }
+}
+
+priv fn permission_target(s: State, i: u64) -> str {
+    if s.all { "all cells" } else { "cell [${s.book.cells[i].id}]" }
+}
+
+priv fn ask_permission(mut s: State, i: u64, inspect: bool) needs { std.sys.Fs } {
+    s.inspecting = inspect
+    s.confirm = .Some(i)
+    s.status = waiting(s)
+    note(mut s.journal, s.status)
 }
 
 /// Say why a click did nothing. A silent window looks frozen.
 priv fn waiting(s: State) -> str {
     if s.active is .Some(i) && i < s.book.cells.len() { "Cell ${s.book.cells[i].id} is still busy. Press Stop first." }
-    else { "Answer the question above the cells first." }
+    else if s.confirm is .Some(i) {
+        "Choose “${permission_action(s)}” for ${permission_target(s, i)} or press Esc."
+    } else { "Ready" }
 }
 
 priv fn cancel(mut s: State, mut jobs: Vec<compiler.Job>) needs { std.sys.Process } {
@@ -354,7 +371,8 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         if msg is .PreviewEvent(_) { return }
         if !calm(msg) {
             s.status = waiting(s)
-            note(mut s.journal, "Not done, because a cell is busy or a question is open: ${describe(msg)}")
+            let action = describe(msg)
+            note(mut s.journal, if action.is_empty() { s.status } else { "$action blocked. ${s.status}" })
             return
         }
     }
@@ -382,6 +400,17 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         }
         .Show(panel) => { s.panel = .Some(panel); return }
         .SetHints(on) => { s.settings.hints = on; keep_settings(mut s); return }
+        .SetAllowAllRuns(on) => {
+            s.settings.allow_all_runs = on
+            // Changing a preference must never launch a pending request.
+            if on && s.confirm.is_some() && !s.inspecting {
+                s.confirm = .None
+                s.all = false
+                s.status = "Pending run cleared. Press Run again."
+            }
+            keep_settings(mut s)
+            return
+        }
         .CopyLogs => {
             let all = ""
             for line in s.journal.lines { all.push(line); all.push("\n") }
@@ -440,7 +469,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             s.selected = i
             s.all = false
             if needs_restore(s) { show_packages(mut s); return }
-            if !s.trusted { s.inspecting = true; s.confirm = .Some(i); return }
+            if !s.trusted { ask_permission(mut s, i, true); return }
             inspect_cell(mut s, mut jobs, i)
             return
         }
@@ -455,7 +484,13 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
             launch(mut s, mut jobs, i)
             return
         }
-        .Cancel | .Dismiss => { s.inspecting = false; s.confirm = .None; s.all = false; return }
+        .Cancel | .Dismiss => {
+            if s.confirm.is_some() { s.status = if s.inspecting { "Inspection cancelled" } else { "Run cancelled" } }
+            s.inspecting = false
+            s.confirm = .None
+            s.all = false
+            return
+        }
         .Find | .GoToMatch => return
         .HideFind => { s.finding = false; return }
         .FindText(query) => { s.find_text = move query; s.match_index = 0; return }
