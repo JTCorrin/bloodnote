@@ -67,8 +67,11 @@ priv struct Session {
     bytes: std.bytes.Bytes = std.bytes.Bytes.new()
     received: u64 = 0
     sent: u64 = 0
+    can_edit: bool = false
     interactive: bool = false
     serial: u64 = 0
+    progress: str = ""
+    signals: u64 = 0
     calls: Vec<ToolDescription> = []
     declined: bool = false
     wait_ns: u64 = 60000000000
@@ -161,17 +164,32 @@ priv fn exchange(mut s: Session, mut child: std.sys.IoChild, id: u64, method: st
         if !call.is_empty() {
             if packet.get_view("id") is .Some(key) {
                 if call == "session/request_permission" {
-                    if id == 4 && s.interactive && permission_reply(mut s, packet, key) is .Some(reply) {
+                    if id == 4 && s.interactive && s.can_edit && permission_reply(mut s, packet, key) is .Some(reply) {
                         if !rpc_write(mut child, reply) { return .None }
                         continue
+                    }
+                    if s.interactive && s.signals < 256 {
+                        s.signals += 1
+                        let frame = std.json.encode(AgentFrame { progress: "Tool request cancelled · declined or no safe one-time option" })
+                        std.sys.Stdio.write_out("$frame\n") ?? { return .None }
                     }
                     s.declined = true
                 }
                 if !rpc_write(mut child, refusal(key, call)) { return .None }
             } else if id == 4 && call == "session/update" && packet.get_view("params") is .Some(update) {
                 if s.interactive { remember_tool(mut s, update) }
+                if s.interactive && s.signals < 256 {
+                    let progress = agent_progress(update, s.id)
+                    if !progress.is_empty() && progress != s.progress {
+                        s.progress = progress.clone()
+                        s.signals += 1
+                        let frame = std.json.encode(AgentFrame { progress: move progress })
+                        std.sys.Stdio.write_out("$frame\n") ?? { return .None }
+                    }
+                }
                 let text = agent_text(update, s.id)
                 if text.is_empty() { continue }
+                s.progress = ""
                 s.sent += text.len()
                 if s.sent > MAX_OUTPUT { s.error = 5; return .None }
                 if !emit_reply(s.interactive, text) { return .None }
@@ -206,14 +224,14 @@ priv fn agent_prompt(r: Request) -> str {
 }
 
 priv fn converse(mut child: std.sys.IoChild, dir: str, request: Option<Request>, interactive: bool) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Fs } {
-    let s = Session {}
+    let s = Session { interactive }
     let hello = "{\"protocolVersion\":1,\"clientCapabilities\":{},\"clientInfo\":{\"name\":\"bloodnote\",\"version\":\"0.1.1\"}}"
     let intro = exchange(mut s, mut child, 1, "initialize", hello) ?? { return s.error }
     let version = intro.get_view("protocolVersion") ?? { return 13 }
     if version.as_u64() != .Some(1) { return 13 }
     let servers = "[]"
     if request is .Some(r) && !r.edit_dir.is_empty() {
-        s.interactive = interactive
+        s.can_edit = true
         let exe = std.sys.Process.self_path() ?? { return 1 }
         let mode = if r.agent_limit > 0 { "--notebook-agent" } else { "--notebook-mcp" }
         if r.agent_limit > 0 { s.wait_ns = 600000000000 }
@@ -245,7 +263,9 @@ priv fn converse(mut child: std.sys.IoChild, dir: str, request: Option<Request>,
     if reason != "end_turn" { return 13 }
     if s.sent == 0 {
         if r.edit_dir.is_empty() { return 13 }
-        let note = if s.declined { "Tool permission declined." } else { "Agent finished without a text reply." }
+        let edits = read_changes(r.edit_dir) ?? []
+        let note = if !edits.is_empty() { "Staged ${edits.len()} notebook changes for review." }
+            else if s.declined { "Tool permission declined." } else { "Agent finished without a text reply." }
         if !emit_reply(s.interactive, note) { return 1 }
     }
     0

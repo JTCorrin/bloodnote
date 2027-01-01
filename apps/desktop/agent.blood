@@ -72,7 +72,7 @@ priv fn receive_run(s: State, dir: str, mut task: AgentTask, request: assistant.
         fail_request(dir, mut task, "Invalid code cells, UI preview or batch over 1 MiB. Run previews manually.")
         return
     }
-    batch.approved = s.chat.granted
+    batch.approved = s.chat.granted || s.chat.full
     task.batch = .Some(move batch)
 }
 
@@ -84,6 +84,7 @@ priv fn authorize_run(mut s: State, nonce: u64, session: bool) {
         if batch.request.nonce == nonce && !batch.approved {
             batch.approved = true
             s.chat.granted = session
+            progress(mut job, if session { "Runs allowed for session" } else { "Run request approved" })
         }
         job.task.batch = .Some(move batch)
     }
@@ -187,7 +188,15 @@ priv fn poll_agent(mut s: State, mut jobs: Vec<compiler.Job>) -> bool
         return true
     }
     let .Some(job) = s.reply.take() else { return false }
+    let before = job.task.activity.len()
     let changed = (job.permission.is_none() || !jobs.is_empty()) && drive_agent(mut s, job.edit_dir, mut job.task, mut jobs)
+    if job.task.activity.len() > before {
+        let item = job.task.activity[before]
+        let status = if item.ok { "passed" } else { "failed" }
+        let label = "$status · ${item.label}"
+        progress(mut job, label)
+        flush_steps(mut s.journal, mut job)
+    }
     s.reply = .Some(move job)
     changed
 }

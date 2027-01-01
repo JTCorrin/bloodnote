@@ -14,28 +14,18 @@ priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
         v.row("head", ui.Box { gap: 5.0, align: .Center }) { mut v =>
             v.text("scope", if drawer { "Notebook assistant" } else { "Assistant  ·  Cell [$id]" }, heading)
             v.space()
-            action(mut v, "model", "Model", .Chat(.Setup(id)))
+            action(mut v, "model", "Setup", .Chat(.Setup(id)))
             action(mut v, "clear", "Clear", .Chat(.Clear(id)))
             action(mut v, "hide", "Close", .Chat(.Hide(id)))
         }
         let scope = if drawer { "all cells" } else { "this cell" }
-        let model = s.settings.model
-        let short = if model.is_empty() { "Agent default" } else if model.len() > 25 { "${model[0..model.floor_char_boundary(24)]}…" } else { model.clone() }
-        v.text("provider", "${s.settings.provider}  /  $short", small)
         let editing = drawer && s.chat.editing && assistant.agent(s.settings.provider)
         let agent_mode = editing && s.chat.agent_mode
-        if drawer && s.chat.review.is_none() {
-            if assistant.agent(s.settings.provider) { mode_row(s, mut v) }
-            if s.chat.undo.is_some() && s.reply.is_none() { action(mut v, "undo", "Undo assistant edits", .Chat(.Undo)) }
-        }
+        if drawer { drawer_options(s, mut v) }
+        else { v.text("provider", s.settings.provider, small) }
         let notice = if assistant.agent(s.settings.provider) { "Send shares $scope, text output and chat with ${s.settings.provider}. The agent may use cloud services and its own tools." }
             else { "Send shares $scope, current text output and recent chat." }
         v.text_box("notice", notice, .Fill, .Hug, small)
-        if agent_mode && s.chat.review.is_none() {
-            let rule = if s.chat.granted { "Session access enabled. Native code can run without further prompts." }
-                else { "Ask before each check or run. Text results go to the agent." }
-            v.text_box("policy", rule, .Fill, .Hug, if s.chat.granted { accent } else { small })
-        }
         let referenced = drawer && !asking && s.chat.target.is_some()
         if referenced && s.chat.target is .Some(target) {
             v.row("attachment", ui.Box { gap: 5.0, align: .Center }) { mut v =>
@@ -48,13 +38,9 @@ priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
         if !t.error.is_empty() { v.text_box("error", t.error, .Fill, .Hug, accent) }
         if drawer || asking || !t.turns.is_empty() {
             let height = if drawer { ui.Sizing.Fill } else { ui.Sizing.Fixed(194.0) }
-            v.scroll("history-${t.epoch}", ui.Box { h: height }) { mut v =>
-                v.col("answers", ui.Box { gap: 10.0 }) { mut v =>
-                    if asking && s.reply is .Some(job) {
-                        v.text_box("pending", t.draft, .Fill, .Hug, small)
-                        if job.task.limit > 0 { agent_activity(job.task.activity, false, mut v) }
-                        v.text_box("stream", if job.permission.is_some() && job.partial.is_empty() { "Review the tool request in the main pane." } else if job.partial.is_empty() { "Waiting for a reply…" } else { job.partial.clone() }, .Fill, .Hug, body)
-                    }
+            let black = v.style(ui.Style { bg: .Some(grey(7)), radius: 7.0 })
+            v.scroll("history-${t.epoch}", ui.Box { h: height, style: black }) { mut v =>
+                v.col("answers", ui.Box { gap: 14.0, pad: ui.Insets.all(10.0) }) { mut v =>
                     if referenced && s.chat.target is .Some(target) {
                         let attachment = cell_attachment(s, target) ?? "Reference unavailable. Remove it and try again."
                         v.text_box("reference", attachment, .Fill, .Hug, body)
@@ -64,13 +50,13 @@ priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
                         v.text("intro", if agent_mode { "Ask the agent to create, test and correct cells. You review the changes before saving." } else if editing { "Describe the changes to propose. You can review each one before applying it." } else { "Ask about the notebook, its definitions or a compiler error. Chats stay in this tab." }, body)
                     }
                     for j in 0..t.turns.len() {
-                        let i = t.turns.len() - 1 - j
+                        let i = if drawer { j } else { t.turns.len() - 1 - j }
                         let exchange = t.turns[i]
                         let turn = exchange.turn
                         v.col("turn-$i", ui.Box { gap: 6.0 }) { mut v =>
-                            v.text("you", turn.question, small)
+                            question_bubble(s, turn.question, drawer, mut v)
                             v.row("answer", ui.Box { align: .Center }) { mut v =>
-                                let label = if !drawer || !assistant.agent(t.provider) { "Assistant" } else if exchange.agent_mode { "Agent" } else if exchange.editing { "Edit" } else { "Ask" }
+                                let label = if !drawer || !assistant.agent(t.provider) { "Assistant" } else { mode_name(exchange.editing, exchange.agent_mode) }
                                 v.text("name", label, accent)
                                 v.space()
                                 if !drawer && exchange.complete && s.reply.is_none() && s.chat.review.is_none() &&
@@ -82,21 +68,28 @@ priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
                                 }
                                 icon_action(mut v, "copy", .Copy, "Copy reply", .Chat(.Copy { id, index: i }))
                             }
-                            if drawer && j == 0 && (!exchange.editing || !exchange.complete) && s.reply.is_none() &&
+                            if drawer && i + 1 == t.turns.len() && (!exchange.editing || !exchange.complete) && s.reply.is_none() &&
                                 s.chat.review.is_none() && s.chat.target.is_none() && t.draft.trim().is_empty() &&
                                 assistant.agent(s.settings.provider) && t.provider == s.settings.provider {
                                 v.row("retry", ui.Box {}) { mut v =>
-                                    action(mut v, "edit", "Retry in Edit", .Chat(.RetryEdit(exchange.epoch)))
+                                    action(mut v, "edit", "Retry in Plan", .Chat(.RetryEdit(exchange.epoch)))
                                 }
                             }
-                            if !exchange.activity.is_empty() {
+                            if !exchange.activity.is_empty() || !exchange.steps.is_empty() {
                                 v.row("activity", ui.Box {}) { mut v =>
-                                    action(mut v, "toggle", if exchange.details { "Hide results" } else { "Show results" }, .Chat(.Details(exchange.epoch)))
+                                    action(mut v, "toggle", if exchange.details { "Hide activity" } else { "Activity (${exchange.steps.len()})" }, .Chat(.Details(exchange.epoch)))
                                 }
+                                if exchange.details { step_list(exchange.steps, true, mut v) }
                                 agent_activity(exchange.activity, exchange.details, mut v)
                             }
                             answer_view(turn.answer, body, mut v)
                         }
+                    }
+                    if asking && s.reply is .Some(job) {
+                        question_bubble(s, t.draft, drawer, mut v)
+                        v.text("working", if job.permission.is_some() { "Waiting for tool permission" } else { "Working…" }, accent)
+                        step_list(job.steps, false, mut v)
+                        if !job.partial.is_empty() { v.text_box("stream", job.partial, .Fill, .Hug, body) }
                     }
                 }
             }
@@ -110,7 +103,7 @@ priv fn chat_panel(s: State, t: Thread, drawer: bool, mut v: ui.View<Msg>) {
                     let hint = if std.os.macos() { "⌘ Enter to send" } else { "Ctrl Enter to send" }
                     v.text("hint", if t.draft.len() > 8192 { "Over 8 KiB" } else { hint }, small)
                     v.space()
-                    send_button(s, 0, if agent_mode { "Start agent" } else if editing { "Send edit" } else { "Ask" }, mut v)
+                    send_button(s, 0, if agent_mode { "Build" } else if editing { "Plan" } else { "Ask" }, mut v)
                 }
             }
         } else {

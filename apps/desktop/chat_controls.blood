@@ -1,0 +1,105 @@
+namespace desktop
+
+priv fn chat_menu(mut s: State, key: str, mut children: Vec<std.sys.IoChild>) needs { std.sys.Process } {
+    if !s.chat.drawer || s.chat.review.is_some() { return }
+    if key == s.chat.menu { s.chat.menu = ""; return }
+    if key != "access" && s.reply.is_some() { return }
+    s.chat.menu = key.clone()
+    if key != "models" { return }
+    s.edit_provider = s.settings.provider.clone()
+    s.connection.query = ""
+    if s.connection.provider != s.settings.provider || !s.connection.connected {
+        start_connection(mut s, mut children, true)
+    }
+}
+
+priv fn choose_model(mut s: State, value: str) needs { std.sys.Fs } {
+    if !s.chat.drawer || s.chat.menu != "models" || s.reply.is_some() ||
+        !s.connection.operation.is_empty() || !assistant.valid(s.settings.provider, value) { return }
+    if !value.is_empty() && (s.connection.provider != s.settings.provider || !s.connection.models.contains(value)) { return }
+    s.settings.model = value.clone()
+    reset_access(mut s.chat)
+    keep_settings(mut s)
+}
+
+priv fn set_access(mut s: State, full: bool) needs { std.sys.Fs } {
+    if !s.chat.drawer || !s.chat.editing || s.chat.menu != "access" || !assistant.agent(s.settings.provider) { return }
+    reset_access(mut s.chat)
+    s.chat.full = full
+    if full {
+        note(mut s.journal, "Assistant · full permissions enabled for this session")
+        if s.reply is .Some(work) && work.task.batch is .Some(batch) && !batch.approved {
+            let nonce = batch.request.nonce
+            authorize_run(mut s, nonce, false)
+        }
+    } else { note(mut s.journal, "Assistant · ask before tools and runs") }
+}
+
+priv fn menu_option(mut v: ui.View<Msg>, key: str, label: str, description: str, selected: bool, move choice: ChatAction) {
+    let ink = if selected { ui.Color.srgb(255, 115, 123, 1.0) } else { grey(241) }
+    let style = v.style(ui.Style { bg: .Some(if selected { grey(41) } else { grey(28) }), hover_bg: .Some(grey(50)), radius: 5.0 })
+    v.col(key, ui.Box { style, pad: ui.Insets.xy(10.0, 7.0), gap: 3.0 }) { mut v =>
+        v.text("name", label, v.style(text(13.0, ui.FACE_SEMIBOLD, ink)))
+        v.text_box("hint", description, .Fill, .Hug, v.style(text(12.0, ui.FACE_REGULAR, grey(195))))
+    }
+    v.on_click(.Chat(move choice))
+    v.describe_click_label(label)
+}
+
+priv fn drawer_options(s: State, mut v: ui.View<Msg>) {
+    let acp = assistant.agent(s.settings.provider)
+    let editing = acp && s.chat.editing
+    let build = editing && s.chat.agent_mode
+    let mode = mode_name(editing, build)
+    let access = if s.chat.full { "Full permissions" } else if s.chat.granted { "Runs allowed" } else { "Ask before" }
+    let alert = v.style(text(12.0, ui.FACE_SEMIBOLD, ui.Color.srgb(255, 118, 125, 1.0)))
+    let soft = v.style(text(12.0, ui.FACE_REGULAR, grey(196)))
+    let model = s.settings.model
+    let short = if model.is_empty() { if acp { "Default" } else { "Select model" } }
+        else if model.len() > 26 { "${model[0..model.floor_char_boundary(24)]}…" } else { model.clone() }
+    let label = "${s.settings.provider}  /  $short"
+    if s.reply.is_none() && s.chat.review.is_none() {
+        action(mut v, "models", "$label  ▾", .Chat(.Menu("models")))
+    } else { v.text_box("current", label, .Fill, .Hug, soft) }
+    if s.chat.menu == "models" {
+        let c = s.connection
+        v.col("models-menu", ui.Box { gap: 6.0 }) { mut v =>
+            if c.operation.is_empty() {
+                v.row("choices", ui.Box { gap: 5.0 }) { mut v =>
+                    if acp { action(mut v, "default", "Agent default", .Chat(.DefaultModel)) }
+                    action(mut v, "reload", "Refresh", .Chat(.RefreshModels))
+                    action(mut v, "setup", "Provider…", .Chat(.Setup(0)))
+                }
+            }
+            if c.provider == s.settings.provider {
+                v.text_box("status", c.status, .Fill, .Hug, if c.failed { alert } else { soft })
+                if !c.models.is_empty() { model_picker(c, model, mut v) }
+            }
+        }
+        return
+    }
+    if !acp || s.chat.review.is_some() { return }
+    v.row("mode", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+        if s.reply.is_none() { action(mut v, "select", "$mode  ▾", .Chat(.Menu("mode"))) }
+        else { v.text("active", mode, alert) }
+        if editing {
+            action(mut v, "access", "$access  ▾", .Chat(.Menu("access")))
+            if build && s.reply.is_none() { action(mut v, "limit", "Limit ${s.chat.limit}", .Chat(.Limit)) }
+            if s.chat.full || s.chat.granted { action(mut v, "revoke", "Revoke", .Chat(.Revoke)) }
+        } else { v.text("policy", "Read only", soft) }
+    }
+    if s.chat.menu == "mode" {
+        v.col("modes", ui.Box { gap: 3.0 }) { mut v =>
+            menu_option(mut v, "ask", "Ask", "Discuss the notebook without changing it.", !editing, .Mode(false))
+            menu_option(mut v, "plan", "Plan", "Draft cell edits for review without running them.", editing && !build, .Mode(true))
+            menu_option(mut v, "build", "Build", "Draft, check, run and fix cells before review.", build, .AgentMode)
+        }
+    } else if s.chat.menu == "access" && editing {
+        v.col("access-menu", ui.Box { gap: 3.0 }) { mut v =>
+            menu_option(mut v, "ask", "Ask before", "Approve individual tools and notebook runs.", !s.chat.full && !s.chat.granted, .Access(false))
+            menu_option(mut v, "full", "Full permissions", "Trust this agent for this notebook session. Tools and native code can access files and the network without prompting. You still review edits.", s.chat.full, .Access(true))
+        }
+    }
+    if s.chat.full { v.text_box("warning", "Full permissions · tools and runs allowed", .Fill, .Hug, alert) }
+    if s.chat.undo.is_some() && s.reply.is_none() { action(mut v, "undo", "Undo assistant edits", .Chat(.Undo)) }
+}

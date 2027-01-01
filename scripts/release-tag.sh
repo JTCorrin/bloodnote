@@ -6,7 +6,7 @@ if [[ $GITHUB_REF == refs/tags/v* ]]; then
   [[ $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-zA-Z.-]+)?$ ]] || exit 1
   echo "$GITHUB_REF_NAME"
 elif [[ $GITHUB_EVENT_NAME == push && $GITHUB_REF == refs/heads/main ]]; then
-  tag=v0.1.1-beta.12
+  tag=v0.1.1-beta.13
   notes=docs/releases/$tag.md
   changed=$(git diff --name-only --diff-filter=AM "$BEFORE" "$GITHUB_SHA" -- "$notes")
   if [[ $changed == "$notes" ]] && ! git show-ref --verify --quiet "refs/tags/$tag"; then

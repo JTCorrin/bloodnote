@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the packaged Ask → Edit transition with an isolated ACP stand-in."""
+"""Exercise the packaged Ask → Plan → Build transition with an isolated ACP stand-in."""
 import json
 import os
 from pathlib import Path
@@ -33,7 +33,18 @@ def exercise_agent(server, home):
         (home / "requested").touch()
         first = json.loads(call("check_cell", id=3))[0]
         assert not first["ok"] and "missing_name" in first["text"]
+        for number in (52, 53):
+            permission = dict(sessionId="example", toolCall=dict(title="bloodnote.update_cell", toolCallId=str(number)),
+                              options=[dict(kind="allow_once", name="Allow once", optionId="once")])
+            print(json.dumps(dict(jsonrpc="2.0", id=number, method="session/request_permission", params=permission)), flush=True)
+            assert json.loads(input())["result"]["outcome"] == dict(outcome="selected", optionId="once")
         call("update_cell", id=3, source="double(22)")
+        (home / "drafted").touch()
+        for _ in range(150):
+            if (home / "continue").exists():
+                break
+            time.sleep(0.1)
+        assert (home / "continue").exists()
         result = json.loads(call("run_cell", id=3))[0]
         assert result["ok"] and result["text"].strip() == "44"
         tools.stdin.close()
@@ -111,7 +122,7 @@ def desktop():
     agent_path.chmod(0o700)
     app = next(root.glob("Bloodnote-*-linux-x86_64/bloodnote"))
     env = dict(os.environ, HOME=str(home), PATH=str(home) + os.pathsep + os.environ["PATH"],
-               XDG_CONFIG_HOME=str(home / ".config"), BLOODNOTE_APP=str(app))
+               XDG_CONFIG_HOME=str(home / ".config"), XDG_STATE_HOME=str(home / ".state"), BLOODNOTE_APP=str(app))
 
     def click(x, y):
         subprocess.run(["xdotool", "mousemove", str(x), str(y), "click", "1"], check=True)
@@ -138,7 +149,8 @@ def desktop():
             time.sleep(5)
             click(465, 40)
             send("asked")
-            click(740, 90)
+            click(700, 98)
+            click(724, 193)
             send("prompt")
             assert not (home / "staged").exists()
             subprocess.run(["import", "-window", "root", root / "assistant-tool.png"], check=True)
@@ -150,16 +162,27 @@ def desktop():
             time.sleep(2)
             assert child.poll() is None
             assert any(json.loads(p.read_text())["cells"][0]["source"] == "# Tokenizer" for p in home.rglob("*.bnotes"))
-            click(796, 90)
+            click(700, 98)
+            click(724, 250)
             send("requested")
             subprocess.run(["import", "-window", "root", root / "assistant-permission.png"], check=True)
             assert not (home / "tested").exists()
-            click(176, 703)
+            click(754, 87)
+            click(755, 198)
+            wait_for("drafted", 200)
+            subprocess.run(["import", "-window", "root", root / "assistant-live.png"], check=True)
+            assert all("double(22)" not in p.read_text() for p in home.rglob("*.bnotes"))
+            (home / "continue").touch()
             wait_for("tested", 700)
             subprocess.run(["import", "-window", "root", root / "assistant-agent.png"], check=True)
             click(722, 748)
             time.sleep(2)
             cells = [c for path in home.rglob("*.bnotes") for c in json.loads(path.read_text())["cells"]]
+            journal = (home / ".state" / "bloodnote" / "bloodnote.log").read_text()
+            for word in ("Plan prompt sent", "insert_cell · staged", "Build prompt sent", "reply received", "edits applied"):
+                assert word in journal, word
+            assert journal.count("update_cell · allowed automatically") == 2
+            assert question not in journal and "double(22)" not in journal and "Corrected cell" not in journal
             assert any(c["source"] == "double(22)" and c["output"]["text"].strip() == "44" for c in cells)
         finally:
             child.terminate()

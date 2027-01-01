@@ -164,6 +164,8 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                     tool_prompt(s.settings.provider, work.started, ask, mut v)
                 } else if s.chat.drawer && s.reply is .Some(job) && job.task.batch is .Some(batch) && !batch.approved {
                     permission_view(batch, mut v)
+                } else if s.chat.drawer && s.reply is .Some(active) && active.preview is .Some(draft) {
+                    review_view(draft, mut v, true)
                 } else if s.chat.drawer && s.chat.review is .Some(review) {
                     review_view(review, mut v)
                 } else {

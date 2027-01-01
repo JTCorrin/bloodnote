@@ -1,0 +1,61 @@
+namespace assistant
+
+/// MCP runs in a separate process. Keep a bounded, best-effort record of
+/// notebook calls so a silent provider still produces progress. Validate
+/// the record again before any value can reach the desktop journal.
+@derive(std.Json)
+pub struct ToolStep {
+    pub name: str
+    pub outcome: str
+}
+
+pub fn tool_label(title: str) -> str {
+    for name in ["read_cell", "update_cell", "insert_cell", "move_cell", "delete_cell",
+        "list_cells", "read_output", "search_blood_docs", "check_cell", "run_cell", "run_cells"] {
+        if title == name || title.ends_with(".$name") || title.ends_with("__$name") { return name.clone() }
+    }
+    "provider tool"
+}
+
+pub fn tool_steps(dir: str) -> Vec<ToolStep> needs { std.sys.Fs } {
+    let path = std.path.join(dir, "activity.json")
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, 16384) ?? { return [] }
+    let items = std.json.decode_bytes<Vec<ToolStep>>(data.view_of()) ?? { return [] }
+    if items.len() > 256 { return [] }
+    for item in items {
+        if tool_label(item.name) != item.name ||
+            !(item.outcome == "calling" || item.outcome == "failed" || item.outcome == "returned" || item.outcome == "staged") { return [] }
+    }
+    move items
+}
+
+priv fn report_tool(dir: str, mut steps: Vec<ToolStep>, name: str, outcome: str) needs { std.sys.Fs } {
+    if steps.len() >= 256 { return }
+    steps.push(ToolStep { name: tool_label(name), outcome: outcome.clone() })
+    let bytes = std.bytes.of_str(std.json.encode(steps))
+    std.sys.Fs.write_atomic(std.path.join(dir, "activity.json"), bytes.view_of()) ?? ()
+}
+
+/// The content of thought chunks, arguments, file paths and tool results
+/// must never become activity messages. Use only a fixed vocabulary.
+priv fn agent_progress(params: std.json.Value, session: str) -> str {
+    if field(params, "sessionId") != session { return "" }
+    let update = params.get_view("update") ?? { return "" }
+    let kind = field(update, "sessionUpdate")
+    if kind == "agent_thought_chunk" { return "Thinking…" }
+    if kind != "tool_call" && kind != "tool_call_update" { return "" }
+    let name = tool_label(field(update, "name"))
+    if name == "provider tool" { name = tool_label(field(update, "title")) }
+    match field(update, "status") {
+        "failed" => "Provider reported $name failed"
+        "completed" => "Provider finished $name"
+        _ => if kind == "tool_call" { "Calling $name…" } else { "" }
+    }
+}
+
+test "activity does not forward thoughts or arbitrary tool titles" {
+    let thought = std.json.decode<std.json.Value>(r#"{"sessionId":"a","update":{"sessionUpdate":"agent_thought_chunk","content":{"text":"secret"}}}"#)?
+    assert agent_progress(thought, "a") == "Thinking…" && agent_progress(thought, "b").is_empty()
+    assert tool_label("bloodnote.insert_cell") == "insert_cell"
+    assert tool_label("read /private/file") == "provider tool"
+}

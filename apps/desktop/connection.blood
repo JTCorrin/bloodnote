@@ -41,8 +41,11 @@ priv fn finish_connection(mut c: Connection, code: u8) {
         else { "Connected · $via · ${c.models.len()} models" }
 }
 
-priv fn start_connection(mut s: State, mut children: Vec<std.sys.IoChild>) needs { std.sys.Process } {
-    if s.panel != .Some(.Assistant) || s.reply.is_some() || !children.is_empty() { return }
+priv fn start_connection(mut s: State, mut children: Vec<std.sys.IoChild>, drawer: bool = false) needs { std.sys.Process } {
+    if s.reply.is_some() || !children.is_empty() { return }
+    if drawer {
+        if !s.chat.drawer || s.chat.menu != "models" || s.edit_provider != s.settings.provider { return }
+    } else if s.panel != .Some(.Assistant) { return }
     if s.edit_provider != "Ollama" && !assistant.agent(s.edit_provider) { return }
     let epoch = s.connection.epoch + 1
     s.connection = Connection { provider: s.edit_provider.clone(), epoch }

@@ -101,7 +101,7 @@ with HTTPServer(("127.0.0.1", 11434), LocalModel) as server:
             time.sleep(1)
             capture("reply")
             assert success and child.poll() is None
-            xdo("mousemove", "905", "130", "click", "1")
+            xdo("mousemove", "905", "182", "click", "1")
             time.sleep(0.6)
             capture("sources")
             xdo("key", "Escape")

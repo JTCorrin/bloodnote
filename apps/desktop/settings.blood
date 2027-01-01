@@ -121,7 +121,7 @@ priv fn logs_panel(s: State, mut v: ui.View<Msg>) {
         let body = v.style(text(13.0, ui.FACE_REGULAR, grey(186)))
         let mono = v.style(text(12.0, ui.FACE_MONO, grey(206)))
         let warn = v.style(text(12.0, ui.FACE_MONO, ui.Color.srgb(240, 186, 128, 1.0)))
-        v.text("note", "What the app has been doing, newest first. It leaves out your code, results and notebook names.", body)
+        v.text("note", "App and assistant activity, newest first. Prompts, replies, code, results and notebook names are excluded.", body)
         v.scroll("lines", ui.Box { h: .Fixed(height) }) { mut v =>
             v.col("list", ui.Box { gap: 3.0 }) { mut v =>
                 let count = s.journal.lines.len()
