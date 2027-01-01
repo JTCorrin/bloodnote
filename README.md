@@ -118,10 +118,20 @@ Both chats look up relevant passages in the bundled Blood guide, compiler error
 table and Bloodnote Reference. Try asking “What does move do here?” Open
 **Sources** beside a reply to read the numbered excerpts the model received.
 Check the model’s advice against them. Ask can answer without a matching
-reference. Edit always includes tested examples for functions, structs, loops,
+reference. Plan and Build always include tested examples for functions, structs, loops,
 UTF-8 bytes, vectors and maps.
 
-Choose **Model** in a chat or **Settings → Assistant** to configure the app-wide provider.
+Choose **Setup** in a chat or **Settings → Assistant** to configure the app-wide provider.
+
+Open the provider and model dropdown in the drawer to switch models. **Refresh**
+requests an updated list. If the provider offers no models, use its default
+or enter a model ID in Setup.
+
+The conversation follows new messages until you scroll up. During a task,
+watch the latest steps and live draft. Changes stay temporary until review.
+**Activity** on a reply expands the steps. **Logs** records prompts sent,
+tool names and outcomes, permission decisions, checks, runs and reply sizes.
+It excludes prompt text, arguments, code, replies and private reasoning.
 
 **Direct API keys are disabled.** [Blood 0.0.25’s TLS implementation is unaudited](https://github.com/anomalyco/blood/blob/v0.0.25/.github/SECURITY.md).
 Bloodnote can talk to an installed agent over local pipes using the
@@ -162,9 +172,9 @@ Clearing a chat in Bloodnote does not delete the agent’s own records.
 
 ### Review edits from an agent
 
-In the notebook **Assistant** drawer, **Ask** is the default. Choose **Edit**
+In the notebook **Assistant** drawer, **Ask** is the default. Choose **Plan**
 with an ACP agent that supports MCP tools. Check that the button says
-**Send edit**. Try “Add a Markdown explanation above
+**Plan**. Try “Add a Markdown explanation above
 the function and change the example to call it with 14.” Press **Send**.
 
 * Review each proposal in the notebook area. Red lines are removed, green lines
@@ -173,22 +183,31 @@ the function and change the example to call it with 14.” Press **Send**.
   insertion, include the insertion or skip the move too.
 * Choose **Accept all**, **Apply selected** or **Reject all**. Applied changes
   autosave together. **Undo assistant edits** restores the last batch until the
-  next notebook change, including a new result. Running still requires your approval.
+  next notebook change, including a new result. Build has separate execution controls.
 
-Edit gives the agent a temporary snapshot of the notebook and tools to read,
-insert, update, move and delete cells in that copy. Only you can run cells.
+Plan gives the agent a temporary snapshot of the notebook and tools to read,
+insert, update, move and delete cells in that copy. Plan has no notebook execution tools.
 If the agent only replies in text, there is nothing to apply.
 Inline chats and Ollama always use Ask. **Clear** discards pending proposals
 and returns the drawer to Ask. Closing the drawer hides a pending review.
 
 If the agent gives you an outline or says it cannot edit, check the label on
-the reply. **Retry in Edit** puts your last question back in the composer.
-Review it and press **Send edit**. Earlier Ask answers and unsuccessful edits
-stay visible in the drawer and are excluded from the new Edit request.
+the reply. **Retry in Plan** puts your last question back in the composer.
+Review it and press **Plan**. Earlier Ask answers and unsuccessful edits
+stay visible in the drawer and are excluded from the new Plan request.
 
-In **Edit** and **Agent**, providers such as Antigravity can ask permission
+The permission dropdown defaults to **Ask before**. **Full permissions**
+automatically approves eligible single-use tool calls, including the agent’s
+own tools. Build can also check and run native code without asking again.
+Only select this for a trusted notebook and agent. Tools can affect files
+and network services outside Bloodnote. This setting stays in memory for
+this notebook session. Revoke it from the drawer or choose Ask before.
+Stopping, closing the drawer, changing tabs, mode, provider or model clears
+the grant. Final notebook edits still need review.
+
+In **Plan** and **Build**, providers such as Antigravity can ask permission
 to call a tool. Check the tool name and details supplied by the agent in the
-main pane. Choose **Allow once** for that call, **Decline** to refuse it, or
+main pane with **Ask before** selected. Choose **Allow once** for that call, **Decline** to refuse it, or
 **Stop** to end the task. If you expect a notebook edit and see an unrelated
 command, decline it. These prompts are independent of notebook execution
 permissions. A tool can have effects outside the notebook.
@@ -198,15 +217,15 @@ arrive, the drawer reports whether the agent connected to the notebook tools
 or encountered a declined request.
 **Test connection** checks the agent session and model list only.
 
-### Run and debug with Agent
+### Run and debug with Build
 
-Choose **Agent** in the notebook drawer with an ACP provider. Try “Check the
+Choose **Build** in the notebook drawer with an ACP provider. Try “Check the
 last example. Fix the mistake, run the corrected cell and explain the result.”
 Click **Limit** to choose 3, 6 (default) or 12 checks and runs per task.
-Press **Start agent**. A batch can include up to eight code cells and stops
+Press **Build**. A batch can include up to eight code cells and stops
 at the first failure. The overall task timeout is ten minutes.
 
-**Review before running.** The permission screen shows exactly what Blood
+**Review before running.** With Ask before, the permission screen shows exactly what Blood
 will compile, including earlier shared definitions. A check asks the compiler
 to validate the source. A run can execute native code with your account’s
 permissions. The agent receives text results and diagnostics, up to 8 KiB per
@@ -221,7 +240,7 @@ external effects.
   also end session access.
 * **Cancel** or **Stop** interrupts the agent and its current compiler job.
 
-Use **Show results** on the reply to inspect the attempts. Approve the final
+Use **Activity** on the reply to inspect the attempts. Approve the final
 changes in the usual review. Text results can accompany accepted cells when
 the generated code still matches what ran. Runs with no proposals leave the
 notebook unchanged. Restore packages and run live UI previews manually.

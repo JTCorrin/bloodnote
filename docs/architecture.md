@@ -360,15 +360,14 @@ ACP v1 JSON-RPC messages over pipes. Each request initializes the agent and open
 a fresh session. A test ends there and returns only model IDs. A chat may set
 a model via config options or the older session model API, then sends one text
 prompt including the scoped context, sources and up to six completed turns
-from the same mode. Ask and Edit share the visible thread. A retry copies the
+from the same mode. Ask, Plan and Build share the visible thread. A retry copies the
 question into an unsent draft and leaves the previous reply behind.
 
-The worker extracts text chunks only from the matching session. Edit and
-Agent use newline-delimited JSON on private pipes to separate streamed text
+The worker extracts text chunks only from the matching session. All ACP chats use newline-delimited JSON on private pipes to separate streamed text
 from ACP permission prompts. Only an active session with one unambiguous
 single-use option can prompt. A click must match the pending job, notebook
 revision and request number. The worker maps that answer back to the original
-option and RPC ID. Run approvals never grant tool access. Ask, inline chats,
+option and RPC ID. A run-only approval never grants tool access. Ask, inline chats,
 model tests and unattended workers cancel permission requests. The client
 rejects filesystem and terminal callbacks in every mode. The agent may
 have independent tools, logs and network access. The temporary directory and
@@ -381,17 +380,17 @@ handshake, discovery, prompt, model selection, streaming and refusal paths
 without provider accounts. Test connection verifies session setup, not whether
 the provider permits inference with the selected model.
 
-### Following an Edit turn
+### Following a Plan turn
 
 1. The desktop controller in `apps/desktop/assistant.blood` defaults each tab
-   to Ask. Only an explicit Edit send from the ACP notebook drawer writes a
+   to Ask. Only an explicit Plan or Build send from the ACP notebook drawer writes a
    private snapshot. It includes stable IDs, kinds, sources and up to 4 KiB
    of fresh text output per cell. The entire snapshot must fit in 2 MiB.
 2. The worker advertises one stdio MCP server during
    [ACP session setup](https://agentclientprotocol.com/protocol/v1/session-setup).
    It launches the same Bloodnote binary with `--notebook-mcp` and the turn
    directory. Ask and provider tests advertise an empty server list.
-   Edit includes a small set of compiler-tested notebook examples in addition
+   Plan includes a small set of compiler-tested notebook examples in addition
    to matched references. The MCP server marks initialization in the turn
    directory. The ACP worker separately records whether it refused a permission
    request. Both markers are temporary and contain no prompt or response text.
@@ -411,7 +410,7 @@ the provider permits inference with the selected model.
    book and displaced editor buffers support one grouped undo until the
    next mutation. The ID counter stays monotonic across undo.
 
-### From a cell to the Edit drawer
+### From a cell to the Plan drawer
 
 The inline view sends a cell ID and the selected answer's epoch to
 `apps/desktop/cell_request.blood`. A failed run uses the same path with no
@@ -425,11 +424,11 @@ answer. Send includes the attachment as untrusted context for that request.
 It keeps the typed instruction in the drawer history. The reply returns
 through the standard review and undo path.
 
-### Following an Agent run
+### Following a Build run
 
-The desktop and MCP server have distinct jobs. Agent mode starts
+The desktop and MCP server have distinct jobs. Build mode starts
 `--notebook-agent`, which adds `list_cells`, `read_output`, `search_blood_docs`,
-`check_cell`, `run_cell` and `run_cells` to the Edit catalog. Ask has no MCP
+`check_cell`, `run_cell` and `run_cells` to the Plan catalog. Ask has no MCP
 server. A model response never dispatches commands.
 
 1. `pkg/assistant/runs.blood` sends a bounded typed request via the private turn
@@ -453,3 +452,24 @@ server. A model response never dispatches commands.
 The drawer composer in `apps/desktop/composer.blood` shares the cell editor’s
 document, selection and keyboard handling. It owns a separate undo stack and
 viewport. Sending or clearing a conversation resets that editor.
+
+### Chat progress and permissions
+
+The UI calls the existing editing and execution paths Plan and Build.
+The drawer in `chat_controls.blood` reuses model discovery from Settings.
+The chat follows the bottom of its scroll area until the reader scrolls up.
+
+The worker maps ACP notifications to fixed status phrases. Thought chunks
+produce a thinking indicator only. In parallel, the MCP process writes up to
+256 tool events to a temporary activity file. The desktop validates event
+names and outcomes, polls at most every 150 ms while working, and drains
+the file on completion. This lets providers that omit tool updates still
+show actual notebook work. These events cannot grant access. Staged edits
+are replayed against a copy for live preview and checked again at review.
+
+Full permissions belongs to the active chat. The desktop answers each valid
+ACP request on the private pipe using its one-time option. It never selects
+a permanent provider grant. Build also authorizes notebook runs within the
+existing limits. Stop, tab and mode changes, closing, provider or model
+changes and manual revocation reset access. The journal stores fixed activity
+labels, counts, timings and outcomes. Chat content stays out of the log.
