@@ -115,8 +115,17 @@ Choose **Assistant** in the toolbar for a separate conversation about the notebo
 Try asking “Why does this expression return 42?” or “Which functions are shared
 between these cells?” In the drawer, Enter adds a line. Ctrl+Enter on Linux
 or Cmd+Enter on macOS sends the prompt. Inline chats still send with Enter.
-Use **Stop** to interrupt a reply,
-**Close** to hide the conversation or **Clear** to forget it.
+Use **Stop** to interrupt a reply and **Close** to hide the drawer.
+**Clear** forgets it, with an **Undo** until you send the next message.
+
+A cell chat reads top to bottom, with the newest reply next to the question box.
+The cell grows with the conversation. Click the bar on its left to collapse it
+to one row, and click that row to open it again.
+
+Each notebook has one ongoing conversation in the drawer. Move between Ask, Plan
+and Build as you work. The assistant sees what was said in the other modes and
+whether you applied, rejected or undid its edits. Conversations and unsent drafts
+are still there when you reopen the notebook.
 
 Use **Explain code** on a code cell or **Explain error** beside a failed run.
 Both open the cell chat with an editable question. Check the draft, add details
@@ -170,12 +179,20 @@ The agent runs as your OS user. Local pipes alone do not sandbox it. Never paste
 a key into a cell, chat or model field. Agent processes and notebook programs
 can inherit environment variables.
 
-Each send shares your question, matching public excerpts, up to six completed
-exchanges in the same mode and a size-limited snapshot of the chosen scope with the provider. This includes source, Markdown and
+Each send shares your question, matching public excerpts, the earlier conversation
+in that chat and a size-limited snapshot of the chosen scope with the provider. This includes source, Markdown and
 current text output, including errors. Review them for sensitive content. Binary
 media and package locks are excluded. There is one active request at a time.
-The last twelve exchanges stay in memory per thread until you clear it, reload the
-notebook from disk, close its tab or quit. Switching tabs stops the current reply.
+In a long conversation only the newest exchanges that fit are sent: up to 96 KiB
+for an agent and 24 KiB for Ollama, with long earlier replies shortened. After you switch provider, Bloodnote asks before
+it shares the earlier conversation with the new one.
+
+Bloodnote keeps the last 40 exchanges of each chat in a private file on this computer,
+in `~/.local/state/bloodnote/chats` (or under `$XDG_STATE_HOME`) on Linux and
+`~/Library/Application Support/Bloodnote/chats` on macOS. They are never
+written to the `.bnotes` file, so sharing a notebook does not share its chats.
+Renaming, moving or deleting a notebook in Bloodnote does the same to its conversations.
+Switching tabs stops the current reply and keeps the part you received.
 Clearing a chat in Bloodnote does not delete the agent’s own records.
 
 ### Review edits from an agent
@@ -201,8 +218,8 @@ and returns the drawer to Ask. Closing the drawer hides a pending review.
 
 If the agent gives you an outline or says it cannot edit, check the label on
 the reply. **Retry in Plan** puts your last question back in the composer.
-Review it and press **Plan**. Earlier Ask answers and unsuccessful edits
-stay visible in the drawer and are excluded from the new Plan request.
+Review it and press **Plan**. The agent still sees the earlier answers, so you
+can refer to them instead of repeating yourself.
 
 The permission dropdown defaults to **Ask before**. **Full permissions**
 automatically approves eligible single-use tool calls, including the agent’s

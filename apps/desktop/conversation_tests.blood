@@ -1,0 +1,308 @@
+namespace desktop
+
+priv fn rect(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
+    let found = scene.rect_of(id)
+    assert found.is_some()
+    found ?? ui.Rect.zero()
+}
+
+priv fn said(mut s: State, id: u64, question: str, answer: str) {
+    open_chat(mut s, id)
+    let k = thread_index(s.chat, id) ?? { assert false; return }
+    s.chat.threads[k].provider = s.settings.provider.clone()
+    s.chat.threads[k].draft = question.clone()
+    s.reply = .Some(ReplyJob { id, generation: s.generation, request: [], started: 0, partial: answer.clone() })
+    end_chat(mut s, "")
+}
+
+test "a cell chat reads downwards, grows without its own scroll area and folds to one line" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        let children = Vec.new_linear<std.sys.IoChild>()
+        defer children.drain_with { move child => std.sys.IoChild.abort(move child) }
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        said(mut s, 1, "First question", "First answer")
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let panel = inline_key(s, 1)
+        let body = panel.child("body")
+        let small = rect(scene, panel)
+        for i in 0..6 { said(mut s, 1, "Question $i", "Answer $i\n\nwith another paragraph") }
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let grown = rect(scene, panel)
+        let last = rect(scene, body.child("answers").child("turn-6"))
+        let composer = rect(scene, composer_key(s, 1, s.chat.threads[0].epoch))
+        assert grown.h > small.h + 400.0 && rect(scene, body.child("answers").child("turn-0")).y < last.y
+        assert last.bottom() <= composer.y && composer.bottom() <= grown.bottom()
+        assert rect(scene, panel.child("rail")).h > grown.h - 20.0
+        // The next cell moves down instead of hiding part of the conversation.
+        assert rect(scene, cell_key(s, 1)).y >= grown.bottom()
+        click(mut scene, mut s, body.child("head").child("fold"))
+        assert s.messages[s.messages.len()-1] is .Chat(.Fold(1))
+        chat_action(mut s, .Fold(1), mut children)
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert rect(scene, panel).h < 50.0 && scene.rect_of(body).is_none() && s.chat.threads[0].turns.len() == 7
+        assert chat_summary(s.chat.threads[0], false) == "Question 5" && reply_count(s.chat.threads[0]) == "7 replies"
+        click(mut scene, mut s, panel.child("summary"))
+        assert s.messages[s.messages.len()-1] is .Chat(.Fold(1))
+        // Asking about the cell again opens the same conversation.
+        chat_action(mut s, .Open(1), mut children)
+        assert !s.chat.threads[0].collapsed && s.chat.threads[0].turns.len() == 7
+    }
+}
+
+test "the page follows a growing cell chat until the reader scrolls up or edits a cell" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let shell = ui.Window.headless(.Dark)
+        open_chat(mut s, 1)
+        s.chat.threads[0].draft = "Explain"
+        s.reply = .Some(ReplyJob { id: 1, generation: 0, request: [], started: 0, partial: std.text.repeat("line\n", 80) })
+        s.chat.inline = 1
+        turn(mut scene, mut shell, mut s, [])
+        let _ = advance(mut s, mut scene, true)
+        turn(mut scene, mut shell, mut s, [])
+        let port = rect(scene, scroll_key())
+        let panel = inline_key(s, 1)
+        let end = rect(scene, panel).bottom()
+        assert end <= port.bottom() && end > port.bottom() - 40.0
+        // Scrolling up to read stops the page from moving.
+        turn(mut scene, mut shell, mut s, [ui.Input.Wheel { x: 600.0, y: 500.0, dy: -400.0 }])
+        let read = rect(scene, panel).y
+        s.reply = .Some(ReplyJob { id: 1, generation: 0, request: [], started: 0, partial: std.text.repeat("line\n", 120) })
+        for _ in 0..2 { turn(mut scene, mut shell, mut s, []); let _ = advance(mut s, mut scene, true) }
+        assert s.chat.held && rect(scene, panel).y == read
+        // Returning to the end follows again, and finishing leaves the composer in view.
+        turn(mut scene, mut shell, mut s, [ui.Input.Wheel { x: 600.0, y: 500.0, dy: 9000.0 }])
+        let _ = advance(mut s, mut scene, true)
+        assert !s.chat.held
+        end_chat(mut s, "")
+        let target: Option<ui.Id> = .None
+        for _ in 0..4 {
+            turn(mut scene, mut shell, mut s, [])
+            if advance(mut s, mut scene, true).focus is .Some(key) { target = .Some(key) }
+        }
+        let composer = composer_key(s, 1, 1)
+        assert target == .Some(composer) && s.chat.inline == 0 && s.chat.resume.is_none()
+        assert rect(scene, composer).bottom() <= port.bottom()
+        s.chat.inline = 1
+        leave_chat(mut s)
+        assert follow_inline(mut s, mut scene) == 0.0
+    }
+}
+
+test "one conversation runs through Ask, Plan and Build, including what became of the edits" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let root = std.r#test.TempDir.with_prefix("bloodnote-modes")?
+        defer root.close_quiet()
+        let children = Vec.new_linear<std.sys.IoChild>()
+        defer children.drain_with { move child => std.sys.IoChild.abort(move child) }
+        let s = State { book: notebook.starter(), folder: root.path().clone(), file: "demo.bnotes", scratch: root.path().clone(), painter: "/bin/echo" }
+        s.settings = Settings { provider: "OpenCode", model: "" }
+        said(mut s, 0, "How could this be clearer?", "Rename double to twice.")
+        chat_action(mut s, .Mode(true), mut children)
+        assert s.chat.threads[0].turns.len() == 1 && s.chat.resume == .Some(0)
+        offer_review(mut s)
+        s.chat.threads[0].draft = "Do that"
+        s.reply = .Some(ReplyJob { id: 0, generation: 0, request: [], started: 0, partial: "Proposed three edits.", edit_dir: "/none" })
+        end_chat(mut s, "")
+        assert s.chat.threads[0].turns[1].outcome == WAITING
+        accept_changes(mut s)
+        assert s.chat.threads[0].turns[1].outcome == "Applied 3 of 3 edits"
+        undo_changes(mut s)
+        assert s.chat.threads[0].turns[1].outcome == "Applied, then undone"
+        chat_action(mut s, .AgentMode, mut children)
+        s.chat.threads[0].draft = "Now test it"
+        chat_action(mut s, .Send(0), mut children)
+        let .Some(job) = s.reply else { assert false; return }
+        let sent = std.json.decode_bytes<assistant.Request>(job.request.view_of())?
+        assert sent.agent_limit == 6 && sent.question == "Now test it" && sent.history.len() == 2
+        assert sent.history[0].mode == "Ask" && sent.history[0].answer == "Rename double to twice."
+        assert sent.history[1].mode == "Plan" && sent.history[1].note == "Applied, then undone"
+        stop_chat(mut s, mut children, "Stopped.")
+        chat_action(mut s, .Mode(false), mut children)
+        offer_review(mut s)
+        s.chat.threads[0].turns[1].outcome = WAITING.clone()
+        edited(mut s)
+        assert recent_turns(s.chat.threads[0])[1].note.contains("the notebook changed")
+    }
+}
+
+test "conversations survive closing, renaming, reloading and a second notebook, and leave with the file" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-chats")?
+        defer dir.close_quiet()
+        let library = std.path.join(dir.path(), "library")
+        std.sys.Fs.make_dir_all(library)?
+        let s = fresh(library, dir.path())
+        s.chats = std.path.join(dir.path(), "state/chats")
+        // An empty chat or a draft saves nothing. The first reply also saves the notebook.
+        open_chat(mut s, 0)
+        typed_draft(mut s.chat)
+        keep_chat(mut s, true)
+        assert s.create_needed && !std.sys.Fs.exists(s.chats)?
+        said(mut s, 0, "Private question", "Durable answer")
+        said(mut s, 2, "About the cell", "It doubles")
+        s.chat.threads[1].collapsed = true
+        s.chat.threads[1].draft = "Unsent"
+        keep_chat(mut s, false)
+        assert !s.create_needed && !s.chat.unsaved && s.file == "First steps.bnotes"
+        let first = chat_file(s.chats, notebook_path(s))
+        assert std.sys.Fs.stat(first)?.mode & 511 == 384 && std.sys.Fs.stat(s.chats)?.mode & 511 == 448
+        assert !std.sys.Fs.read_text(notebook_path(s))?.contains("Private question")
+        // Another notebook has its own, empty conversation.
+        new_tab(mut s, notebook.lesson(0))
+        assert s.chat.threads.is_empty()
+        switch_tab(mut s, 0, true)
+        open_path(mut s, "First steps.bnotes")
+        assert s.chat.threads.len() == 2 && s.chat.threads[0].turns[0].turn.answer == "Durable answer"
+        assert s.chat.threads[1].collapsed && s.chat.threads[1].draft == "Unsent" && !s.chat.unsaved
+        // Another program edits the file and removes cell 2.
+        let changed = s.book.clone()
+        changed.delete(1)
+        storage.save(notebook_path(s), changed)?
+        refresh_book(mut s, true, false)
+        assert s.book.cells.len() == 3 && s.chat.threads.len() == 1 && s.chat.threads[0].turns.len() == 1
+        // A new title renames the file, and the conversation follows.
+        retitle(mut s, "Doubling")
+        s.dirty = true
+        assert save(mut s) && s.file == "Doubling.bnotes"
+        keep_chat(mut s, false)
+        assert !std.sys.Fs.exists(first)? && std.sys.Fs.exists(chat_file(s.chats, notebook_path(s)))?
+        // So does a parked notebook that is moved in the sidebar.
+        new_tab(mut s, notebook.lesson(1))
+        s.org.draft = "Practice"
+        add_space(mut s)
+        move_file(mut s, "Doubling.bnotes", "Practice")
+        switch_tab(mut s, 0, true)
+        open_path(mut s, "Practice/Doubling.bnotes")
+        assert s.chat.threads.len() == 1 && s.chat.threads[0].turns[0].turn.question == "Private question"
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let kept = chat_file(s.chats, notebook_path(s))
+        assert std.sys.Fs.exists(kept)?
+        s.org.doomed = .Some(s.file.clone())
+        delete_file(mut s, mut jobs)
+        keep_chat(mut s, true)
+        assert !std.sys.Fs.exists(kept)?
+    }
+}
+
+test "clearing removes the saved conversation at once and can be undone while the tab is open" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-clear")?
+        defer dir.close_quiet()
+        let children = Vec.new_linear<std.sys.IoChild>()
+        defer children.drain_with { move child => std.sys.IoChild.abort(move child) }
+        let s = fresh(dir.path(), dir.path())
+        s.chats = std.path.join(dir.path(), "chats")
+        said(mut s, 0, "Question", "Answer")
+        keep_chat(mut s, false)
+        let path = chat_file(s.chats, notebook_path(s))
+        assert std.sys.Fs.exists(path)?
+        chat_action(mut s, .Clear(0), mut children)
+        keep_chat(mut s, false)
+        assert !std.sys.Fs.exists(path)? && s.chat.threads[0].turns.is_empty()
+        chat_action(mut s, .Unclear(0), mut children)
+        keep_chat(mut s, false)
+        assert std.sys.Fs.exists(path)? && s.chat.threads[0].turns[0].turn.answer == "Answer" && s.chat.cleared.is_none()
+        // A damaged file never blocks the notebook and is not overwritten.
+        std.sys.write_text(path, "{\"version\":9")?
+        assert load_chat(s.chats, notebook_path(s), s.book).threads.is_empty()
+        assert std.sys.Fs.read_text("$path.unreadable")? == "{\"version\":9"
+    }
+}
+
+test "a new provider continues the conversation only after an explicit choice" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let children = Vec.new_linear<std.sys.IoChild>()
+        defer children.drain_with { move child => std.sys.IoChild.abort(move child) }
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: ".", painter: "/bin/echo" }
+        said(mut s, 0, "Earlier", "Local reply")
+        s.settings = Settings { provider: "OpenCode", model: "" }
+        s.chat.threads[0].draft = "Next"
+        chat_action(mut s, .Send(0), mut children)
+        assert s.reply.is_none() && s.chat.threads[0].error.contains("Continue with OpenCode")
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let compose = ui.key("app").child("window").child("chat-0-0").child("compose")
+        click(mut scene, mut s, compose.child("provider-change").child("continue"))
+        assert s.messages[s.messages.len()-1] is .Chat(.Continue(0))
+        chat_action(mut s, .Continue(0), mut children)
+        chat_action(mut s, .Send(0), mut children)
+        let .Some(job) = s.reply else { assert false; return }
+        let sent = std.json.decode_bytes<assistant.Request>(job.request.view_of())?
+        assert sent.history.len() == 1 && sent.history[0].answer == "Local reply" && s.chat.threads[0].draft == "Next"
+        stop_chat(mut s, mut children, "Stopped.")
+    }
+}
+
+test "leaving a notebook keeps the part of a reply that had arrived" {
+    let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+    open_chat(mut s, 0)
+    s.chat.threads[0].draft = "Long question"
+    s.reply = .Some(ReplyJob { id: 0, generation: 0, request: [], started: 0, partial: "Half an ans" })
+    activate(mut s, 1, Tab { file: "other.bnotes", book: notebook.starter() }, false)
+    let t = s.tabs[0].chat.threads[0].clone()
+    assert t.turns.len() == 1 && !t.turns[0].complete && t.turns[0].turn.answer == "Half an ans" && t.draft.is_empty()
+    assert recent_turns(t)[0].note.contains("left this notebook") && s.tabs[0].chat.unsaved
+    assert s.chat.threads.is_empty()
+    provide { std.sys.Host } {
+        // It is saved even if nobody returns to that tab.
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-parked")?
+        defer dir.close_quiet()
+        s.chats = std.path.join(dir.path(), "chats")
+        keep_chat(mut s, false)
+        assert !s.tabs[0].chat.unsaved && std.sys.Fs.exists(chat_file(s.chats, std.path.join(s.folder, "demo.bnotes")))?
+    }
+}
+
+test "the drawer takes the caret back after a reply and a mode change but never from a cell" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        s.settings = Settings { provider: "OpenCode", model: "" }
+        let children = Vec.new_linear<std.sys.IoChild>()
+        defer children.drain_with { move child => std.sys.IoChild.abort(move child) }
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        let shell = ui.Window.headless(.Dark)
+        open_chat(mut s, 0)
+        turn(mut scene, mut shell, mut s, [ui.Input.Focus(composer_key(s, 0, 0))])
+        s.chat.threads[0].draft = "Question"
+        s.reply = .Some(ReplyJob { id: 0, generation: 0, request: [], started: 0, partial: "Answer" })
+        turn(mut scene, mut shell, mut s, [])
+        let _ = advance(mut s, mut scene, true)
+        end_chat(mut s, "")
+        let _ = advance(mut s, mut scene, true)
+        turn(mut scene, mut shell, mut s, [])
+        assert advance(mut s, mut scene, false).focus == .Some(composer_key(s, 0, 1))
+        // The caret shows before the next input, and stays when the focus event arrives.
+        assert s.chat.composer.focused && s.chat.composer.epoch == 1
+        ui.dispatch_with(mut scene, mut s, .Focus(composer_key(s, 0, 1)), draw) { mut s, move msg, move cmds =>
+            refocus(mut s, move msg, mut cmds)
+            cmds
+        }
+        assert s.messages.len() == 1
+        for msg in std.mem.replace(mut s.messages, []) { if msg is .Chat(action) { chat_action(mut s, action.clone(), mut children) } }
+        assert s.chat.composer.focused
+        // Choosing a mode leaves the focus on its button. Typing should still go to the draft.
+        let select = ui.key("app").child("window").child("chat-0-0").child("mode").child("select")
+        turn(mut scene, mut shell, mut s, [ui.Input.Focus(select)])
+        chat_action(mut s, .Mode(true), mut children)
+        turn(mut scene, mut shell, mut s, [])
+        assert advance(mut s, mut scene, false).focus == .Some(composer_key(s, 0, 1))
+        s.chat.threads[0].draft = "Another"
+        s.reply = .Some(ReplyJob { id: 0, generation: 0, request: [], started: 0, partial: "Answer" })
+        end_chat(mut s, "")
+        s.focused = 2
+        turn(mut scene, mut shell, mut s, [])
+        assert advance(mut s, mut scene, false).focus.is_none() && s.chat.resume.is_none()
+    }
+}

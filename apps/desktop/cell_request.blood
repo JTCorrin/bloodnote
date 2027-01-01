@@ -44,7 +44,7 @@ priv fn prepare_cell_edit(mut s: State, id: u64, epoch: Option<u64>) {
         return
     }
     if !s.chat.threads[k].turns.is_empty() && s.chat.threads[k].provider != s.settings.provider {
-        review_message(mut s, "Clear this chat before using a different provider.")
+        review_message(mut s, "Choose “Continue with ${s.settings.provider}” first, or clear this conversation.")
         return
     }
     s.chat.target = .Some(target.clone())
@@ -53,6 +53,7 @@ priv fn prepare_cell_edit(mut s: State, id: u64, epoch: Option<u64>) {
     reset_access(mut s.chat)
     s.chat.threads[k].draft = cell_prompt(target)
     s.chat.threads[k].epoch += 1
+    write_next(mut s.chat, 0)
     review_message(mut s, "")
 }
 

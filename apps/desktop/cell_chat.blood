@@ -1,0 +1,172 @@
+namespace desktop
+
+/// A chat below a cell belongs to the page. It reads from top to bottom, grows with each
+/// reply and folds to one line. The page does the scrolling, so there is no box inside a box.
+priv fn inline_key(s: State, id: u64) -> ui.Id { scroll_key().child("cells").child("chat-${s.generation}-$id") }
+
+priv fn composer_key(s: State, id: u64, epoch: u64) -> ui.Id {
+    let panel = if id == 0 { ui.key("app").child("window").child("chat-${s.generation}-0") } else { inline_key(s, id).child("body") }
+    panel.child("compose").child("question-$epoch")
+}
+
+/// One line of the latest question, enough to recognise a folded chat.
+priv fn chat_summary(t: Thread, asking: bool) -> str {
+    let value = if asking || t.turns.is_empty() { t.draft.clone() } else { t.turns[t.turns.len() - 1].turn.question.clone() }
+    let line = value.trim().replace("\n", " ")
+    if line.is_empty() { "Empty chat" }
+    else if line.len() > 90 { "${line[0..line.floor_char_boundary(88)]}…" } else { move line }
+}
+
+priv fn reply_count(t: Thread) -> str {
+    let n = t.turns.len()
+    if n == 0 { "" } else if n == 1 { "1 reply" } else { "$n replies" }
+}
+
+priv fn cell_chat(s: State, t: Thread, mut v: ui.View<Msg>) {
+    let id = t.id
+    let asking = s.reply is .Some(job) && job.id == id && job.generation == s.generation
+    let frame = v.style(ui.Style { bg: .Some(grey(24)), border: .Some(grey(59)), border_w: 1.0, radius: 6.0 })
+    let heading = v.style(text(13.0, ui.FACE_SEMIBOLD, grey(236)))
+    let small = v.style(text(12.0, ui.FACE_REGULAR, grey(178)))
+    let accent = v.style(text(13.0, ui.FACE_SEMIBOLD, ui.Color.srgb(252, 111, 121, 1.0)))
+    v.row("chat-${s.generation}-$id", ui.Box { style: frame, pad: ui.Insets.all(6.0), gap: 6.0 }) { mut v =>
+        if t.collapsed {
+            let row = v.style(ui.Style { hover_bg: .Some(grey(41)), radius: 4.0 })
+            v.row("summary", ui.Box { style: row, pad: ui.Insets.xy(8.0, 6.0), gap: 9.0, align: .Center }) { mut v =>
+                v.text("name", "▸  Assistant", heading)
+                v.text_box("question", chat_summary(t, asking), .Fill, .Hug, small)
+                v.text("state", if asking { "Responding…" } else { reply_count(t) }, if asking { accent } else { small })
+            }
+            v.on_click(.Chat(.Fold(id)))
+            v.describe_click_label("Expand the chat for cell $id")
+            return
+        }
+        // The rail runs the full height, so a long chat folds from wherever it is being read.
+        let rail = v.style(ui.Style { bg: .Some(grey(46)), hover_bg: .Some(ui.Color.srgb(187, 32, 45, 1.0)), radius: 4.0 })
+        v.col("rail", ui.Box { style: rail, w: .Fixed(8.0), h: .Fill }) { mut v => v.space() }
+        v.on_click(.Chat(.Fold(id)))
+        v.describe_click_label("Collapse the chat for cell $id")
+        v.col("body", ui.Box { pad: ui.Insets.xy(6.0, 5.0), gap: 11.0 }) { mut v =>
+            v.row("head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                action(mut v, "fold", "▾", .Chat(.Fold(id)))
+                v.describe_click_label("Collapse the chat for cell $id")
+                v.text("scope", "Assistant  ·  Cell [$id]", heading)
+                v.text("provider", s.settings.provider, small)
+                v.space()
+                action(mut v, "model", "Setup", .Chat(.Setup(id)))
+                if !blank(t) { action(mut v, "clear", "Clear", .Chat(.Clear(id))) }
+                // Closing is for a chat that never started. One with replies folds instead.
+                if t.turns.is_empty() && !asking { action(mut v, "hide", "Close", .Chat(.Hide(id))) }
+            }
+            if t.turns.is_empty() && !asking {
+                v.text_box("notice", sharing_notice(s, "this cell"), .Fill, .Hug, small)
+                cleared_notice(s, id, mut v)
+            }
+            if asking || !t.turns.is_empty() {
+                v.col("answers", ui.Box { gap: 16.0 }) { mut v =>
+                    for i in 0..t.turns.len() { exchange_view(s, t, i, false, mut v) }
+                    if asking && s.reply is .Some(job) { live_reply(s, t, job, false, mut v) }
+                }
+            }
+            // Below the replies, where the question was typed.
+            if !t.error.is_empty() { v.text_box("error", t.error, .Fill, .Hug, accent) }
+            if !asking { provider_notice(s, t, mut v) }
+            v.row("compose", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                if asking {
+                    v.text("working", "Responding…", small)
+                    v.space()
+                    action(mut v, "stop", "Stop", .Chat(.Stop))
+                } else {
+                    v.field("question-${t.epoch}", if t.turns.is_empty() { "Ask about this cell" } else { "Ask a follow-up" }, t.draft, ui.FieldSpec {}) { move value =>
+                        .Chat(.Draft { id, value: move value })
+                    }
+                    if s.reply.is_none() && s.connection.operation.is_empty() {
+                        v.on_key(.Enter, ui.Mods {}, .Chat(.Send(id)))
+                    }
+                    send_button(s, id, "Send", mut v)
+                }
+            }
+        }
+    }
+}
+
+priv fn sharing_notice(s: State, scope: str) -> str {
+    if assistant.agent(s.settings.provider) { "Send shares $scope, text output and chat with ${s.settings.provider}. The agent may use cloud services and its own tools." }
+    else { "Send shares $scope, current text output and recent chat." }
+}
+
+/// Changing the provider keeps the conversation. Sharing it with the new one is a choice.
+priv fn provider_notice(s: State, t: Thread, mut v: ui.View<Msg>) {
+    if !other_provider(s, t) { return }
+    v.row("provider-change", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        let from = if t.provider.is_empty() { "another provider" } else { t.provider.clone() }
+        v.text_box("about", "Earlier messages went to $from.", .Fill, .Hug, v.style(text(12.0, ui.FACE_REGULAR, grey(190))))
+        action(mut v, "continue", "Continue with ${s.settings.provider}", .Chat(.Continue(t.id)))
+    }
+}
+
+priv fn cleared_notice(s: State, id: u64, mut v: ui.View<Msg>) {
+    if s.reply.is_some() { return }
+    if s.chat.cleared is .Some(old) && old.id == id {
+        v.row("cleared", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.text("about", "Conversation cleared.", v.style(text(13.0, ui.FACE_REGULAR, grey(205))))
+            action(mut v, "undo", "Undo", .Chat(.Unclear(id)))
+            v.space()
+        }
+    }
+}
+
+/// Working in a cell means the page and the caret stay there.
+priv fn leave_chat(mut s: State) {
+    s.chat.inline = 0
+    s.chat.resume = .None
+}
+
+/// Keep the end of a growing chat in view until the reader scrolls up. Returns how far the page
+/// moved. The frame after the reply ends shows the composer again and finishes the job.
+priv fn follow_inline(mut s: State, mut scene: ui.Scene<Msg>) -> f32 {
+    let id = s.chat.inline
+    if id == 0 || s.reveal.is_some() { return 0.0 }
+    let k = thread_index(s.chat, id) ?? { s.chat.inline = 0; return 0.0 }
+    if s.chat.threads[k].collapsed || !s.chat.threads[k].open { s.chat.inline = 0; return 0.0 }
+    let scroll = scroll_key()
+    let port = scene.rect_of(scroll) ?? { return 0.0 }
+    let cells = scene.rect_of(scroll.child("cells")) ?? { return 0.0 }
+    let panel = scene.rect_of(inline_key(s, id)) ?? { return 0.0 }
+    let now = scene.now_ns
+    let most = std.num.max(0.0, cells.h - port.h)
+    let at = scene.eph.scroll_at(scroll, now).x
+    let below = panel.bottom() + 12.0 - port.bottom()
+    if at + 3.0 < std.num.min(s.chat.inline_at, most) { s.chat.held = true }
+    if below <= 3.0 { s.chat.held = false }
+    if below > 0.5 && !s.chat.held && scene.eph.scroll_by(scroll, below, most, now) {
+        s.chat.inline_at = scene.eph.scroll_at(scroll, now).x
+        return s.chat.inline_at - at
+    }
+    let replying = s.reply is .Some(job) && job.id == id
+    if !replying && scene.rect_of(composer_key(s, id, s.chat.threads[k].epoch)).is_some() { s.chat.inline = 0 }
+    0.0
+}
+
+/// Put the caret back in the composer after a reply, unless the person moved on.
+priv fn resume_typing(mut s: State, scene: ui.Scene<Msg>) -> Option<ui.Id> {
+    let id = s.chat.resume?
+    let k = thread_index(s.chat, id) ?? { s.chat.resume = .None; return .None }
+    let key = composer_key(s, id, s.chat.threads[k].epoch)
+    let area = scene.rect_of(key)?
+    s.chat.resume = .None
+    if s.panel.is_some() { return .None }
+    if !s.chat.chosen && (s.focused != 0 || scene.rect_of(scene.focused()).is_some()) { return .None }
+    if id != 0 {
+        let port = scene.rect_of(scroll_key())?
+        if area.y < port.y || area.bottom() > port.bottom() { return .None }
+    } else {
+        // The toolkit reports the new focus only with the next input. Show the caret right away.
+        let t = s.chat.threads[k]
+        if s.chat.composer.epoch != t.epoch || s.chat.composer.buffer.doc.text() != t.draft {
+            s.chat.composer = Composer { buffer: editor.Buffer.new(0, t.draft), epoch: t.epoch }
+        }
+        s.chat.composer.focused = true
+    }
+    .Some(key)
+}

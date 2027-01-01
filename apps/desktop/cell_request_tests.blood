@@ -24,7 +24,7 @@ test "Propose edit uses a single selected exchange and a separate, unsent notebo
         let host = ui.FakeShell {}
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
         let inline = scroll_key().child("cells").child("chat-0-2")
-        let answer = inline.child("history-8").child("answers").child("turn-1").child("answer")
+        let answer = inline.child("body").child("answers").child("turn-1").child("answer")
         click(mut scene, mut s, answer.child("propose"))
         assert s.messages[s.messages.len()-1] is .Chat(.Propose { id: 2, epoch: .Some(7) })
         chat_action(mut s, .Propose { id: 2, epoch: .Some(7) }, mut children)

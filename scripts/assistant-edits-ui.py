@@ -71,13 +71,16 @@ def agent():
         marker = home / "asked"
     elif (home / "staged").exists():
         assert "AGENT mode" in text and "run_cell" in text and len(servers) == 1
+        assert "I am a read-only tutor in chat." in text and "Proposed a Markdown heading." in text
         assert servers[0]["args"][0] == "--notebook-agent"
         assert Path(servers[0]["command"]).samefile(os.environ["BLOODNOTE_APP"])
         exercise_agent(servers[0], home)
         answer = "Corrected cell 3. It now returns 44."
         marker = home / "tested"
     else:
-        assert len(servers) == 1 and "read-only tutor" not in text
+        # Plan has its own instructions and still sees the Ask exchange before it.
+        assert len(servers) == 1 and "Bloodnote's read-only tutor" not in text
+        assert "User in Ask mode:" in text and "I am a read-only tutor in chat." in text
         assert all(word in text for word in ("insert_cell", "byte_ids", "Map.new()", "struct Point"))
         server = servers[0]
         assert Path(server["command"]).samefile(os.environ["BLOODNOTE_APP"])

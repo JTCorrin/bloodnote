@@ -111,7 +111,7 @@ with HTTPServer(("127.0.0.1", 11434), LocalModel) as server:
             xdo("mousemove", "725", "165", "click", "1")
             time.sleep(0.8)
             capture("inline")
-            xdo("mousemove", "410", "302", "click", "1")
+            xdo("mousemove", "620", "276", "click", "1")
             xdo("type", "--delay", "70", "Explain this cell")
             time.sleep(0.5)
             xdo("key", "Return")
@@ -119,9 +119,11 @@ with HTTPServer(("127.0.0.1", 11434), LocalModel) as server:
             time.sleep(0.8)
             capture("cell")
             assert success and child.poll() is None
-            xdo("mousemove", "1010", "207", "click", "1")
+            # Collapse the conversation to one row, then ask from the next cell.
+            xdo("mousemove", "270", "207", "click", "1")
             time.sleep(0.6)
-            xdo("mousemove", "660", "209", "click", "1")
+            capture("collapsed")
+            xdo("mousemove", "680", "256", "click", "1")
             time.sleep(0.8)
             capture("explain")
             assert not shortcut.is_set()

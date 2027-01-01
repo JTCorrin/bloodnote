@@ -39,7 +39,7 @@ test "assistant surfaces provide separate composers and a model picker" {
         scene.invalidate()
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
         let inline = scroll_key().child("cells").child("chat-0-1")
-        click(mut scene, mut s, inline.child("compose").child("send"))
+        click(mut scene, mut s, inline.child("body").child("compose").child("send"))
         assert s.messages[s.messages.len()-1] is .Chat(.Send(1))
         click(mut scene, mut s, toolbar)
         assert s.messages[s.messages.len()-1] is .Chat(.Open(0))
@@ -349,7 +349,7 @@ test "only a completed edit against the same revision can open review and every 
     }
 }
 
-test "the drawer sends the tokenizer request in Edit without any Ask refusal or failed edit history" {
+test "switching the drawer to Plan sends the whole conversation with its modes and outcomes" {
     provide { std.sys.Host, ui.WindowHost } {
         let root = std.r#test.TempDir.with_prefix("bloodnote-mode")?
         defer root.close_quiet()
@@ -363,7 +363,7 @@ test "the drawer sends the tokenizer request in Edit without any Ask refusal or 
         let t = assistant.Turn { question, answer: "I am a read-only tutor in chat." }
         s.chat.threads[0].turns = [
             Exchange { epoch: 0, editing: true, turn: assistant.Turn { question: "Previous edit", answer: "Proposed" } }
-            Exchange { epoch: 1, editing: true, complete: false, turn: t.clone() }
+            Exchange { epoch: 1, editing: true, complete: false, outcome: "Stopped.", turn: t.clone() }
             Exchange { epoch: 2, turn: t.clone() }
         ]
         s.chat.threads[0].epoch = 3
@@ -383,12 +383,13 @@ test "the drawer sends the tokenizer request in Edit without any Ask refusal or 
         let .Some(job) = s.reply else { assert false; return }
         let request = std.json.decode_bytes<assistant.Request>(job.request.view_of())?
         assert !job.edit_dir.is_empty() && request.edit_dir == job.edit_dir
-        assert request.history.len() == 1 && request.history[0].question == "Previous edit"
+        assert request.history.len() == 3 && request.omitted == 0 && request.history[0].question == "Previous edit"
+        assert request.history[0].mode == "Plan" && request.history[0].note.is_empty()
+        assert request.history[1].mode == "Plan" && request.history[1].note == "Stopped."
+        assert request.history[2].mode == "Ask" && request.history[2].answer == t.answer
         assert request.question == t.question && request.sources.len() == 5
-        assert !std.json.encode(request).contains("read-only tutor")
         stop_chat(mut s, mut children, "Stopped.")
-        let ask = recent_turns(s.chat.threads[0], false)
-        assert ask.len() == 1 && ask[0].answer == t.answer
+        assert recent_turns(s.chat.threads[0]).len() == 3 && s.chat.threads[0].draft == t.question
         s.settings.provider = "Ollama"
         s.settings.model = "example"
         s.chat.threads[0].turns = []
@@ -414,7 +415,8 @@ test "Edit diagnostics distinguish failed MCP setup, no writes and ACP permissio
             if i == 1 { assert message.contains("tools connected") }
             if i == 2 { assert message.contains("declined") }
             assert s.chat.review.is_none() && !s.dirty && !std.sys.Fs.exists(dir)?
-            assert recent_turns(s.chat.threads[0], true).is_empty()
+            let past = recent_turns(s.chat.threads[0])
+            assert past.len() == i + 1 && past[past.len() - 1].note == message
         }
     }
 }

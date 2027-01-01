@@ -329,6 +329,18 @@ The inline chat and drawer call one controller. Each open tab owns its threads.
 A positive cell ID follows a cell as it moves. ID zero identifies the notebook
 conversation. The model stores neither chats nor credentials in the notebook.
 
+`apps/desktop/conversations.blood` keeps the threads in a private JSON file, named
+after a BLAKE3 digest of the notebook’s path. The event loop calls `keep_chat`,
+which writes after each reply and after a pause in typing. Files are replaced
+atomically with mode 0600 in a 0700 folder. A file that cannot be read is renamed to
+`.unreadable` and never overwritten. Proposals live in memory only, so a review
+that was still open when the notebook closed is recorded as not applied.
+
+`apps/desktop/cell_chat.blood` draws the inline chat in order, with the composer last.
+It has no scroll area of its own. `follow_inline` scrolls the page with a growing
+reply until the reader scrolls away. `resume_typing` returns the caret to the
+composer after a reply unless the reader has moved on to a cell or another field.
+
 On Send the controller snapshots the current source, Markdown and fresh text
 results for the chosen scope. It excludes package pins, encoded media and stale
 output. The assistant package limits context and history and creates a typed
@@ -372,8 +384,10 @@ The worker starts a fresh process in a private temporary directory and exchanges
 ACP v1 JSON-RPC messages over pipes. Each request initializes the agent and opens
 a fresh session. A test ends there and returns only model IDs. A chat may set
 a model via config options or the older session model API, then sends one text
-prompt including the scoped context, sources and up to six completed turns
-from the same mode. Ask, Plan and Build share the visible thread. A retry copies the
+prompt including the scoped context, sources and the conversation so far.
+Ask, Plan and Build share one thread. `recall` takes the newest turns that fit the
+provider’s budget and counts the rest. The prompt labels each turn with its mode and, for
+Plan and Build, what happened to the edits. It states how many older turns were left out. A retry copies the
 question into an unsent draft and leaves the previous reply behind.
 
 The worker extracts text chunks only from the matching session. All ACP chats use newline-delimited JSON on private pipes to separate streamed text

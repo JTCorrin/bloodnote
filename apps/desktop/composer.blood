@@ -28,7 +28,7 @@ priv fn composer_input(mut s: State, move ev: ui.InputEvent, advance: f32, width
         ev.y += c.top.to_f32() * ROW - 8.0
         let rev = c.buffer.doc.rev()
         edit(mut c.buffer, [], ev, advance, width, s.host)
-        if c.buffer.doc.rev() != rev { s.chat.threads[k].draft = c.buffer.doc.to_str() }
+        if c.buffer.doc.rev() != rev { s.chat.threads[k].draft = c.buffer.doc.to_str(); typed_draft(mut s.chat) }
         if c.focused {
             let rows = editor.rows(c.buffer.doc.text(), width)
             let at = editor.row_index(rows, c.buffer.caret)
