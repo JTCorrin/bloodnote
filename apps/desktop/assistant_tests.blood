@@ -239,17 +239,23 @@ test "Edit is confined to the ACP drawer and offers review controls instead of a
         scene.prefer(.Instant)
         let host = ui.FakeShell {}
         let drawer = ui.key("app").child("window").child("chat-0-0")
-        let mode = drawer.child("mode").child("edit")
+        let mode = drawer.child("modes").child("plan")
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
         assert scene.rect_of(mode).is_none() && !s.chat.editing
         s.settings.provider = "OpenCode"
         scene.invalidate()
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
         assert scene.rect_of(scroll_key().child("cells").child("chat-0-1").child("mode")).is_none()
-        click(mut scene, mut s, drawer.child("mode").child("agent"))
+        click(mut scene, mut s, drawer.child("mode").child("select"))
+        assert s.messages[s.messages.len()-1] is .Chat(.Menu("mode"))
+        s.chat.menu = "mode"
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        click(mut scene, mut s, drawer.child("modes").child("build"))
         assert s.messages[s.messages.len()-1] is .Chat(.AgentMode)
         click(mut scene, mut s, mode)
         assert s.messages[s.messages.len()-1] is .Chat(.Mode(true))
+        s.chat.menu = ""
         offer_review(mut s)
         scene.invalidate()
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
@@ -366,6 +372,9 @@ test "the drawer sends the tokenizer request in Edit without any Ask refusal or 
         let host = ui.FakeShell {}
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
         let drawer = ui.key("app").child("window").child("chat-0-0")
+        let _ = follow_chat(mut s, mut scene)
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
         click(mut scene, mut s, drawer.child("history-3").child("answers").child("turn-2").child("retry").child("edit"))
         assert s.messages[s.messages.len()-1] is .Chat(.RetryEdit(2))
         chat_action(mut s, .RetryEdit(2), mut children)

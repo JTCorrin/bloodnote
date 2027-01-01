@@ -216,6 +216,8 @@ with tempfile.TemporaryDirectory() as root:
                 for n, decision in enumerate(("allow-1", "decline-2", "allow-1"), 1):
                     if n == 1:
                         assert json.loads(proc.stdout.readline())["progress"] == "Calling insert_cell…"
+                    if n == 3:
+                        assert "cancelled" in json.loads(proc.stdout.readline())["progress"]
                     ask = json.loads(proc.stdout.readline())["permission"]
                     assert ask["nonce"] == n and ask["title"] == "bloodnote.insert_cell"
                     assert json.loads(ask["detail"].split("\n\n")[0])["rawInput"]["source"] == "Hello 🩸"

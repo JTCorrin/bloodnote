@@ -168,12 +168,17 @@ priv fn exchange(mut s: Session, mut child: std.sys.IoChild, id: u64, method: st
                         if !rpc_write(mut child, reply) { return .None }
                         continue
                     }
+                    if s.interactive && s.signals < 256 {
+                        s.signals += 1
+                        let frame = std.json.encode(AgentFrame { progress: "Tool request cancelled · declined or no safe one-time option" })
+                        std.sys.Stdio.write_out("$frame\n") ?? { return .None }
+                    }
                     s.declined = true
                 }
                 if !rpc_write(mut child, refusal(key, call)) { return .None }
             } else if id == 4 && call == "session/update" && packet.get_view("params") is .Some(update) {
+                if s.interactive { remember_tool(mut s, update) }
                 if s.interactive && s.signals < 256 {
-                    remember_tool(mut s, update)
                     let progress = agent_progress(update, s.id)
                     if !progress.is_empty() && progress != s.progress {
                         s.progress = progress.clone()

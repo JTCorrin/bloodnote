@@ -62,3 +62,44 @@ priv fn reset_access(mut chat: Chat) {
     chat.granted = false
     chat.menu = ""
 }
+
+priv fn step_list(steps: Vec<str>, all: bool, mut v: ui.View<Msg>) {
+    let count = steps.len()
+    let offset = if all { 0u64 } else { count - std.num.min(6u64, count) }
+    let body = v.style(text(12.0, ui.FACE_REGULAR, grey(186)))
+    let failed = v.style(text(12.0, ui.FACE_REGULAR, ui.Color.srgb(255, 131, 135, 1.0)))
+    if offset > 0 { v.text("earlier-steps", "$offset earlier steps in Logs", body) }
+    for i in offset..count {
+        let line = steps[i]
+        let bad = line.contains("failed") || line.contains("declined")
+        v.text_box("step-$i", "·  $line", .Fill, .Hug, if bad { failed } else { body })
+    }
+}
+
+priv fn question_bubble(s: State, value: str, drawer: bool, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: .Some(ui.Color.srgb(143, 28, 41, 1.0)), radius: 10.0 })
+    let ink = v.style(text(13.0, ui.FACE_REGULAR, grey(251)))
+    v.row("you", ui.Box {}) { mut v =>
+        if drawer { v.space() }
+        let width = if drawer { ui.Sizing.Fixed(std.num.min(std.num.max(90.0, drawer_width(s, v.width()) - 82.0), 28.0 + value.len().to_f32() * 9.0)) } else { ui.Sizing.Fill }
+        v.col("bubble", ui.Box { style, w: width, pad: ui.Insets.xy(11.0, 8.0) }) { mut v =>
+            v.text_box("prompt", value, .Fill, .Hug, ink)
+        }
+    }
+}
+
+/// Follow the latest activity until the reader scrolls up. This uses the
+/// actual laid-out content height, including wrapped replies and steps.
+priv fn follow_chat(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if !s.chat.drawer { return false }
+    let k = thread_index(s.chat, 0) ?? { return false }
+    let key = ui.key("app").child("window").child("chat-${s.generation}-0").child("history-${s.chat.threads[k].epoch}")
+    let port = scene.rect_of(key) ?? { return false }
+    let content = scene.rect_of(key.child("answers")) ?? { return false }
+    let bottom = std.num.max(0.0, content.h - port.h)
+    let at = scene.eph.scroll_at(key, scene.now_ns).x
+    if at + 3.0 < std.num.min(s.chat.bottom, bottom) { s.chat.following = false }
+    if at + 3.0 >= bottom { s.chat.following = true }
+    s.chat.bottom = bottom
+    s.chat.following && bottom > at + 0.5 && scene.eph.scroll_by(key, bottom - at, bottom, scene.now_ns)
+}

@@ -1,27 +1,5 @@
 namespace desktop
 
-priv fn mode_row(s: State, mut v: ui.View<Msg>) {
-    let active = v.style(ui.Style {
-        bg: .Some(ui.Color.srgb(161, 30, 43, 1.0)), radius: 4.0,
-        pad: ui.Insets.xy(9.0, 5.0), ..text(12.0, ui.FACE_SEMIBOLD, grey(255))
-    })
-    let soft = v.style(text(12.0, ui.FACE_REGULAR, grey(182)))
-    v.row("mode", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-        if !s.chat.editing { v.button_styled("active", "Ask", active, .Chat(.Mode(false))) }
-        else if s.reply.is_none() { action(mut v, "ask", "Ask", .Chat(.Mode(false))) }
-        if s.chat.editing && !s.chat.agent_mode { v.button_styled("active", "Edit", active, .Chat(.Mode(true))) }
-        else if s.reply.is_none() { action(mut v, "edit", "Edit", .Chat(.Mode(true))) }
-        if s.chat.agent_mode {
-            v.button_styled("active", "Agent", active, .Chat(.AgentMode))
-            if s.reply.is_none() { action(mut v, "limit", "Limit ${s.chat.limit}", .Chat(.Limit)) }
-            if s.chat.granted { action(mut v, "revoke", "Revoke", .Chat(.Revoke)) }
-        } else {
-            if s.reply.is_none() { action(mut v, "agent", "Agent", .Chat(.AgentMode)) }
-            v.text("note", if s.chat.editing { "Review before applying" } else { "Read only" }, soft)
-        }
-    }
-}
-
 priv fn review_bar(review: Review, mut v: ui.View<Msg>) {
     let total = review.changes.len()
     let selected = total - review.skipped.len()

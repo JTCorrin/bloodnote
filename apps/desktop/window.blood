@@ -153,6 +153,7 @@ priv fn advance(mut s: State, mut scene: ui.Scene<Msg>, changed: bool) -> Step {
         return Step {}
     }
     let step = reveal(mut s, mut scene)
+    if follow_chat(mut s, mut scene) { step.again = true }
     let seen = observe(s, scene, step.shift)
     s.observed_frame = scene.frames
     if follow(mut s, move seen, changed || step.shift != 0.0) { step.again = true }

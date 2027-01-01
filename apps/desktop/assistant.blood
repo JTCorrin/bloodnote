@@ -65,6 +65,7 @@ priv struct ReplyJob {
 }
 
 priv enum ChatAction {
+    Menu { key: str }, Access { full: bool }, RefreshModels, DefaultModel,
     Permit { started: u64, nonce: u64, allow: bool },
     Compose { ev: ui.InputEvent, advance: f32, width: u64, height: u64 },
     Details { epoch: u64 }, AgentMode, Limit, Revoke, Approve { nonce: u64, session: bool },
@@ -184,13 +185,13 @@ priv fn begin_chat(mut s: State, id: u64, mut children: Vec<std.sys.IoChild>) ne
     if id == 0 && s.chat.review.is_some() { return }
     let editing = id == 0 && s.chat.editing
     if editing && (!s.chat.drawer || !assistant.agent(s.settings.provider)) {
-        s.chat.threads[k].error = "Edit requires an ACP agent in the notebook drawer."
+        s.chat.threads[k].error = "This mode requires an ACP agent in the notebook drawer."
         return
     }
     let sources = assistant.references(s.painter, q, context, editing)
     let agent_mode = editing && s.chat.agent_mode
     if agent_mode && (s.active.is_some() || s.confirm.is_some() || s.play.live != 0 || s.deps.open || needs_restore(s)) {
-        s.chat.threads[k].error = "Finish any active run or restore notebook packages before using Agent."
+        s.chat.threads[k].error = "Finish any active run or restore notebook packages before using Build."
         return
     }
     let limit = if agent_mode { s.chat.limit } else { 0u64 }
@@ -236,6 +237,7 @@ priv fn end_chat(mut s: State, error: str) {
     s.chat.threads[k].turns.push(Exchange { steps: move job.steps, agent_mode: job.task.limit > 0, activity: move job.task.activity, editing: !job.edit_dir.is_empty(), complete: error.is_empty(), turn: move turn, sources: move job.sources, epoch })
     if s.chat.threads[k].turns.len() > 12 { s.chat.threads[k].turns.drop_front(1) }
     s.chat.threads[k].epoch += 1
+    if job.id == 0 { s.chat.following = true; s.chat.bottom = 0.0 }
 }
 
 priv fn stop_chat(mut s: State, mut children: Vec<std.sys.IoChild>, reason: str) needs { std.sys.Process, std.sys.Fs } {
@@ -252,6 +254,7 @@ priv fn poll_chat(mut s: State, mut children: Vec<std.sys.IoChild>) -> bool need
     let .Some(job) = std.mem.replace(mut s.reply, .None) else { std.sys.IoChild.abort(move child); return false }
     if job.generation != s.generation || (job.id != 0 && index_of_cell(s, job.id).is_none()) {
         std.sys.IoChild.abort(move child)
+        note(mut s.journal, "Assistant · stopped after notebook or cell changed")
         remove_edits(job.edit_dir)
         return true
     }
@@ -288,9 +291,9 @@ priv fn poll_chat(mut s: State, mut children: Vec<std.sys.IoChild>) -> bool need
     } else if job.bytes.len() > assistant.MAX_OUTPUT { error = "Reply too large." }
     else if changed && (try job.bytes.to_str()) is .Ok(text) { job.partial = move text }
     let empty = job.partial.is_empty()
-    if !empty && !had_text { progress(mut job, "Receiving reply…") }
     if error.is_empty() && job.permission.is_some() { auto_permit(s.chat, s.generation, mut job) }
     if collect_tools(s.book, mut job, eof) { changed = true }
+    if !empty && !had_text { progress(mut job, "Receiving reply…") }
     flush_steps(mut s.journal, mut job)
     s.reply = .Some(move job)
     if !error.is_empty() {
@@ -322,6 +325,10 @@ priv fn open_model(mut s: State) {
 priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std.sys.IoChild>)
     needs { std.sys.Process, std.sys.Fs, ui.WindowHost } {
     match move action {
+        .Menu(key) => chat_menu(mut s, key, mut children)
+        .Access(full) => set_access(mut s, full)
+        .DefaultModel => choose_model(mut s, "")
+        .RefreshModels => start_connection(mut s, mut children, true)
         .Compose { ev, advance, width, height } => composer_input(mut s, move ev, advance, width, height)
         .Details(epoch) => {
             if thread_index(s.chat, 0) is .Some(k) {
@@ -336,6 +343,7 @@ priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std
         .AgentMode => {
             if s.chat.drawer && s.reply.is_none() && s.chat.review.is_none() && assistant.agent(s.settings.provider) {
                 s.chat.editing = true
+                reset_access(mut s.chat)
                 s.chat.agent_mode = true
                 review_message(mut s, "")
             }
@@ -343,7 +351,10 @@ priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std
         .Limit => if s.reply.is_none() {
             s.chat.limit = match s.chat.limit { 3 => 6, 6 => 12, _ => 3 }
         }
-        .Revoke => reset_access(mut s.chat)
+        .Revoke => {
+            reset_access(mut s.chat)
+            note(mut s.journal, "Assistant · session permissions revoked")
+        }
         .Permit { started, nonce, allow } => decide_tool(mut s, started, nonce, allow)
         .Approve { nonce, session } => authorize_run(mut s, nonce, session)
         .Propose { id, epoch } => prepare_cell_edit(mut s, id, epoch)
@@ -392,7 +403,7 @@ priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std
             if s.reply is .Some(job) && job.id == id { return }
             if thread_index(s.chat, id) is .Some(k) { s.chat.threads[k].draft = move value }
         }
-        .Setup(_) => open_model(mut s)
+        .Setup(_) => { s.chat.menu = ""; open_model(mut s) }
         .Provider(name) => {
             if s.panel != .Some(.Assistant) || !s.connection.operation.is_empty() { return }
             s.edit_model = if name == s.settings.provider { s.settings.model.clone() } else { "" }
@@ -403,7 +414,9 @@ priv fn chat_action(mut s: State, move action: ChatAction, mut children: Vec<std
         .Filter(value) => s.connection.query = move value
         .Select(index) => {
             if index < s.connection.models.len() && s.connection.provider == s.edit_provider {
-                s.edit_model = s.connection.models[index].clone()
+                let name = s.connection.models[index].clone()
+                if s.chat.menu == "models" && s.panel.is_none() { choose_model(mut s, name) }
+                else if s.panel == .Some(.Assistant) { s.edit_model = move name }
                 s.connection.epoch += 1
             }
         }

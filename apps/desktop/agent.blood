@@ -84,6 +84,7 @@ priv fn authorize_run(mut s: State, nonce: u64, session: bool) {
         if batch.request.nonce == nonce && !batch.approved {
             batch.approved = true
             s.chat.granted = session
+            progress(mut job, if session { "Runs allowed for session" } else { "Run request approved" })
         }
         job.task.batch = .Some(move batch)
     }

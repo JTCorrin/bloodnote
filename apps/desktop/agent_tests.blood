@@ -186,3 +186,58 @@ test "live tools show validated draft edits before review and journal no source 
         assert s.chat.threads[0].turns[0].steps.len() == 2
     }
 }
+
+test "full permissions cover multiple tool requests and runs only in the selected notebook session" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let root = std.r#test.TempDir.with_prefix("bloodnote-full")?
+        defer root.close_quiet()
+        let s = simulated_agent(root.path())
+        let children = Vec.new_linear<std.sys.IoChild>()
+        defer children.drain_with { move child => std.sys.IoChild.abort(move child) }
+        let .Some(job) = s.reply.take() else { assert false; return }
+        let ask = assistant.Permission { nonce: 8, title: "bloodnote.insert_cell", detail: "{}", option: "yes" }
+        job.permission = .Some(ask.clone())
+        auto_permit(s.chat, s.generation, mut job)
+        assert job.permission.is_some() && job.request.is_empty()
+        chat_action(mut s, .Menu("access"), mut children)
+        chat_action(mut s, .Access(true), mut children)
+        assert s.chat.full && s.chat.menu.is_empty()
+        auto_permit(s.chat, s.generation + 1, mut job)
+        assert job.permission.is_some()
+        auto_permit(s.chat, s.generation, mut job)
+        assert job.permission.is_none() && job.request == std.bytes.of_str("allow-8\n")
+        job.permission = .Some(assistant.Permission { nonce: 9, ..ask })
+        auto_permit(s.chat, s.generation, mut job)
+        assert job.permission.is_none() && job.request == std.bytes.of_str("allow-9\n")
+        receive_run(s, job.edit_dir, mut job.task, assistant.RunRequest { nonce: 3, ids: [3], check_only: false })
+        assert job.task.batch is .Some(batch) && batch.approved
+        s.reply = .Some(move job)
+        chat_action(mut s, .Revoke, mut children)
+        assert !s.chat.full && !s.chat.granted
+        stop_chat(mut s, mut children, "Stopped.")
+        s.chat.full = true
+        activate(mut s, 1, Tab { file: "other.bnotes", book: notebook.starter() }, false)
+        assert !s.tabs[0].chat.full && !s.chat.full
+    }
+}
+
+test "model dropdown selects only advertised models of the current provider and revokes access" {
+    provide { std.sys.Host, ui.WindowHost } { provide { std.sys.MemFs } {
+        let children = Vec.new_linear<std.sys.IoChild>()
+        defer children.drain_with { move child => std.sys.IoChild.abort(move child) }
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: ".", settings_path: "/app/settings.json" }
+        s.settings.provider = "OpenCode"
+        s.connection = Connection { connected: true, provider: "OpenCode", models: ["example/one", "example/two"] }
+        open_chat(mut s, 0)
+        s.chat.full = true
+        chat_action(mut s, .Menu("models"), mut children)
+        assert s.chat.menu == "models" && children.is_empty()
+        choose_model(mut s, "unlisted")
+        assert s.chat.menu == "models"
+        chat_action(mut s, .Select(1), mut children)
+        assert s.chat.menu.is_empty() && s.settings.model == "example/two" && !s.chat.full
+        chat_action(mut s, .Menu("models"), mut children)
+        chat_action(mut s, .DefaultModel, mut children)
+        assert s.settings.model.is_empty()
+    } }
+}
