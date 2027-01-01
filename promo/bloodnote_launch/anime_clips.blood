@@ -1,0 +1,118 @@
+/// Composited anime footage shots (muse.mp4, muse2.mp4, muse3.mp4) graded with crimson_cinema,
+/// subtle cinematic subtitle bars, and Japanese hanko stamps in pre-comp overlay layers.
+namespace bloodshot.bloodnote_launch
+
+@derive(Copy)
+pub struct VideoPlates {
+    pub realization: bloodshot.VideoPlate
+    pub typing: bloodshot.VideoPlate
+    pub keypress: bloodshot.VideoPlate
+}
+
+/// Draws a sleek dark anime subtitle bar in its own pre-comp layer (sits strictly above video plates).
+priv fn draw_anime_subtitle(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    text: str,
+    measured_w: f32,
+    size_pt: f32,
+    face: u8,
+    ink: ui.Color,
+    alpha: f32,
+) {
+    let a = ui.clamp01(alpha)
+    if a <= 0.01 { return }
+    let pad_x: f32 = 24.0
+    let box_w = std.f32.min(880.0, measured_w + pad_x * 2.0)
+    let box_h: f32 = size_pt + 22.0
+    let bx = 480.0 - box_w * 0.5
+    let by = 466.0
+    let _ = bloodshot.draw_panel_spec(mut v, "$key-bg", ui.Rect.new(bx, by, box_w, box_h), bloodshot.PanelSpec {
+        radius: 4.0
+        fill: with_a(ui.Color.srgb(8u8, 8u8, 10u8, 0.86), a)
+        border: with_a(BLOOD_CTA, a * 0.72)
+        border_w: 1.0
+    })
+    draw_centered_text(mut v, mut stage, "$key-t", text, 480.0, by + 9.0, measured_w, size_pt, face, with_a(ink, a), 0.0)
+}
+
+/// Act 1b (2.5s - 4.8s): Anime Clip 1 — Programmer staring in horror at crimson monitor glow.
+pub fn draw_act1_anime(
+    plates: VideoPlates,
+    lines: CardLines,
+    sample: bloodshot.Sample,
+    mut stage: bloodshot.Stage,
+    mut v: ui.View<bloodshot.PreviewMsg>,
+) {
+    let local_ns = sample.t_ns - CUT_ACT1_ANIME
+    let local_s = bloodshot.secs(local_ns)
+    // Start 0.45s into muse.mp4 right as sweat & red flare tighten on his glasses
+    let src_ns = 450_000_000u64 + local_ns
+    stage.video_clipped(plates.realization, src_ns, ui.Rect.new(0.0, 0.0, 960.0, 540.0), ui.Rect.zero(), 1.0, true)
+
+    // Overlay layer: subtle letterbox hairlines, horror stamp, and deadpan subtitle
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    let _ = bloodshot.draw_panel_spec(mut v, "a1v-top", ui.Rect.new(0.0, 0.0, 960.0, 14.0), bloodshot.PanelSpec {
+        fill: ui.Color.srgb(6u8, 6u8, 8u8, 0.85)
+    })
+    let _ = bloodshot.draw_panel_spec(mut v, "a1v-bot", ui.Rect.new(0.0, 526.0, 960.0, 14.0), bloodshot.PanelSpec {
+        fill: ui.Color.srgb(6u8, 6u8, 8u8, 0.85)
+    })
+    let sub_a = ui.clamp01((local_s - 0.30) / 0.28)
+    draw_anime_subtitle(mut v, mut stage, "a1v-sub", "\"...Wait.  Isn't Blood brand new?\"",
+        lines.w_sub_horror, 16.5, FONT_SERIF, BONE_INK, sub_a)
+    draw_jp_stamp(mut v, mut stage, "a1v-jp", ["恐", "怖"], 886.0, 44.0, 22.0, ui.clamp01((local_s - 0.18) / 0.28) * 0.90, true)
+    stage.layer_end(v)
+}
+
+/// Act 3a (12.7s - 15.7s): Anime Clip 2 — 3:00 AM maniacal typing on crimson keyboard.
+pub fn draw_act3_anime_typing(
+    plates: VideoPlates,
+    lines: CardLines,
+    sample: bloodshot.Sample,
+    mut stage: bloodshot.Stage,
+    mut v: ui.View<bloodshot.PreviewMsg>,
+) {
+    let local_ns = sample.t_ns - CUT_ACT3_ANIME
+    let local_s = bloodshot.secs(local_ns)
+    let src_ns = 300_000_000u64 + local_ns
+    stage.video_clipped(plates.typing, src_ns, ui.Rect.new(0.0, 0.0, 960.0, 540.0), ui.Rect.zero(), 1.0, true)
+
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    let _ = bloodshot.draw_panel_spec(mut v, "a3v-top", ui.Rect.new(0.0, 0.0, 960.0, 14.0), bloodshot.PanelSpec {
+        fill: ui.Color.srgb(6u8, 6u8, 8u8, 0.85)
+    })
+    let _ = bloodshot.draw_panel_spec(mut v, "a3v-bot", ui.Rect.new(0.0, 526.0, 960.0, 14.0), bloodshot.PanelSpec {
+        fill: ui.Color.srgb(6u8, 6u8, 8u8, 0.85)
+    })
+    let sub_a = ui.clamp01((local_s - 0.20) / 0.26)
+    draw_anime_subtitle(mut v, mut stage, "a3v-sub", "3:00 AM.   GRINDING 5 YEARS OF BLOOD IN ONE NIGHT.",
+        lines.w_sub_grind, 15.0, FONT_MONO, WHITE_INK, sub_a)
+    draw_jp_stamp(mut v, mut stage, "a3v-jp", ["修", "行"], 886.0, 44.0, 22.0, ui.clamp01((local_s - 0.15) / 0.25) * 0.92, true)
+    stage.layer_end(v)
+}
+
+/// Act 3c (19.7s - 21.7s): Anime Clip 3 — Gothic hand obliterating the Enter key in lava-crimson shockwave.
+pub fn draw_act3_anime_strike(
+    plates: VideoPlates,
+    lines: CardLines,
+    sample: bloodshot.Sample,
+    mut stage: bloodshot.Stage,
+    mut v: ui.View<bloodshot.PreviewMsg>,
+) {
+    let local_ns = sample.t_ns - CUT_ACT3_STRIKE
+    // Start at 0.95s so finger impact (source t=1.65s) lands precisely on KEY_STRIKE_NS (20.40s)!
+    let src_ns = 950_000_000u64 + local_ns
+    stage.video_clipped(plates.keypress, src_ns, ui.Rect.new(0.0, 0.0, 960.0, 540.0), ui.Rect.zero(), 1.0, true)
+
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    if sample.t_ns >= KEY_STRIKE_NS {
+        let ks = bloodshot.secs(sample.t_ns - KEY_STRIKE_NS)
+        let ka = ui.clamp01(ks / 0.14)
+        draw_jp_stamp(mut v, mut stage, "a3k-jp", ["実", "行"], 882.0, 44.0, 26.0, ka * 0.96, true)
+        draw_anime_subtitle(mut v, mut stage, "a3k-sub", "SHIFT + ENTER  —  EXECUTE.",
+            lines.w_sub_exec, 16.0, FONT_MONO, BLOOD_TEXT, ka)
+    }
+    stage.layer_end(v)
+}

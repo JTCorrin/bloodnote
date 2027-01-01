@@ -1,0 +1,371 @@
+/// Act 2a (5.5s - 8.0s): Path-traced 3D BLOODNOTE grimoire dropping onto dark obsidian.
+/// Procedurally models the beveled leather hardcover, ribbed spine, ivory page block, crimson
+/// silk ribbon, and bakes a crisp leather-grain + crimson metallic foil cover texture in Blood.
+namespace bloodshot.bloodnote_launch
+
+priv fn v3(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+// Book dimensions in scene units (1 unit = 100 mm -> ~160mm x 224mm x 24mm hardcover)
+priv const BOOK_W: f32 = 1.60
+priv const BOOK_D: f32 = 2.24
+priv const BOOK_H: f32 = 0.24
+priv const COVER_T: f32 = 0.036
+
+@derive(Copy)
+pub struct BookRig3D {
+    pub top_board: bloodshot.MeshId
+    pub bot_board: bloodshot.MeshId
+    pub cover_face: bloodshot.MeshId
+    pub spine: bloodshot.MeshId
+    pub pages: bloodshot.MeshId
+    pub ribbon: bloodshot.MeshId
+    pub floor: bloodshot.MeshId
+    pub card: bloodshot.MeshId
+    pub cover_albedo: bloodshot.Map3D
+    pub cover_metal: bloodshot.Map3D
+    pub cover_rough: bloodshot.Map3D
+    pub cover_emissive: bloodshot.Map3D
+    pub cover_normal: bloodshot.Map3D
+}
+
+/// Builds a planar top-face quad for the embossed cover with exact [0,1]^2 UVs.
+priv fn make_cover_plate() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let hw = BOOK_W * 0.48
+    let hd = BOOK_D * 0.485
+    let y = BOOK_H * 0.5 + 0.0022
+    m.push_quad(
+        [v3(-hw, y, hd), v3(hw, y, hd), v3(hw, y, -hd), v3(-hw, y, -hd)],
+        bloodshot.UV3D { u: 0.0, v: 0.0 },
+        bloodshot.UV3D { u: 1.0, v: 1.0 },
+    )
+    m
+}
+
+/// Builds the ribbed leather spine along the -X edge.
+priv fn make_spine() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let sx = -BOOK_W * 0.5
+    m.push_beveled_box(
+        v3(0.08, BOOK_H + 0.008, BOOK_D),
+        0.025, 3u64,
+        bloodshot.Transform3D.at(v3(sx, 0.0, 0.0)),
+    )
+    for i in 0..5u64 {
+        let rz = -0.82 + i.to_f32() * 0.41
+        m.push_beveled_box(
+            v3(0.105, BOOK_H + 0.022, 0.048),
+            0.012, 2u64,
+            bloodshot.Transform3D.at(v3(sx - 0.01, 0.0, rz)),
+        )
+    }
+    m
+}
+
+/// Builds a subtle crimson silk bookmark ribbon emerging from the bottom page edge (+Z).
+priv fn make_ribbon() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_box(
+        v3(0.11, 0.008, 0.44),
+        0.002, 1u64,
+        bloodshot.Transform3D.at(v3(0.14, -BOOK_H * 0.28, BOOK_D * 0.5 + 0.16)).yaw(0.14),
+    )
+    m
+}
+
+/// Stamps a smooth, anti-aliased analytic Blood droplet SDF into a Field2D foil mask.
+priv fn stamp_smooth_droplet(mut f: bloodshot.Field2D, cx: f32, top_y: f32, height: f32) {
+    let w = f.w.to_i32()
+    let h = f.h.to_i32()
+    let y0 = std.num.max<i32>(0, (top_y - 4.0).to_i32())
+    let y1 = std.num.min<i32>(h - 1, (top_y + height + 4.0).to_i32())
+    let max_half = height * 0.375
+    let x0 = std.num.max<i32>(0, (cx - max_half - 6.0).to_i32())
+    let x1 = std.num.min<i32>(w - 1, (cx + max_half + 6.0).to_i32())
+    let split = 0.635
+    let bulb_r = height * (1.0 - split)
+    let bulb_cy = top_y + height * split
+
+    for py in y0..=y1 {
+        let fy = py.to_f32() + 0.5
+        let t = (fy - top_y) / height
+        if t < -0.02 || t > 1.02 { continue }
+        for px in x0..=x1 {
+            let fx = px.to_f32() + 0.5
+            let dx = (fx - cx).abs()
+            let cov: f32 = if fy >= bulb_cy {
+                // Smooth bottom bulb hemisphere
+                let dist = std.f32.hypot(dx, fy - bulb_cy)
+                ui.clamp01((bulb_r - dist) / 1.8 + 0.5)
+            } else {
+                // Smooth tapered teardrop upper cone joining tangent to the bulb
+                let u = ui.clamp01((fy - top_y) / (bulb_cy - top_y))
+                let half_w = bulb_r * std.f32.pow(u, 0.92)
+                let tip_fade = ui.clamp01((fy - top_y) / 1.8)
+                ui.clamp01((half_w - dx) / 1.8 + 0.5) * tip_fade
+            }
+            if cov > 0.005 {
+                let cur = f.get(px.to_u32(), py.to_u32())
+                f.set(px.to_u32(), py.to_u32(), std.f32.max(cur, cov))
+            }
+        }
+    }
+}
+
+/// Procedurally bakes 512x768 pebbled black leather + crimson metallic foil cover textures.
+pub fn build_book3d(mut g: bloodshot.Geometry3D) -> BookRig3D
+    needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let tw = 512u32
+    let th = 768u32
+
+    // 1. Pebbled leather grain height field
+    let fine = bloodshot.fbm_tile(tw, th, 28u32, 4u32, 71u32)
+    let (_, edge_f) = bloodshot.worley_tile(tw, th, 36u32, 52u32, 19u32)
+    let grain = fine.scale(0.45).add(edge_f.scale(0.55)).clamp(0.0, 1.0)
+
+    // 2. Rasterize crisp crimson foil typography cleanly inside the double gothic frame
+    let foil_img = bloodshot.Color2D.fill(tw, th, bloodshot.Rgba2D { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
+    let white = bloodshot.Rgba2D { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+    foil_img.draw_text("BLOODNOTE", bloodshot.TextRasterOptions {
+        size_px: 44.0, face: FONT_SERIF, align: .Center, tracking_em: 0.06
+        x_px: 256.0, y_px: 150.0, color: white
+    })?
+    foil_img.draw_text("血のノート", bloodshot.TextRasterOptions {
+        size_px: 26.0, face: FONT_JP, align: .Center, tracking_em: 0.16
+        x_px: 256.0, y_px: 220.0, color: white
+    })?
+    foil_img.draw_text("BLOOD  0.0.25", bloodshot.TextRasterOptions {
+        size_px: 18.0, face: FONT_MONO, align: .Center, tracking_em: 0.14
+        x_px: 256.0, y_px: 642.0, color: white
+    })?
+
+    // Extract foil mask from alpha + gothic double border frame + smooth SDF droplet emblem
+    let foil = bloodshot.Field2D.zeros(tw, th)
+    let total = (tw * th).to_u64()
+    for idx in 0..total {
+        foil.data[idx] = ui.clamp01(foil_img.a[idx])
+    }
+    for py in 40u32..728u32 {
+        for px in 34u32..478u32 {
+            let outer = px <= 37u32 || px >= 474u32 || py <= 43u32 || py >= 724u32
+            let inner = (px >= 46u32 && px <= 466u32 && py >= 52u32 && py <= 716u32)
+                && (px <= 47u32 || px >= 465u32 || py <= 53u32 || py >= 715u32)
+            if outer || inner { foil.set(px, py, 0.90) }
+        }
+    }
+    stamp_smooth_droplet(mut foil, 256.0, 326.0, 196.0)
+
+    // 3. Build Albedo, Metallic, Roughness, Emissive, and Normal maps from grain + foil
+    let albedo = bloodshot.Color2D.fill(tw, th, bloodshot.Rgba2D { r: 0.014, g: 0.014, b: 0.016, a: 1.0 })
+    let emissive = bloodshot.Color2D.fill(tw, th, bloodshot.Rgba2D { r: 0.0, g: 0.0, b: 0.0, a: 1.0 })
+    let metal = bloodshot.Field2D.zeros(tw, th)
+    let rough = bloodshot.Field2D.zeros(tw, th)
+    let height = bloodshot.Field2D.zeros(tw, th)
+
+    for idx in 0..total {
+        let m = foil.data[idx]
+        let gr = grain.data[idx]
+        let lr = 0.013 + 0.007 * gr
+        let lg = 0.013 + 0.007 * gr
+        let lb = 0.015 + 0.008 * gr
+        albedo.r[idx] = lr * (1.0 - m) + 0.86 * m
+        albedo.g[idx] = lg * (1.0 - m) + 0.036 * m
+        albedo.b[idx] = lb * (1.0 - m) + 0.052 * m
+        emissive.r[idx] = 0.56 * m
+        emissive.g[idx] = 0.018 * m
+        emissive.b[idx] = 0.024 * m
+        metal.data[idx] = 0.94 * m
+        rough.data[idx] = (0.66 + 0.14 * gr) * (1.0 - m) + 0.20 * m
+        height.data[idx] = gr * 0.35 * (1.0 - m * 0.75) - 0.55 * m
+    }
+
+    let slope = height.to_slope(0.45, .Clamp)
+    let cover_albedo = albedo.upload_linear(mut g)?.clamp()
+    let cover_emissive = emissive.upload_linear(mut g)?.clamp()
+    let cover_metal = metal.upload_linear(mut g)?.clamp()
+    let cover_rough = rough.upload_linear(mut g)?.clamp()
+    let cover_normal = slope.upload_normal16(mut g)?.clamp()
+
+    // 4. Construct 3D meshes
+    let top_m = bloodshot.Mesh3D.slab_segs(v3(BOOK_W, COVER_T, BOOK_D), 0.016, 3u64)
+    let bot_m = bloodshot.Mesh3D.slab_segs(v3(BOOK_W, COVER_T, BOOK_D), 0.016, 3u64)
+    let page_m = bloodshot.Mesh3D.slab_segs(v3(BOOK_W - 0.09, BOOK_H - COVER_T * 1.9, BOOK_D - 0.11), 0.005, 1u64)
+    let floor_m = bloodshot.Mesh3D.cyclorama(22.0, 8.0, -6.0, 2.8, 8.0)
+
+    BookRig3D {
+        top_board: g.add(top_m)
+        bot_board: g.add(bot_m)
+        cover_face: g.add(make_cover_plate())
+        spine: g.add(make_spine())
+        pages: g.add(page_m)
+        ribbon: g.add(make_ribbon())
+        floor: g.add(floor_m)
+        card: g.add(bloodshot.Mesh3D.panel())
+        cover_albedo
+        cover_metal
+        cover_rough
+        cover_emissive
+        cover_normal
+    }
+}
+
+priv fn book_pose(local_s: f32) -> bloodshot.Transform3D {
+    let impact_s: f32 = 0.65
+    let rest_y = BOOK_H * 0.5 + 0.002
+    let u = ui.clamp01(local_s / impact_s)
+    let fall = 1.0 - std.f32.pow(u, 2.2)
+    let after = std.f32.max(0.0, local_s - impact_s)
+    let settle = std.f32.exp(-11.0 * after) * std.f32.sin(24.0 * after)
+    let y = rest_y + 2.35 * fall + 0.014 * std.f32.max(0.0, settle)
+    let pitch = -0.34 * fall + 0.025 * settle
+    let roll = 0.22 * fall - 0.015 * settle
+    let yaw = -0.24 + 0.14 * fall
+    bloodshot.Transform3D.at(v3(0.0, y, 0.0)).yaw(yaw).pitch(pitch).rotated_about(v3(0.0, 0.0, 1.0), roll)
+}
+
+priv fn book_camera(local_s: f32) -> bloodshot.Camera3D {
+    let u = bloodshot.ease_at(
+        bloodshot.Ease.Bezier { x1: 0.24, y1: 0.0, x2: 0.18, y2: 1.0 },
+        ui.clamp01((local_s - 0.25) / 2.15),
+    )
+    let eye = v3(-0.92 + 0.68 * u, 2.65 - 0.56 * u, 3.72 - 1.18 * u)
+    let aim = v3(0.02, 0.12 - 0.02 * u, 0.04)
+    let focus_pt = v3(0.0, BOOK_H * 0.5, -0.08)
+    let forward = aim.sub(eye).unit()
+    let dist = std.f32.max(0.5, focus_pt.sub(eye).dot(forward))
+    // 50 mm cinema lens, f/4.8 so both BLOODNOTE title and blood droplet stay razor-sharp
+    bloodshot.Camera3D.photograph(eye, aim, dist, 0.24, 0.50, 4.8)
+}
+
+/// Exposes the 3D grimoire scene for Act 2a (`5.5s .. 8.0s`).
+pub fn draw_act2_book3d(
+    book: BookRig3D,
+    settings: Settings,
+    sample: bloodshot.Sample,
+    mut stage: bloodshot.Stage,
+    mut v: ui.View<bloodshot.PreviewMsg>,
+) {
+    let local_s = bloodshot.secs(sample.t_ns - CUT_ACT2_BOOK)
+    let open_cam = book_camera(local_s)
+    let close_cam = book_camera(local_s + stage.shutter_s)
+    let open_xf = book_pose(local_s)
+    let close_xf = book_pose(local_s + stage.shutter_s)
+
+    let after = std.f32.max(0.0, local_s - 0.65)
+    let glow_pulse = 0.70 + 0.90 * ui.clamp01(after / 0.45) * (0.78 + 0.22 * std.f32.sin(after * 4.2))
+
+    stage.scene3d.begin_shutter(open_cam, close_cam, bloodshot.Trace3D {
+        spp: settings.spp
+        bounces: 3u32
+        sample_key: .Some(733u64)
+        denoise_passes: 2u32
+        coverage_filter: 0.62
+        environment: v3(0.008, 0.006, 0.008)
+        exposure: 1.24
+    })
+
+    let leather = bloodshot.Material3D {
+        albedo: v3(0.015, 0.015, 0.017)
+        roughness: 0.64
+        base_ior: 1.48
+        clearcoat: 0.18
+        coat_roughness: 0.36
+    }
+    let top_off = bloodshot.Transform3D.at(v3(0.0, BOOK_H * 0.5 - COVER_T * 0.5, 0.0))
+    let bot_off = bloodshot.Transform3D.at(v3(0.0, -BOOK_H * 0.5 + COVER_T * 0.5, 0.0))
+    stage.scene3d.moving_instance_trs(book.top_board, open_xf.compose(top_off), close_xf.compose(top_off), leather.clone())
+    stage.scene3d.moving_instance_trs(book.bot_board, open_xf.compose(bot_off), close_xf.compose(bot_off), leather.clone())
+    stage.scene3d.moving_instance_trs(book.spine, open_xf, close_xf, leather.clone())
+
+    let cover_mat = bloodshot.Material3D {
+        albedo: v3(1.0, 1.0, 1.0)
+        albedo_map: book.cover_albedo
+        metallic: 1.0
+        metallic_map: book.cover_metal
+        roughness: 1.0
+        roughness_map: book.cover_rough
+        normal_map: book.cover_normal
+        normal_strength: 0.85
+        emission: v3(glow_pulse, glow_pulse, glow_pulse)
+        emissive_map: book.cover_emissive
+        clearcoat: 0.25
+        coat_roughness: 0.26
+    }
+    stage.scene3d.moving_instance_trs(book.cover_face, open_xf, close_xf, cover_mat)
+
+    let pages_mat = bloodshot.Material3D {
+        albedo: v3(0.68, 0.62, 0.52)
+        roughness: 0.86
+        base_ior: 1.42
+    }
+    let page_off = bloodshot.Transform3D.at(v3(0.025, 0.0, 0.0))
+    stage.scene3d.moving_instance_trs(book.pages, open_xf.compose(page_off), close_xf.compose(page_off), pages_mat)
+
+    let ribbon_mat = bloodshot.Material3D {
+        albedo: v3(0.62, 0.035, 0.048)
+        roughness: 0.44
+        fuzz_weight: 0.45
+        fuzz_roughness: 0.35
+        fuzz_color: v3(0.95, 0.14, 0.18)
+    }
+    stage.scene3d.moving_instance_trs(book.ribbon, open_xf, close_xf, ribbon_mat)
+
+    // Satin dark obsidian floor (no noisy dual-branch wetness glare; crisp deep reflections)
+    let floor_mat = bloodshot.Material3D {
+        albedo: v3(0.008, 0.008, 0.010)
+        roughness: 0.42
+        base_ior: 1.50
+        clearcoat: 0.32
+        coat_roughness: 0.22
+    }
+    stage.scene3d.instance(book.floor, bloodshot.Transform3D {}, floor_mat)
+
+    // Focused moonlight key + tight grazing crimson rim lights so background stays moody obsidian
+    let up = v3(0.0, 1.0, 0.0)
+    let tgt = v3(0.0, 0.14, 0.0)
+    stage.scene3d.area_light(
+        book.card,
+        v3(settings.key_x, 3.8, 2.0),
+        tgt, up, 1.8, 2.0,
+        v3(62.0, 70.0, 84.0),
+    )
+    let rg = settings.rim_gain
+    stage.scene3d.area_light(
+        book.card,
+        v3(2.9, 1.55, -2.0),
+        tgt, up, 1.4, 0.9,
+        v3(155.0 * rg, 9.0 * rg, 14.0 * rg),
+    )
+    stage.scene3d.area_light(
+        book.card,
+        v3(-1.5, 1.05, -2.6),
+        tgt, up, 1.1, 0.8,
+        v3(70.0 * rg, 6.0 * rg, 9.0 * rg),
+    )
+
+    let stamp_a = ui.clamp01((local_s - 0.72) / 0.35)
+    draw_jp_stamp(mut v, mut stage, "book-jp", ["血", "の", "ノ", "ー", "ト"], 886.0, 138.0, 22.0, stamp_a * 0.92, true)
+}
+
+/// Fast 2.5D sculpted slate fallback when `--set book_3d=0` is used for instant previewing.
+pub fn draw_act2_book2d_fallback(
+    lines: CardLines,
+    settings: Settings,
+    sample: bloodshot.Sample,
+    mut stage: bloodshot.Stage,
+    mut v: ui.View<bloodshot.PreviewMsg>,
+) {
+    let now_s = bloodshot.secs(sample.t_ns)
+    let local_s = bloodshot.secs(sample.t_ns - CUT_ACT2_BOOK)
+    stamp_ink_backdrop(mut stage, now_s, 480.0, 270.0, settings.wine_boost, ns_s(BOOK_LAND_NS), 1.0)
+    let drop_u = expo_out(local_s / 0.55)
+    let cy = 120.0 + 150.0 * drop_u
+    let r = ui.Rect.new(365.0, cy - 165.0, 230.0, 330.0)
+    stage.surface(r, bloodshot.gpu.Surface.sculpted(10.0).lifted(1.4).rimmed(1.3), 1.0)
+    let _ = bloodshot.draw_panel_spec(mut v, "b2d-frame", ui.Rect.new(380.0, cy - 150.0, 200.0, 300.0), bloodshot.PanelSpec {
+        radius: 4.0, border: BLOOD_CTA, border_w: 1.5
+    })
+    draw_centered_text(mut v, mut stage, "b2d-t", "BLOODNOTE", 480.0, cy - 108.0,
+        lines.w_book_title, 26.0, FONT_SERIF, BLOOD_BRIGHT, if drop_u < 0.99 { 1.0 } else { 0.0 })
+    draw_droplet(mut v, "b2d-drop", 480.0, cy - 28.0, 2.8, 0u64, 1.0)
+}

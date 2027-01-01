@@ -1,0 +1,188 @@
+/// Bloodnote Launch Clip v2 ("BLOODNOTE // 血のノート") — 36.0s director's cut in Bloodshot.
+/// Weaves 3 generated anime shots, path-traced 3D grimoire, official Bloodnote book-slash logo,
+/// live Bloodnote UI showcase, InkWater crimson blooms, and procedural SATB gothic choir + foley.
+namespace bloodshot.bloodnote_launch
+
+pub struct LaunchRig {
+    pub settings: Settings
+    pub lines: CardLines
+    pub book: BookRig3D
+    pub plates: VideoPlates
+}
+
+impl bloodshot.Painter for LaunchRig {
+    fn draw(r: LaunchRig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let t = sample.t_ns
+        v.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            let is_3d_act = t >= CUT_ACT2_BOOK && t < CUT_ACT2_RULES && r.settings.book_3d
+            let is_video_act = (t >= CUT_ACT1_ANIME && t < CUT_ACT1_SLAM)
+                || (t >= CUT_ACT3_ANIME && t < CUT_ACT3_UI)
+                || (t >= CUT_ACT3_STRIKE && t < CUT_ACT3_RESULT)
+            if is_3d_act {
+                stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                    log_contrast: 1.04
+                    bloom_threshold: 1.22
+                    bloom_intensity: 0.070
+                    bloom_radius_px: 20.0
+                    vignette: 0.26
+                })
+                draw_act2_book3d(r.book, r.settings, sample, mut stage, mut v)
+            } else if is_video_act {
+                // Restrained crimson cinema grade over anime footage so highlights stay punchy without clipping
+                stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                    log_contrast: 1.03
+                    bloom_threshold: 1.18
+                    bloom_intensity: 0.065
+                    bloom_radius_px: 18.0
+                    vignette: 0.28
+                }.with_grain_frame(sample.frame, 2160u64))
+                if t < CUT_ACT1_SLAM {
+                    draw_act1_anime(r.plates, r.lines, sample, mut stage, mut v)
+                } else if t < CUT_ACT3_UI {
+                    draw_act3_anime_typing(r.plates, r.lines, sample, mut stage, mut v)
+                } else {
+                    draw_act3_anime_strike(r.plates, r.lines, sample, mut stage, mut v)
+                }
+            } else {
+                stage.set_cinema_grade(
+                    bloodshot.gpu.CinemaGrade.crimson_cinema().with_grain_frame(sample.frame, 2160u64)
+                )
+                if t < CUT_ACT1_ANIME {
+                    draw_act1_posting(r.settings, sample, mut stage, mut v)
+                } else if t < CUT_ACT2_BOOK {
+                    draw_act1_slam(r.lines, r.settings, sample, mut stage, mut v)
+                } else if t < CUT_ACT2_RULES {
+                    draw_act2_book2d_fallback(r.lines, r.settings, sample, mut stage, mut v)
+                } else if t < CUT_ACT3_ANIME {
+                    draw_act2_rules(r.lines, r.settings, sample, mut stage, mut v)
+                } else if t < CUT_ACT3_STRIKE {
+                    draw_act3_ui_typing(r.settings, sample, mut stage, mut v)
+                } else if t < CUT_ACT4_TEST {
+                    draw_act3_ui_result(r.settings, sample, mut stage, mut v)
+                } else if t < CUT_ACT4_INSPECT {
+                    draw_act4_test(r.settings, sample, mut stage, mut v)
+                } else if t < CUT_ACT4_META {
+                    draw_act4_inspect(r.lines, r.settings, sample, mut stage, mut v)
+                } else if t < CUT_ACT5_LOCKUP {
+                    draw_act4_meta(r.lines, r.settings, sample, mut stage, mut v)
+                } else {
+                    draw_act5_lockup(r.lines, r.settings, sample, mut stage, mut v)
+                }
+            }
+        }
+    }
+}
+
+priv fn build_camera(mut seq: bloodshot.Seq) -> bloodshot.CameraRig {
+    let cam = bloodshot.CameraRig.build(mut seq.tl, 960.0, 540.0)
+    // Subtle pure-pan drift on Bloodnote UI scenes; reset cleanly on cuts
+    let _ = cam.pan(mut seq.tl, bloodshot.ms(18300), 474.0, 276.0, bloodshot.ms(750))
+    let _ = cam.reset(mut seq.tl, CUT_ACT3_STRIKE, bloodshot.ms(120))
+    let _ = cam.pan(mut seq.tl, bloodshot.ms(23900), 484.0, 266.0, bloodshot.ms(650))
+    let _ = cam.reset(mut seq.tl, CUT_ACT4_INSPECT, bloodshot.ms(200))
+    let _ = cam.reset(mut seq.tl, CUT_ACT4_META, bloodshot.ms(150))
+    cam
+}
+
+priv fn build_scene(
+    settings: Settings,
+    plates: VideoPlates,
+    wav_path: str,
+    with_audio: bool,
+) -> bloodshot.Scene<LaunchRig> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    let fonts = register_fonts()
+    let lines = build_card_lines()?
+    let g = bloodshot.Geometry3D {}
+    let book = build_book3d(mut g)?
+
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Act1a_Posting")
+    seq.seek(CUT_ACT1_ANIME + 1_200_000_000u64)
+    let _ = seq.beat("Act1b_Anime_Horror")
+    seq.seek(CUT_ACT1_SLAM + 700_000_000u64)
+    let _ = seq.beat("Act1c_Slam_0025")
+    seq.seek(BOOK_LAND_NS + 450_000_000u64)
+    let _ = seq.beat("Act2a_Grimoire_3D")
+    seq.seek(RULE3_NS + 450_000_000u64)
+    let _ = seq.beat("Act2b_Rules")
+    seq.seek(CUT_ACT3_ANIME + 1_500_000_000u64)
+    let _ = seq.beat("Act3a_Anime_Grind")
+    seq.seek(UI_CLICK_NS)
+    let _ = seq.beat("Act3b_UI_Click")
+    seq.seek(KEY_STRIKE_NS + 150_000_000u64)
+    let _ = seq.beat("Act3c_Anime_Strike")
+    seq.seek(CUT_ACT3_RESULT + 500_000_000u64)
+    let _ = seq.beat("Act3d_Output_5")
+    seq.seek(TEST_PASS_NS + 400_000_000u64)
+    let _ = seq.beat("Act4a_Test_Pass")
+    seq.seek(CUT_ACT4_INSPECT + 950_000_000u64)
+    let _ = seq.beat("Act4b_Inspect_Table")
+    seq.seek(META_PUNCH_NS + 500_000_000u64)
+    let _ = seq.beat("Act4c_Meta_Flex")
+    seq.seek(TAGLINE_NS + 900_000_000u64)
+    let _ = seq.beat("Act5_Official_Logo_Lockup")
+    seq.seek(DURATION_NS)
+
+    let cam = build_camera(mut seq)
+    let clips: Vec<bloodshot.AudioClip> = if with_audio {
+        let _ = render_soundtrack(wav_path)?
+        [bloodshot.AudioClip.single(wav_path)]
+    } else {
+        []
+    }
+
+    bloodshot.Scene<LaunchRig> {
+        title: "Bloodnote Launch v2"
+        duration_ns: DURATION_NS
+        tl: seq.compile_timeline()?
+        spec: bloodshot.CanvasSpec {
+            deep: true
+            ..bloodshot.CanvasSpec.hd1080p60()
+        }
+        rig: LaunchRig { settings, lines: move lines, book, plates }
+        geometry: move g
+        camera: .Some(cam)
+        auto_glide: true
+        fonts: move fonts
+        images: [bloodshot.ImageSpec { slot: LOGO_SLOT, path: LOGO_PATH }]
+        cuts: scene_cuts()
+        holds: scene_holds()
+        audio: move clips
+    }
+}
+
+pub fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+    try {
+        params.apply_cli_overrides()?
+        let settings = bind_settings(mut params)?
+        let .Some(opts) = params.finish()? else { return 0u8 }
+        let v1 = bloodshot.VideoSource.open(CLIP1_PATH)?
+        defer { v1.close() }
+        let v2 = bloodshot.VideoSource.open(CLIP2_PATH)?
+        defer { v2.close() }
+        let v3 = bloodshot.VideoSource.open(CLIP3_PATH)?
+        defer { v3.close() }
+        let plates = VideoPlates {
+            realization: v1.plate()
+            typing: v2.plate()
+            keypress: v3.plate()
+        }
+        let scene = build_scene(settings, plates, "target/bloodnote_launch.wav", !opts.no_audio)?
+        bloodshot.run_scene_cli(scene, opts)
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("bloodnote_launch error [${e.kind}]: ${e.detail}")
+            1u8
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        run(std.os.args())
+    }
+}
