@@ -1,0 +1,387 @@
+/// Acts 3b, 3d, 4a, and 4b: Pixel-faithful vector Bloodnote desktop UI showcase.
+/// Features the official Bloodnote book-slash logo in the sidebar, 21-slice draining crimson Run
+/// droplet, syntax-highlighted Blood cells, cursor interaction, Output 5, inline test, LSP & Table.
+namespace bloodshot.bloodnote_launch
+
+priv const WIN_X: f32 = 28.0
+priv const WIN_Y: f32 = 28.0
+priv const WIN_W: f32 = 838.0
+priv const WIN_H: f32 = 484.0
+priv const SIDE_W: f32 = 172.0
+priv const WORK_X: f32 = WIN_X + SIDE_W + 18.0
+priv const WORK_W: f32 = WIN_W - SIDE_W - 36.0
+
+priv fn draw_toolbar_btn(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    label: str,
+    x: f32,
+    y: f32,
+    w: f32,
+    accent: bool,
+) {
+    let bg = if accent { BLOOD_CTA } else { BG_BTN }
+    let ink = if accent { WHITE_INK } else { ui.Color.srgb(222u8, 222u8, 226u8, 1.0) }
+    let _ = bloodshot.draw_panel_spec(mut v, "$key-bg", ui.Rect.new(x, y, w, 24.0), bloodshot.PanelSpec {
+        radius: 4.0, fill: bg
+    })
+    let approx_w = label.len().to_f32() * 6.3
+    draw_text_exact(mut v, mut stage, "$key-t", label, x + std.f32.max(6.0, (w - approx_w) * 0.5), y + 6.0, 10.5, FONT_MONO, ink, 0.0)
+}
+
+priv fn draw_bloodnote_shell(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    highlight_lessons: bool,
+    status_text: str,
+) {
+    let _ = bloodshot.draw_panel_spec(mut v, "ui-win", ui.Rect.new(WIN_X, WIN_Y, WIN_W, WIN_H), bloodshot.PanelSpec {
+        radius: 8.0, fill: BG_VOID, border: BORDER_RAIL, border_w: 1.0, shadow_alpha: 0.55
+    })
+    let _ = bloodshot.draw_panel_spec(mut v, "ui-rail", ui.Rect.new(WIN_X, WIN_Y, SIDE_W, WIN_H), bloodshot.PanelSpec {
+        radius: 8.0, fill: BG_RAIL, border: BORDER_RAIL, border_w: 1.0
+    })
+
+    // Official Bloodnote book-slash logo beside the app name ("The book identifies the app.")
+    stage.image(LOGO_SLOT, ui.Rect.new(WIN_X + 12.0, WIN_Y + 15.0, 26.0, 26.0), 1.0)
+    draw_text_exact(mut v, mut stage, "sb-brand", "Bloodnote", WIN_X + 42.0, WIN_Y + 21.0, 16.5, ui.FACE_SEMIBOLD, WHITE_INK, 0.0)
+
+    draw_toolbar_btn(mut v, mut stage, "sb-new", "+ New notebook", WIN_X + 12.0, WIN_Y + 52.0, SIDE_W - 24.0, false)
+
+    draw_text_exact(mut v, mut stage, "sb-nb-h", "v Notebooks", WIN_X + 14.0, WIN_Y + 88.0, 10.5, ui.FACE_SEMIBOLD, MUTED_INK, 0.0)
+    let _ = bloodshot.draw_panel_spec(mut v, "sb-nb-sel", ui.Rect.new(WIN_X + 12.0, WIN_Y + 106.0, SIDE_W - 24.0, 22.0), bloodshot.PanelSpec {
+        radius: 4.0, fill: BG_BTN, border: if !highlight_lessons { BLOOD_CTA } else { BORDER_RAIL }, border_w: 1.0
+    })
+    draw_text_exact(mut v, mut stage, "sb-nb-1", "Survival", WIN_X + 20.0, WIN_Y + 111.0, 11.0, ui.FACE_MEDIUM, WHITE_INK, 0.0)
+
+    let lh_ink = if highlight_lessons { BLOOD_TEXT } else { MUTED_INK }
+    draw_text_exact(mut v, mut stage, "sb-lb-h", "v Learn Blood (12)", WIN_X + 14.0, WIN_Y + 196.0, 10.5, ui.FACE_SEMIBOLD, lh_ink, 0.0)
+    let lessons: [str; 8] = [
+        "01 Hello Blood"
+        "02 Variables"
+        "03 Functions"
+        "05 Structs & enums"
+        "06 Ownership"
+        "07 Failures"
+        "08 Services"
+        "10 Concurrency"
+    ]
+    for i in 0..8u64 {
+        let ly = WIN_Y + 218.0 + i.to_f32() * 27.0
+        let lit = highlight_lessons && i >= 4
+        let pill_bg = if lit { BLOOD_DRAINED } else { BG_BTN }
+        let pill_b = if lit { BLOOD_BRIGHT } else { ui.Color.clear() }
+        let _ = bloodshot.draw_panel_spec(mut v, "sb-l$i", ui.Rect.new(WIN_X + 12.0, ly, SIDE_W - 24.0, 21.0), bloodshot.PanelSpec {
+            radius: 3.5, fill: pill_bg, border: pill_b, border_w: if lit { 1.0 } else { 0.0 }
+        })
+        let l_ink = if lit { WHITE_INK } else { ui.Color.srgb(214u8, 214u8, 218u8, 1.0) }
+        draw_text_exact(mut v, mut stage, "sb-lt$i", lessons[i], WIN_X + 18.0, ly + 5.0, 10.0, FONT_MONO, l_ink, 0.0)
+    }
+
+    draw_text_exact(mut v, mut stage, "sb-ver", "Blood  0.0.25", WIN_X + 14.0, WIN_Y + WIN_H - 24.0, 10.5, FONT_MONO, MUTED_INK, 0.0)
+    draw_text_exact(mut v, mut stage, "tb-title", "Survival", WORK_X, WIN_Y + 20.0, 18.0, ui.FACE_SEMIBOLD, WHITE_INK, 0.0)
+
+    let rx = WORK_X + WORK_W
+    draw_toolbar_btn(mut v, mut stage, "tb-find", "Find", rx - 294.0, WIN_Y + 18.0, 48.0, false)
+    draw_toolbar_btn(mut v, mut stage, "tb-exp", "Export .md", rx - 240.0, WIN_Y + 18.0, 74.0, false)
+    draw_toolbar_btn(mut v, mut stage, "tb-ref", "Reference", rx - 160.0, WIN_Y + 18.0, 72.0, false)
+    draw_toolbar_btn(mut v, mut stage, "tb-run", "Run all", rx - 82.0, WIN_Y + 18.0, 82.0, true)
+
+    draw_toolbar_btn(mut v, mut stage, "st-ren", "Rename", WORK_X, WIN_Y + WIN_H - 34.0, 62.0, false)
+    draw_toolbar_btn(mut v, mut stage, "st-mov", "Move", WORK_X + 68.0, WIN_Y + WIN_H - 34.0, 52.0, false)
+    draw_text_exact(mut v, mut stage, "st-path", "Survival.bnotes   /   $status_text", WORK_X + 132.0, WIN_Y + WIN_H - 28.0, 10.5, FONT_MONO, MUTED_INK, 0.0)
+}
+
+priv fn draw_code_tokens(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    x0: f32,
+    y: f32,
+    size_pt: f32,
+    tokens: [(str, ui.Color)],
+    max_chars_f: f32,
+    show_caret: bool,
+    caret_alpha: f32,
+) {
+    let char_adv = size_pt * 0.605
+    let x = x0
+    let rem_f = std.f32.max(0.0, max_chars_f)
+    for i in 0..tokens.len {
+        if rem_f <= 0.01 { break }
+        let (tok, col) = tokens[i]
+        let n = tok.len()
+        let nf = n.to_f32()
+        let take_u = std.num.min<u64>(n, std.f32.ceil(rem_f).to_u64())
+        if take_u > 0 {
+            let slice = tok[0..take_u]
+            let tok_a = ui.clamp01(rem_f / 2.2)
+            draw_text_exact(mut v, mut stage, "$key-tk$i", slice, x, y, size_pt, FONT_MONO, with_a(col, tok_a), 0.0)
+            x += take_u.to_f32() * char_adv + 0.6
+            rem_f = std.f32.max(0.0, rem_f - nf)
+        }
+    }
+    if show_caret && caret_alpha > 0.01 {
+        let _ = bloodshot.draw_panel_spec(mut v, "$key-caret", ui.Rect.new(x + 1.0, y + 1.0, 1.8, size_pt + 2.0), bloodshot.PanelSpec {
+            fill: with_a(WHITE_INK, caret_alpha)
+        })
+    }
+}
+
+priv fn draw_cell_frame(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    id_label: str,
+    y: f32,
+    h: f32,
+    busy: bool,
+    selected: bool,
+    drain: u64,
+) {
+    let border = if busy { BLOOD_BRIGHT } else if selected { BORDER_SEL } else { BORDER_CELL }
+    let _ = bloodshot.draw_panel_spec(mut v, "$key-box", ui.Rect.new(WORK_X, y, WORK_W, h), bloodshot.PanelSpec {
+        radius: 5.0, fill: BG_CELL, border, border_w: if busy { 1.5 } else { 1.0 }
+    })
+    draw_droplet(mut v, "$key-dr", WORK_X + 20.0, y + 8.0, 0.72, drain, 1.0)
+    draw_text_exact(mut v, mut stage, "$key-run", if busy { "Stop" } else { "Run" }, WORK_X + 34.0, y + 12.0, 11.5, ui.FACE_SEMIBOLD, BLOOD_TEXT, 0.0)
+    draw_text_exact(mut v, mut stage, "$key-id", id_label, WORK_X + 68.0, y + 13.0, 10.5, FONT_MONO, MUTED_INK, 0.0)
+    draw_toolbar_btn(mut v, mut stage, "$key-ins", "Inspect", WORK_X + WORK_W - 210.0, y + 7.0, 56.0, false)
+    draw_toolbar_btn(mut v, mut stage, "$key-cp", "Copy source", WORK_X + WORK_W - 148.0, y + 7.0, 82.0, false)
+    draw_toolbar_btn(mut v, mut stage, "$key-del", "Delete", WORK_X + WORK_W - 60.0, y + 7.0, 48.0, false)
+}
+
+/// Act 3b (15.7s - 19.7s): Live Bloodnote UI typing `years_of_blood`, sweeping cursor to Run droplet.
+pub fn draw_act3_ui_typing(
+    settings: Settings,
+    sample: bloodshot.Sample,
+    mut stage: bloodshot.Stage,
+    mut v: ui.View<bloodshot.PreviewMsg>,
+) {
+    let now_s = bloodshot.secs(sample.t_ns)
+    let local_s = bloodshot.secs(sample.t_ns - CUT_ACT3_UI)
+    stamp_ink_backdrop(mut stage, now_s, WORK_X + 34.0, 290.0, settings.wine_boost * 0.9, ns_s(CUT_ACT3_UI), 0.85)
+
+    stage.bleed_begin(v)
+    let running = sample.t_ns >= UI_CLICK_NS
+    let status = if running { "Running cell 3..." } else { "Saved" }
+    draw_bloodnote_shell(mut v, mut stage, false, status)
+
+    draw_text_exact(mut v, mut stage, "md-h", "Phase 1: Fake 5 years of experience", WORK_X + 6.0, WIN_Y + 62.0, 17.0, ui.FACE_SEMIBOLD, WHITE_INK, 0.0)
+    draw_text_exact(mut v, mut stage, "md-p", "Write a function, run an expression, then pray the recruiter doesn't check git log.", WORK_X + 6.0, WIN_Y + 88.0, 11.5, ui.FACE_REGULAR, MUTED_INK, 0.0)
+
+    let c2_y = WIN_Y + 118.0
+    let type_s = std.f32.max(0.0, now_s - ns_s(UI_TYPE_START_NS))
+    let chars_c2_f = std.f32.min(68.0, type_s * 36.0)
+    let pulse = 0.35 + 0.65 * (0.5 + 0.5 * std.f32.sin(now_s * 7.0))
+    let c2_caret_a = pulse * ui.clamp01(type_s / 0.12) * ui.clamp01((1.90 - type_s) / 0.14)
+    draw_cell_frame(mut v, mut stage, "c2", "[2]", c2_y, 78.0, false, chars_c2_f < 66.0, 0u64)
+    draw_text_exact(mut v, mut stage, "c2-ln", "1", WORK_X + 16.0, c2_y + 42.0, 11.5, FONT_MONO, DIM_INK, 0.0)
+    draw_code_tokens(mut v, mut stage, "c2", WORK_X + 38.0, c2_y + 42.0, 11.6, [
+        ("pub fn ", SYN_KEYWORD)
+        ("years_of_blood", SYN_FUNC)
+        ("(actual_days: ", SYN_PLAIN)
+        ("u64", SYN_TYPE)
+        (") -> ", SYN_PUNCT)
+        ("u64", SYN_TYPE)
+        (" { actual_days * ", SYN_PLAIN)
+        ("5", SYN_NUM)
+        (" }", SYN_PLAIN)
+    ], chars_c2_f, c2_caret_a > 0.01, c2_caret_a)
+
+    let c3_y = WIN_Y + 212.0
+    let c3_type_s = std.f32.max(0.0, now_s - (ns_s(UI_TYPE_START_NS) + 1.95))
+    let chars_c3_f = std.f32.min(20.0, c3_type_s * 26.0)
+    let c3_caret_a = pulse * ui.clamp01(c3_type_s / 0.12) * ui.clamp01((0.80 - c3_type_s) / 0.14)
+    let drain: u64 = if running {
+        let frac = ui.clamp01(bloodshot.secs(sample.t_ns - UI_CLICK_NS) / 0.48)
+        (frac * 18.0).to_u64()
+    } else {
+        0u64
+    }
+    draw_cell_frame(mut v, mut stage, "c3", "[3]", c3_y, 82.0, running, chars_c2_f >= 66.0, drain)
+    draw_text_exact(mut v, mut stage, "c3-ln", "1", WORK_X + 16.0, c3_y + 42.0, 11.5, FONT_MONO, DIM_INK, 0.0)
+    draw_code_tokens(mut v, mut stage, "c3", WORK_X + 38.0, c3_y + 42.0, 12.6, [
+        ("years_of_blood", SYN_FUNC)
+        ("(", SYN_PUNCT)
+        ("1", SYN_NUM)
+        (")", SYN_PUNCT)
+    ], chars_c3_f, c3_caret_a > 0.01, c3_caret_a)
+
+    // Animated cursor gliding onto Cell [3] red droplet Run button at 19.2s (leads directly into muse3 Enter strike!)
+    if local_s >= 2.55 {
+        let flight = expo_out((local_s - 2.60) / 0.85)
+        let cx = 560.0 + (WORK_X + 26.0 - 560.0) * flight
+        let cy = 380.0 + (c3_y + 18.0 - 380.0) * flight
+        let since_click = now_s - ns_s(UI_CLICK_NS)
+        let click_down = if since_click >= 0.0 && since_click < 0.14 { 1.0 - since_click / 0.14 } else { 0.0 }
+        let ripple_u = if since_click >= 0.0 && since_click < 0.45 { since_click / 0.45 } else { 0.0 }
+        let cur_a = ui.clamp01((local_s - 2.55) / 0.20)
+        let sk = bloodshot.Sketch.new()
+        bloodshot.draw_cursor(mut sk, .Arrow, cx, cy, 1.15, click_down, ripple_u, BLOOD_BRIGHT, cur_a)
+        v.canvas("ui-cursor", ui.Size { w: 960.0, h: 540.0 }) { mut c, _ =>
+            let _ = bloodshot.paint_sketch(sk, mut c)
+        }
+    }
+    stage.bleed_end(v)
+}
+
+/// Act 3d (21.7s - 23.7s): Immediate aftermath of the Enter-key shockwave — Output `5` + EXECUTE stamp!
+pub fn draw_act3_ui_result(
+    settings: Settings,
+    sample: bloodshot.Sample,
+    mut stage: bloodshot.Stage,
+    mut v: ui.View<bloodshot.PreviewMsg>,
+) {
+    let now_s = bloodshot.secs(sample.t_ns)
+    let os = bloodshot.secs(sample.t_ns - CUT_ACT3_RESULT)
+    stamp_ink_backdrop(mut stage, now_s, WORK_X + 34.0, 290.0, settings.wine_boost, ns_s(CUT_ACT3_RESULT), 1.0)
+
+    stage.bleed_begin(v)
+    draw_bloodnote_shell(mut v, mut stage, false, "Finished")
+
+    draw_text_exact(mut v, mut stage, "md-h", "Phase 1: Fake 5 years of experience", WORK_X + 6.0, WIN_Y + 62.0, 17.0, ui.FACE_SEMIBOLD, WHITE_INK, 0.0)
+    draw_text_exact(mut v, mut stage, "md-p", "Write a function, run an expression, then pray the recruiter doesn't check git log.", WORK_X + 6.0, WIN_Y + 88.0, 11.5, ui.FACE_REGULAR, MUTED_INK, 0.0)
+
+    let c2_y = WIN_Y + 118.0
+    draw_cell_frame(mut v, mut stage, "c2", "[2]", c2_y, 78.0, false, false, 0u64)
+    draw_text_exact(mut v, mut stage, "c2-ln", "1", WORK_X + 16.0, c2_y + 42.0, 11.5, FONT_MONO, DIM_INK, 0.0)
+    draw_code_tokens(mut v, mut stage, "c2", WORK_X + 38.0, c2_y + 42.0, 11.6, [
+        ("pub fn ", SYN_KEYWORD)
+        ("years_of_blood", SYN_FUNC)
+        ("(actual_days: ", SYN_PLAIN)
+        ("u64", SYN_TYPE)
+        (") -> ", SYN_PUNCT)
+        ("u64", SYN_TYPE)
+        (" { actual_days * ", SYN_PLAIN)
+        ("5", SYN_NUM)
+        (" }", SYN_PLAIN)
+    ], 68.0, false, 0.0)
+
+    let c3_y = WIN_Y + 212.0
+    draw_cell_frame(mut v, mut stage, "c3", "[3]", c3_y, 132.0, false, true, 0u64)
+    draw_text_exact(mut v, mut stage, "c3-ln", "1", WORK_X + 16.0, c3_y + 42.0, 11.5, FONT_MONO, DIM_INK, 0.0)
+    draw_code_tokens(mut v, mut stage, "c3", WORK_X + 38.0, c3_y + 42.0, 12.6, [
+        ("years_of_blood", SYN_FUNC)
+        ("(", SYN_PUNCT)
+        ("1", SYN_NUM)
+        (")", SYN_PUNCT)
+    ], 20.0, false, 0.0)
+
+    let oa = ui.clamp01(os / 0.16)
+    draw_h_rule(mut v, "c3-sep", WORK_X + WORK_W * 0.5, c3_y + 70.0, WORK_W - 24.0, 1.0, with_a(BORDER_RAIL, oa))
+    draw_text_exact(mut v, mut stage, "c3-oh", "Output    626 ms", WORK_X + 16.0, c3_y + 78.0, 10.5, FONT_MONO, with_a(MUTED_INK, oa), 0.0)
+    draw_text_exact(mut v, mut stage, "c3-ov", "5", WORK_X + 16.0, c3_y + 100.0, 16.0, FONT_MONO, with_a(WHITE_INK, oa), 0.0)
+    let ba = ui.clamp01((os - 0.12) / 0.22)
+    let _ = bloodshot.draw_panel_spec(mut v, "c3-badge", ui.Rect.new(WORK_X + 62.0, c3_y + 98.0, 216.0, 22.0), bloodshot.PanelSpec {
+        radius: 4.0, fill: with_a(BLOOD_DRAINED, ba * 0.90), border: with_a(BLOOD_BRIGHT, ba), border_w: 1.0
+    })
+    draw_text_exact(mut v, mut stage, "c3-bt", "5 YEARS VERIFIED (NATIVE)", WORK_X + 74.0, c3_y + 103.0, 10.5, FONT_MONO, with_a(WHITE_INK, ba), 0.0)
+    draw_jp_stamp(mut v, mut stage, "c3-jp", ["実", "行"], 884.0, 200.0, 22.0, ba * 0.94, true)
+    stage.bleed_end(v)
+}
+
+/// Act 4a (23.7s - 25.9s): Inline test execution + "ok: test" + "合格" (PASSED) stamp.
+pub fn draw_act4_test(
+    settings: Settings,
+    sample: bloodshot.Sample,
+    mut stage: bloodshot.Stage,
+    mut v: ui.View<bloodshot.PreviewMsg>,
+) {
+    let now_s = bloodshot.secs(sample.t_ns)
+    let local_s = bloodshot.secs(sample.t_ns - CUT_ACT4_TEST)
+    let passed = sample.t_ns >= TEST_PASS_NS
+    let pulse_s = if passed { ns_s(TEST_PASS_NS) } else { ns_s(CUT_ACT4_TEST) }
+    stamp_ink_backdrop(mut stage, now_s, 480.0, 260.0, settings.wine_boost, pulse_s, 0.9)
+
+    stage.bleed_begin(v)
+    let running = local_s >= 0.26 && !passed
+    draw_bloodnote_shell(mut v, mut stage, false, if passed { "Test passed" } else { "Testing..." })
+
+    let c4_y = WIN_Y + 94.0
+    let drain: u64 = if running { (ui.clamp01((local_s - 0.26) / 0.48) * 20.0).to_u64() } else { 0u64 }
+    draw_cell_frame(mut v, mut stage, "c4", "[4]", c4_y, 176.0, running, true, drain)
+    draw_text_exact(mut v, mut stage, "c4-l1", "1", WORK_X + 16.0, c4_y + 44.0, 12.0, FONT_MONO, DIM_INK, 0.0)
+    draw_text_exact(mut v, mut stage, "c4-l2", "2", WORK_X + 16.0, c4_y + 68.0, 12.0, FONT_MONO, DIM_INK, 0.0)
+    draw_text_exact(mut v, mut stage, "c4-l3", "3", WORK_X + 16.0, c4_y + 92.0, 12.0, FONT_MONO, DIM_INK, 0.0)
+    draw_code_tokens(mut v, mut stage, "c4a", WORK_X + 40.0, c4_y + 44.0, 13.0, [
+        ("test ", SYN_KEYWORD), ("\"hireable\"", SYN_STR), (" {", SYN_PUNCT)
+    ], 40.0, false, 0.0)
+    draw_code_tokens(mut v, mut stage, "c4b", WORK_X + 40.0, c4_y + 68.0, 13.0, [
+        ("    ", SYN_PLAIN), ("assert ", SYN_KEYWORD), ("years_of_blood", SYN_FUNC)
+        ("(", SYN_PUNCT), ("1", SYN_NUM), (") >= ", SYN_PUNCT), ("5", SYN_NUM)
+    ], 60.0, false, 0.0)
+    draw_code_tokens(mut v, mut stage, "c4c", WORK_X + 40.0, c4_y + 92.0, 13.0, [
+        ("}", SYN_PUNCT)
+    ], 10.0, false, 0.0)
+
+    if passed {
+        let ps = bloodshot.secs(sample.t_ns - TEST_PASS_NS)
+        let pa = ui.clamp01(ps / 0.18)
+        draw_h_rule(mut v, "c4-sep", WORK_X + WORK_W * 0.5, c4_y + 122.0, WORK_W - 24.0, 1.0, with_a(BORDER_RAIL, pa))
+        draw_text_exact(mut v, mut stage, "c4-ok", "ok: test \"hireable\"   (1 passed, 412 ms)", WORK_X + 18.0, c4_y + 136.0, 13.0, FONT_MONO, with_a(PASS_GREEN, pa), 0.0)
+        draw_jp_stamp(mut v, mut stage, "c4-jp", ["合", "格"], 884.0, 188.0, 24.0, pa * 0.95, true)
+    }
+
+    let cap_a = ui.clamp01((local_s - 0.15) / 0.30)
+    let _ = bloodshot.draw_panel_spec(mut v, "c4-cap-bg", ui.Rect.new(WORK_X, WIN_Y + 306.0, WORK_W, 74.0), bloodshot.PanelSpec {
+        radius: 5.0, fill: with_a(BG_RAIL, cap_a * 0.94), border: with_a(BLOOD_CTA, cap_a * 0.80), border_w: 1.0
+    })
+    draw_text_exact(mut v, mut stage, "c4-cap1", "Write a function. Run an expression.", WORK_X + 20.0, WIN_Y + 322.0, 15.0, FONT_SERIF, with_a(BONE_INK, cap_a), 0.0)
+    draw_text_exact(mut v, mut stage, "c4-cap2", "Turn delusion into a passing test.", WORK_X + 20.0, WIN_Y + 348.0, 15.0, FONT_SERIF, with_a(BLOOD_TEXT, cap_a), 0.0)
+    stage.bleed_end(v)
+}
+
+/// Act 4b (25.9s - 28.1s): LSP Inspect tooltip + 12 Learn Blood lessons + Rich JSON Table output.
+pub fn draw_act4_inspect(
+    lines: CardLines,
+    settings: Settings,
+    sample: bloodshot.Sample,
+    mut stage: bloodshot.Stage,
+    mut v: ui.View<bloodshot.PreviewMsg>,
+) {
+    let now_s = bloodshot.secs(sample.t_ns)
+    let local_s = bloodshot.secs(sample.t_ns - CUT_ACT4_INSPECT)
+    stamp_ink_backdrop(mut stage, now_s, 260.0, 290.0, settings.wine_boost, ns_s(CUT_ACT4_INSPECT), 0.85)
+
+    draw_bloodnote_shell(mut v, mut stage, true, "LSP Inspect  •  Rich Table")
+
+    let pop_u = expo_out((local_s - 0.10) / 0.30)
+    let pop_a = ui.clamp01((local_s - 0.06) / 0.22)
+    let lift = (1.0 - pop_u) * 8.0
+    let pop_y = WIN_Y + 72.0 + lift
+    let mv: f32 = if lift > 0.05 { 1.0 } else { 0.0 }
+    let _ = bloodshot.draw_panel_spec(mut v, "lsp-box", ui.Rect.new(WORK_X, pop_y, WORK_W, 84.0), bloodshot.PanelSpec {
+        radius: 5.0, fill: with_a(BG_CELL, pop_a), border: with_a(BLOOD_BRIGHT, pop_a), border_w: 1.25
+    })
+    draw_text_exact(mut v, mut stage, "lsp-h", "INSPECT (⌘I)  —  blood lsp  •  Jump to definition", WORK_X + 16.0, pop_y + 12.0, 10.5, FONT_MONO, with_a(BLOOD_TEXT, pop_a), mv)
+    draw_code_tokens(mut v, mut stage, "lsp-sig", WORK_X + 16.0, pop_y + 42.0, 12.2, [
+        ("pub fn ", SYN_KEYWORD), ("years_of_blood", SYN_FUNC), ("(actual_days: ", SYN_PLAIN)
+        ("u64", SYN_TYPE), (") -> ", SYN_PUNCT), ("u64", SYN_TYPE)
+    ], 64.0, false, 0.0)
+
+    let tbl_a = ui.clamp01((local_s - 0.30) / 0.26)
+    let tbl_y = WIN_Y + 174.0
+    let _ = bloodshot.draw_panel_spec(mut v, "tbl-box", ui.Rect.new(WORK_X, tbl_y, WORK_W, 134.0), bloodshot.PanelSpec {
+        radius: 5.0, fill: with_a(BG_CELL, tbl_a), border: with_a(BORDER_CELL, tbl_a), border_w: 1.0
+    })
+    draw_text_exact(mut v, mut stage, "tbl-h", "RICH TABLE OUTPUT  —  std.json.encode(resume)", WORK_X + 16.0, tbl_y + 12.0, 10.5, FONT_MONO, with_a(MUTED_INK, tbl_a), 0.0)
+    let _ = bloodshot.draw_panel_spec(mut v, "tbl-rh", ui.Rect.new(WORK_X + 16.0, tbl_y + 34.0, WORK_W - 32.0, 26.0), bloodshot.PanelSpec {
+        radius: 3.0, fill: with_a(BG_BTN, tbl_a)
+    })
+    draw_text_exact(mut v, mut stage, "tbl-c1", "skill", WORK_X + 28.0, tbl_y + 41.0, 11.5, FONT_MONO, with_a(BLOOD_TEXT, tbl_a), 0.0)
+    draw_text_exact(mut v, mut stage, "tbl-c2", "version", WORK_X + 216.0, tbl_y + 41.0, 11.5, FONT_MONO, with_a(BLOOD_TEXT, tbl_a), 0.0)
+    draw_text_exact(mut v, mut stage, "tbl-c3", "status", WORK_X + 402.0, tbl_y + 41.0, 11.5, FONT_MONO, with_a(BLOOD_TEXT, tbl_a), 0.0)
+    draw_text_exact(mut v, mut stage, "tbl-r1a", "Blood", WORK_X + 28.0, tbl_y + 68.0, 12.0, FONT_MONO, with_a(WHITE_INK, tbl_a), 0.0)
+    draw_text_exact(mut v, mut stage, "tbl-r1b", "0.0.25", WORK_X + 216.0, tbl_y + 68.0, 12.0, FONT_MONO, with_a(SYN_NUM, tbl_a), 0.0)
+    draw_text_exact(mut v, mut stage, "tbl-r1c", "5 yrs claimed", WORK_X + 402.0, tbl_y + 68.0, 12.0, FONT_MONO, with_a(PASS_GREEN, tbl_a), 0.0)
+    draw_h_rule(mut v, "tbl-div", WORK_X + WORK_W * 0.5, tbl_y + 92.0, WORK_W - 36.0, 1.0, with_a(BORDER_RAIL, tbl_a))
+    draw_text_exact(mut v, mut stage, "tbl-r2a", "Ownership", WORK_X + 28.0, tbl_y + 100.0, 12.0, FONT_MONO, with_a(WHITE_INK, tbl_a), 0.0)
+    draw_text_exact(mut v, mut stage, "tbl-r2b", "Lesson 06", WORK_X + 216.0, tbl_y + 100.0, 12.0, FONT_MONO, with_a(SYN_TYPE, tbl_a), 0.0)
+    draw_text_exact(mut v, mut stage, "tbl-r2c", "hired?", WORK_X + 402.0, tbl_y + 100.0, 12.0, FONT_MONO, with_a(SYN_STR, tbl_a), 0.0)
+
+    let ba = ui.clamp01((local_s - 0.42) / 0.25)
+    draw_centered_text(mut v, mut stage, "ins-cap", "12 BUILT-IN LESSONS.   ZERO EXCUSE.", WORK_X + WORK_W * 0.5, WIN_Y + 344.0,
+        lines.w_lessons_cap, 22.0, FONT_STAMP, with_a(BONE_INK, ba), 0.0)
+}

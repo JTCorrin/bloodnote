@@ -6,6 +6,8 @@ namespace desktop
 priv struct Settings {
     /// Show the types Blood works out, in grey, next to names without one.
     hints: bool = true
+    /// Skip the trust prompt only for manual Run and Run all requests.
+    allow_all_runs: bool = false
     locations: Vec<Location> = []
     selected_folder: str = ""
     local_last: str = ""
@@ -65,20 +67,26 @@ priv fn sheet(key: str, title: str, width: f32, mut v: ui.View<Msg>, body: |mut 
     }
 }
 
+priv fn setting_switch(mut v: ui.View<Msg>, key: str, on: bool, title: str, detail: str, change: |bool| -> Msg) {
+    let label = v.style(text(14.0, ui.FACE_SEMIBOLD, grey(232)))
+    let body = v.style(text(13.0, ui.FACE_REGULAR, grey(186)))
+    let pill = v.style(ui.Style { bg: .Some(if on { ui.Color.srgb(192, 34, 45, 1.0) } else { grey(58) }), radius: 4.0,
+        pad: ui.Insets.xy(12.0, 5.0), ..text(12.0, ui.FACE_SEMIBOLD, grey(255)) })
+    v.row(key, ui.Box { align: .Center, gap: 14.0 }) { mut v =>
+        v.col("about", ui.Box { gap: 4.0 }) { mut v =>
+            v.text("label", title, label)
+            v.text_box("note", detail, .Fill, .Hug, body)
+        }
+        v.toggle_on_styled("switch", if on { "On" } else { "Off" }, on, pill, change)
+    }
+}
+
 priv fn settings_panel(s: State, mut v: ui.View<Msg>) {
     sheet("settings", "Settings", 480.0, mut v) { mut v =>
-        let label = v.style(text(14.0, ui.FACE_SEMIBOLD, grey(232)))
-        let body = v.style(text(13.0, ui.FACE_REGULAR, grey(186)))
-        let on = s.settings.hints
-        let pill = v.style(ui.Style { bg: .Some(if on { ui.Color.srgb(192, 34, 45, 1.0) } else { grey(58) }), radius: 4.0,
-            pad: ui.Insets.xy(12.0, 5.0), ..text(12.0, ui.FACE_SEMIBOLD, grey(255)) })
-        v.row("types", ui.Box { align: .Center, gap: 14.0 }) { mut v =>
-            v.col("about", ui.Box { gap: 4.0 }) { mut v =>
-                v.text("label", "Show inferred types", label)
-                v.text("note", "Adds the type Blood worked out, in grey, after names without one. It is never part of your code.", body)
-            }
-            v.toggle_on_styled("switch", if on { "On" } else { "Off" }, on, pill) { next => .SetHints(next) }
-        }
+        setting_switch(mut v, "types", s.settings.hints, "Show inferred types",
+            "Adds the type Blood worked out, in grey, after names without one. It is never part of your code.") { next => .SetHints(next) }
+        setting_switch(mut v, "runs", s.settings.allow_all_runs, "Allow All",
+            "Skip “Trust and run” for Run and Run all in every notebook. Code runs with your account’s permissions.") { next => .SetAllowAllRuns(next) }
         update_section(s.updater, mut v)
     }
 }
@@ -155,11 +163,58 @@ test "settings survive a restart and a damaged file falls back to the defaults" 
         assert load_settings("/home/me/settings.json").hints
         s.settings_path = "/home/me/settings.json"
         s.settings.hints = false
+        s.settings.allow_all_runs = true
         keep_settings(mut s)
-        assert !load_settings(s.settings_path).hints
+        let saved = load_settings(s.settings_path)
+        assert !saved.hints && saved.allow_all_runs
+        std.sys.write_text(s.settings_path, "{\"hints\":false,\"provider\":\"Ollama\",\"model\":\"local-code\"}")?
+        let previous = load_settings(s.settings_path)
+        assert !previous.allow_all_runs && !previous.hints && previous.model == "local-code"
         std.sys.write_text(s.settings_path, "{}")?
-        assert load_settings(s.settings_path).hints
+        assert load_settings(s.settings_path).hints && !load_settings(s.settings_path).allow_all_runs
         std.sys.write_text(s.settings_path, "{\"hints\":")?
-        assert load_settings(s.settings_path).hints
+        assert load_settings(s.settings_path).hints && !load_settings(s.settings_path).allow_all_runs
+    }
+}
+
+test "Allow All skips manual run prompts until switched off without trusting the tab" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-run-settings")?
+        defer dir.close_quiet()
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let s = fresh(dir.path(), dir.path())
+        s.trusted = false
+        s.settings_path = std.path.join(dir.path(), "settings.json")
+        update(mut s, .All, mut jobs)
+        assert s.confirm == .Some(1) && s.all && jobs.is_empty()
+        let scene = ui.Scene.new<Msg>(720.0, 600.0)
+        scene.prefer(.Instant)
+        let shell = ui.Window.headless(.Dark)
+        let toggle = ui.key("app").child("settings").child("place").child("line").child("panel").child("runs").child("switch")
+        for on in [true, false] {
+            update(mut s, .Show(.Settings), mut jobs)
+            turn(mut scene, mut shell, mut s, [])
+            click(mut scene, mut s, toggle)
+            let messages = std.mem.replace(mut s.messages, [])
+            for msg in move messages { update(mut s, move msg, mut jobs) }
+            assert s.settings.allow_all_runs == on && load_settings(s.settings_path).allow_all_runs == on
+            assert !s.trusted && s.confirm.is_none() && !s.all && jobs.is_empty()
+            update(mut s, .KeepFile, mut jobs)
+            update(mut s, .Run(2), mut jobs)
+            if on {
+                assert s.active == .Some(2) && s.confirm.is_none()
+                while s.active.is_some() { update(mut s, .Tick, mut jobs) }
+                assert s.book.cells[2].output is .Some(out) && out.ok && out.text.trim() == "42"
+                update(mut s, .All, mut jobs)
+                assert s.active == .Some(1) && s.all && s.confirm.is_none()
+                update(mut s, .Cancel, mut jobs)
+                update(mut s, .Inspect(2), mut jobs)
+                assert s.inspecting && s.confirm == .Some(2) && jobs.is_empty()
+                update(mut s, .Dismiss, mut jobs)
+            } else {
+                assert s.confirm == .Some(2) && jobs.is_empty()
+            }
+        }
     }
 }

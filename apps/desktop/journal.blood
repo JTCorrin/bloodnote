@@ -115,8 +115,8 @@ priv fn describe(msg: Msg) -> str {
         .Cancel => "Stop or Escape"
         .Save => "Save"
         .New => "New notebook"
-        .Confirm => "Allowed the notebook to run"
-        .Dismiss => "Declined to run the notebook"
+        .Confirm => "Approved the notebook permission request"
+        .Dismiss => "Cancelled the notebook permission request"
         .Export => "Export Markdown"
         .Inspect(i) => "Inspect cell at position ${i + 1}"
         .Expand(_) => "Expand the UI preview"
@@ -136,6 +136,7 @@ priv fn describe(msg: Msg) -> str {
         .Reset(_) => "Reset a cell"
         .Show(_) => "Open a panel"
         .SetHints(on) => if on { "Inferred types on" } else { "Inferred types off" }
+        .SetAllowAllRuns(on) => if on { "Allow All notebook runs on" } else { "Allow All notebook runs off" }
         .Quit => "Close the window"
         .Discard => "Close without saving"
         _ => ""

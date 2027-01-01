@@ -395,6 +395,14 @@ code changed meanwhile. Adding, moving and deleting cells waits until the run en
 60 seconds, or 180 while a UI cell is building. Drawing an SVG stops after 20. Output stops at 256 KiB,
 or 2 MiB for pictures and sound.
 
+### Suggestions
+
+A list opens as you type. It has the names in this cell and the ones above, Blood's keywords, and the
+standard library and UI toolkit with their signatures. Type `std.` to look around, or part of a function's
+name, such as `parse_u`, to find where it lives. **Tab** or **Enter** accepts, **↑** and **↓** move, and
+**Escape** closes the list. Tab still indents when no list is open. Fields and methods of a value, as in
+`name.`, are not suggested yet.
+
 ### Inferred types
 
 Names without a written type show the one Blood worked out, in grey: `let total: u64 = double(21)`. It is
@@ -416,6 +424,7 @@ macOS and `~/.local/state/bloodnote/bloodnote.log` on Linux.
 | Run the focused cell | ⌘ Enter or Shift Enter | Ctrl Enter or Shift Enter |
 | Run all | ⌘ Shift Enter | Ctrl Shift Enter |
 | Cancel a run | Escape | Escape |
+| Accept a suggestion | Tab or Enter | Tab or Enter |
 | Move between cells | ⌘ ↑ / ↓ | Ctrl ↑ / ↓ |
 | Find in this notebook | ⌘ F | Ctrl F |
 | Inspect the symbol at the caret | ⌘ I | Ctrl I |
@@ -460,7 +469,7 @@ notebook. Bloodnote does not sync offline copies or lock files across computers.
 Bloodnote checks for external edits when you return to a tab. While an agent is editing the
 current notebook, use **Refresh** beside **Move** or press **⌘ R** on macOS or **Ctrl R**
 on Linux. This also rescans the sidebar. An unchanged file keeps its undo history. A changed
-file loads with fresh editor buffers and asks for approval before code runs again.
+file loads with fresh editor buffers and, by default, asks for approval before code runs again.
 
 If both copies changed, autosave pauses. **Save my edits as a copy** keeps your changes in
 a separate file in the same workspace and leaves the agent's original in the sidebar.
@@ -473,7 +482,11 @@ If the file is temporarily missing or incomplete, wait for the writer to finish 
 - Before changing a reopened notebook, Bloodnote keeps the earlier version in a `.bnotes.bak` file beside it.
 - Avoid editing the same file in two windows. The last save wins, and a new title in one window leaves the
   other saving under the old name.
-- Reopened files ask for trust before running anything.
+
+By default, reopened notebooks ask you to **Trust and run**. To skip this prompt for **Run** and
+**Run all** in every notebook, turn on **Settings → Allow All**. Bloodnote remembers the setting
+across restarts. Only enable it if you trust the code you run, since it runs with your account’s
+permissions. Inspect, package installation and assistant permissions stay separate.
 
 **Workspaces** are folders one level below the library. Click **+** beside Workspaces to add one, then
 drag a notebook onto it or choose **Move**. The grid shows all other folders and scrolls after three rows. **Rename** changes the filename, which then

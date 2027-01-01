@@ -1,0 +1,316 @@
+/// Acts 1a, 1c, 2b, 4c, and 5: Death Note-styled kinetic typography cards, InkWater crimson blooms,
+/// recruiter slam, HOW TO USE IT rules, meta flex, and final Official Bloodnote Logo + Title lockup.
+namespace bloodshot.bloodnote_launch
+
+/// Pre-shaped DisplayLines & exact pre-measured centered text widths built once outside `draw`.
+pub struct CardLines {
+    pub slam_ver: bloodshot.DisplayLine
+    pub how_to: bloodshot.DisplayLine
+    pub meta_1: bloodshot.DisplayLine
+    pub meta_2: bloodshot.DisplayLine
+    pub hero_title: bloodshot.DisplayLine
+    pub w_joke: f32
+    pub w_meta_sub: f32
+    pub w_jp_rule: f32
+    pub w_punch: f32
+    pub w_bs_sub: f32
+    pub w_jp_title: f32
+    pub w_tag1: f32
+    pub w_tag2: f32
+    pub w_url: f32
+    pub w_book_title: f32
+    pub w_lessons_cap: f32
+    pub w_sub_horror: f32
+    pub w_sub_grind: f32
+    pub w_sub_exec: f32
+}
+
+pub fn build_card_lines() -> CardLines needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let serif_big = bloodshot.DisplayFace { slot: FONT_SERIF, size_pt: 74.0, squeeze: 0.90, tracking_em: 0.08 }
+    let serif_mid = bloodshot.DisplayFace { slot: FONT_SERIF, size_pt: 44.0, squeeze: 0.92, tracking_em: 0.14 }
+    let stamp_face = bloodshot.DisplayFace { slot: FONT_STAMP, size_pt: 68.0, squeeze: 0.92, tracking_em: 0.03 }
+    let meta_face = bloodshot.DisplayFace { slot: FONT_STAMP, size_pt: 52.0, squeeze: 0.95, tracking_em: 0.04 }
+    CardLines {
+        slam_ver: bloodshot.DisplayLine.shape("BLOOD IS 0.0.25.", stamp_face)?
+        how_to: bloodshot.DisplayLine.shape("HOW TO USE IT", serif_mid)?
+        meta_1: bloodshot.DisplayLine.shape("NATIVE MAC & LINUX.", meta_face)?
+        meta_2: bloodshot.DisplayLine.shape("WRITTEN 100% IN BLOOD.", meta_face)?
+        hero_title: bloodshot.DisplayLine.shape("BLOODNOTE", serif_big)?
+        w_joke: bloodshot.exact_advance("(Good luck with the recruiter.)", 17.0, FONT_MONO)
+        w_meta_sub: bloodshot.exact_advance("PRE-ALPHA  •  RELEASED THIS YEAR  •  ZERO MERCY", 12.0, FONT_MONO)
+        w_jp_rule: bloodshot.exact_advance("—  規 則  —", 15.0, FONT_JP)
+        w_punch: bloodshot.exact_advance("(EVEN THIS VIDEO WAS WRITTEN IN BLOOD.)", 19.0, FONT_MONO)
+        w_bs_sub: bloodshot.exact_advance("Rendered with Bloodshot  •  Zero Electron  •  Zero Python", 12.5, FONT_MONO)
+        w_jp_title: bloodshot.exact_advance("血 の ノ ー ト", 16.0, FONT_JP)
+        w_tag1: bloodshot.exact_advance("A native notebook for learning Blood.", 18.0, FONT_SERIF)
+        w_tag2: bloodshot.exact_advance("Start your 5 years today.", 17.0, FONT_MONO)
+        w_url: bloodshot.exact_advance("github.com/JTCorrin/bloodnote  •  macOS & Linux  •  Made with Bloodshot", 11.5, FONT_MONO)
+        w_book_title: bloodshot.exact_advance("BLOODNOTE", 26.0, FONT_SERIF)
+        w_lessons_cap: bloodshot.exact_advance("12 BUILT-IN LESSONS.   ZERO EXCUSE.", 22.0, FONT_STAMP)
+        w_sub_horror: bloodshot.exact_advance("\"...Wait.  Isn't Blood brand new?\"", 16.5, FONT_SERIF)
+        w_sub_grind: bloodshot.exact_advance("3:00 AM.   GRINDING 5 YEARS OF BLOOD IN ONE NIGHT.", 15.0, FONT_MONO)
+        w_sub_exec: bloodshot.exact_advance("SHIFT + ENTER  —  EXECUTE.", 16.0, FONT_MONO)
+    }
+}
+
+/// Act 1a (0.0s - 2.5s): The Curse — Entry-level recruiter posting requiring 5+ years of Blood.
+pub fn draw_act1_posting(
+    settings: Settings,
+    sample: bloodshot.Sample,
+    mut stage: bloodshot.Stage,
+    mut v: ui.View<bloodshot.PreviewMsg>,
+) {
+    let now_s = bloodshot.secs(sample.t_ns)
+    stamp_ink_backdrop(mut stage, now_s, 480.0, 270.0, settings.wine_boost, 0.50, 0.90)
+    draw_crimson_motes(mut v, "a1m", now_s, 14u64, ui.clamp01(now_s / 0.5))
+
+    let card_u = expo_out((now_s - 0.10) / 0.48)
+    let card_a = ui.clamp01((now_s - 0.05) / 0.25)
+    let dy = (1.0 - card_u) * 18.0
+    let moving: f32 = if dy > 0.05 { 1.0 } else { 0.0 }
+    let card_rect = ui.Rect.new(118.0, 148.0 + dy, 724.0, 244.0)
+
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: card_a })
+    stage.surface(card_rect, bloodshot.gpu.Surface.sculpted(10.0).lifted(1.1).rimmed(1.0), card_a)
+
+    let _ = bloodshot.draw_panel_spec(mut v, "a1-top", ui.Rect.new(118.0, 148.0 + dy, 724.0, 3.0), bloodshot.PanelSpec {
+        fill: BLOOD_CTA
+    })
+    draw_text_exact(mut v, mut stage, "a1-tag", "SENIOR JUNIOR ENGINEER   •   ENTRY LEVEL", 154.0, 182.0 + dy, 12.5, FONT_MONO, BLOOD_TEXT, moving)
+    draw_h_rule(mut v, "a1-div", 480.0, 212.0 + dy, 652.0, 1.0, BORDER_RAIL)
+
+    let h_a = ui.clamp01((now_s - 0.35) / 0.26)
+    draw_text_exact(mut v, mut stage, "a1-h1", "REQUIRED:", 154.0, 234.0 + dy, 15.0, FONT_MONO, with_a(MUTED_INK, h_a), moving)
+    draw_text_exact(mut v, mut stage, "a1-h2", "5+ YEARS OF BLOOD", 154.0, 264.0 + dy, 32.0, FONT_SERIF, with_a(BONE_INK, h_a), moving)
+    draw_text_exact(mut v, mut stage, "a1-h3", "EXPERIENCE.", 154.0, 308.0 + dy, 32.0, FONT_SERIF, with_a(BONE_INK, h_a), moving)
+
+    let sub_a = ui.clamp01((now_s - 0.90) / 0.28)
+    draw_text_exact(mut v, mut stage, "a1-sub", "[x] Must ship native code on day one   [x] Zero excuses", 154.0, 358.0 + dy, 12.0, FONT_MONO, with_a(MUTED_INK, sub_a), moving)
+    stage.layer_end(v)
+
+    draw_jp_stamp(mut v, mut stage, "a1-jp", ["求", "人", "要", "項"], 884.0, 166.0, 20.0, ui.clamp01((now_s - 0.45) / 0.32) * 0.85, false)
+}
+
+/// Act 1c (4.8s - 7.2s): Hard cut crimson stamp slam — "BLOOD IS 0.0.25."
+pub fn draw_act1_slam(
+    lines: CardLines,
+    settings: Settings,
+    sample: bloodshot.Sample,
+    mut stage: bloodshot.Stage,
+    mut v: ui.View<bloodshot.PreviewMsg>,
+) {
+    let now_s = bloodshot.secs(sample.t_ns)
+    let local_s = bloodshot.secs(sample.t_ns - CUT_ACT1_SLAM)
+    stamp_ink_backdrop(mut stage, now_s, 480.0, 260.0, settings.wine_boost * 1.15, ns_s(CUT_ACT1_SLAM), 1.0)
+    draw_crimson_motes(mut v, "a1sm", now_s, 18u64, 0.85)
+
+    let beam_head = expo_out(local_s / 0.28)
+    let beam_flare = 1.0 + 0.45 * std.f32.exp(-5.0 * local_s)
+    draw_crimson_beam(mut stage, 96.0, 262.0, 768.0, beam_head, beam_flare, 0.75, now_s, 0.85)
+
+    let land = bloodshot.WordLanding {
+        since_s: local_s + 0.01
+        stagger: .CenterOut
+        gap_s: 0.014
+        response_s: 0.38
+        damping: 0.88
+        from_scale: 1.42
+        from_track_em: 0.10
+    }
+    let spot = bloodshot.DisplaySpot {
+        x: 480.0
+        y: lines.slam_ver.baseline_for_center(252.0)
+        align: 0.5
+        ink: BLOOD_BRIGHT
+        top_ink: .Some(ui.Color.srgb(255u8, 128u8, 134u8, 1.0))
+        seat_sole: true
+    }
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    lines.slam_ver.draw_with(mut stage, spot) { i, n =>
+        land.pose(i, n, lines.slam_ver.face.size_pt)
+    }
+    stage.layer_effect(bloodshot.gpu.LayerEffect.drop_shadow(bloodshot.gpu.DropShadow {
+        radius_px: 14.0, spread_px: 1.5, dx_px: 0.0, dy_px: 0.0, tint: BLOOD_CTA
+    }))
+    stage.layer_end(v)
+
+    let sub_a = ui.clamp01((local_s - 0.50) / 0.30)
+    let lift = (1.0 - expo_out((local_s - 0.50) / 0.34)) * 8.0
+    draw_centered_text(mut v, mut stage, "a1-joke", "(Good luck with the recruiter.)", 480.0, 336.0 + lift,
+        lines.w_joke, 17.0, FONT_MONO, with_a(BONE_INK, sub_a), if lift > 0.05 { 1.0 } else { 0.0 })
+
+    let meta_a = ui.clamp01((local_s - 0.95) / 0.30)
+    draw_centered_text(mut v, mut stage, "a1-meta", "PRE-ALPHA  •  RELEASED THIS YEAR  •  ZERO MERCY", 480.0, 378.0,
+        lines.w_meta_sub, 12.0, FONT_MONO, with_a(MUTED_INK, meta_a), 0.0)
+}
+
+/// Act 2b (9.7s - 12.7s): Classic Death Note "HOW TO USE IT" gothic rule card.
+pub fn draw_act2_rules(
+    lines: CardLines,
+    settings: Settings,
+    sample: bloodshot.Sample,
+    mut stage: bloodshot.Stage,
+    mut v: ui.View<bloodshot.PreviewMsg>,
+) {
+    let now_s = bloodshot.secs(sample.t_ns)
+    let local_s = bloodshot.secs(sample.t_ns - CUT_ACT2_RULES)
+    stamp_ink_backdrop(mut stage, now_s, 480.0, 120.0, settings.wine_boost * 0.85, ns_s(CUT_ACT2_RULES), 0.7)
+    draw_crimson_motes(mut v, "a2rm", now_s, 12u64, 0.65)
+
+    let rise = bloodshot.MaskedRise {
+        since_s: local_s + 0.02, gap_s: 0.018, response_s: 0.44, damping: 0.92, travel_em: 0.45
+    }
+    let spot = bloodshot.DisplaySpot {
+        x: 480.0, y: lines.how_to.baseline_for_center(106.0), align: 0.5, ink: BONE_INK, seat_sole: true
+    }
+    rise.draw(mut stage, v, lines.how_to, spot)
+
+    let hr_u = ui.clamp01(local_s / 0.65)
+    let rule_w = 420.0 * (1.0 - (1.0 - hr_u) * (1.0 - hr_u))
+    draw_h_rule(mut v, "a2-hr", 480.0, 140.0, rule_w, 1.5, with_a(BLOOD_CTA, ui.clamp01(local_s / 0.22)))
+    let jp_a = ui.clamp01((local_s - 0.15) / 0.30)
+    draw_centered_text(mut v, mut stage, "a2-jp-sub", "—  規 則  —", 480.0, 152.0,
+        lines.w_jp_rule, 15.0, FONT_JP, with_a(BLOOD_TEXT, jp_a), 0.0)
+
+    let rules: [(str, str, u64, f32); 3] = [
+        ("I.", "The function whose name is written in this notebook shall compile.", RULE1_NS, 214.0)
+        ("II.", "No Electron. No browser. No Python kernel.", RULE2_NS, 294.0)
+        ("III.", "You have 40 seconds... or a 60-second timeout.", RULE3_NS, 374.0)
+    ]
+    for i in 0..3u64 {
+        let (num, body, at_ns, base_y) = rules[i]
+        if sample.t_ns < at_ns { continue }
+        let rs = bloodshot.secs(sample.t_ns - at_ns)
+        let a = ui.clamp01(rs / 0.24)
+        let lift = (1.0 - expo_out(rs / 0.32)) * 9.0
+        let y = base_y + lift
+        let mv: f32 = if lift > 0.05 { 1.0 } else { 0.0 }
+        draw_text_exact(mut v, mut stage, "r-n$i", num, 122.0, y, 21.0, FONT_SERIF, with_a(BLOOD_TEXT, a), mv)
+        let _ = bloodshot.draw_panel_spec(mut v, "r-b$i", ui.Rect.new(172.0, y + 3.0, 2.0, 24.0), bloodshot.PanelSpec {
+            fill: with_a(BLOOD_CTA, a * 0.90)
+        })
+        let text_ink = if i == 2 { with_a(WHITE_INK, a) } else { with_a(BONE_INK, a * 0.95) }
+        draw_text_exact(mut v, mut stage, "r-t$i", body, 192.0, y + 2.0, 18.0, FONT_SERIF, text_ink, mv)
+    }
+
+    draw_jp_stamp(mut v, mut stage, "a2-jp-st", ["規", "則"], 884.0, 204.0, 22.0, ui.clamp01((local_s - 0.3) / 0.3) * 0.85, false)
+}
+
+/// Act 4c (28.1s - 30.5s): Native stack flex + meta Bloodshot punchline.
+pub fn draw_act4_meta(
+    lines: CardLines,
+    settings: Settings,
+    sample: bloodshot.Sample,
+    mut stage: bloodshot.Stage,
+    mut v: ui.View<bloodshot.PreviewMsg>,
+) {
+    let now_s = bloodshot.secs(sample.t_ns)
+    let local_s = bloodshot.secs(sample.t_ns - CUT_ACT4_META)
+    let hit_s = if sample.t_ns >= META_PUNCH_NS { ns_s(META_PUNCH_NS) } else { ns_s(CUT_ACT4_META) }
+    stamp_ink_backdrop(mut stage, now_s, 480.0, 270.0, settings.wine_boost * 1.2, hit_s, 0.95)
+    draw_crimson_motes(mut v, "a4mm", now_s, 18u64, 0.80)
+
+    let l1 = bloodshot.WordLanding {
+        since_s: local_s + 0.01, stagger: .LeftToRight, gap_s: 0.010, response_s: 0.36, damping: 0.88
+        from_scale: 1.24, from_track_em: 0.06
+    }
+    let s1 = bloodshot.DisplaySpot {
+        x: 480.0, y: lines.meta_1.baseline_for_center(172.0), align: 0.5, ink: BONE_INK, seat_sole: true
+    }
+    lines.meta_1.draw_with(mut stage, s1) { i, n => l1.pose(i, n, lines.meta_1.face.size_pt) }
+
+    let l2 = bloodshot.WordLanding {
+        since_s: local_s - 0.25, stagger: .CenterOut, gap_s: 0.012, response_s: 0.36, damping: 0.88
+        from_scale: 1.28, from_track_em: 0.08
+    }
+    let s2 = bloodshot.DisplaySpot {
+        x: 480.0, y: lines.meta_2.baseline_for_center(252.0), align: 0.5, ink: BLOOD_BRIGHT, seat_sole: true
+    }
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    lines.meta_2.draw_with(mut stage, s2) { i, n => l2.pose(i, n, lines.meta_2.face.size_pt) }
+    stage.layer_effect(bloodshot.gpu.LayerEffect.drop_shadow(bloodshot.gpu.DropShadow {
+        radius_px: 12.0, spread_px: 1.0, dx_px: 0.0, dy_px: 0.0, tint: BLOOD_CTA
+    }))
+    stage.layer_end(v)
+
+    if sample.t_ns >= META_PUNCH_NS {
+        let ps = bloodshot.secs(sample.t_ns - META_PUNCH_NS)
+        let pa = ui.clamp01(ps / 0.22)
+        let beam_h = expo_out(ps / 0.25)
+        draw_crimson_beam(mut stage, 140.0, 314.0, 680.0, beam_h, 1.0 + 0.35 * std.f32.exp(-5.0 * ps), 0.65, now_s, pa * 0.85)
+        let lift = (1.0 - expo_out(ps / 0.30)) * 10.0
+        draw_centered_text(mut v, mut stage, "a4-punch", "(EVEN THIS VIDEO WAS WRITTEN IN BLOOD.)", 480.0, 350.0 + lift,
+            lines.w_punch, 19.0, FONT_MONO, with_a(WHITE_INK, pa), if lift > 0.05 { 1.0 } else { 0.0 })
+        draw_centered_text(mut v, mut stage, "a4-bs", "Rendered with Bloodshot  •  Zero Electron  •  Zero Python", 480.0, 392.0,
+            lines.w_bs_sub, 12.5, FONT_MONO, with_a(MUTED_INK, ui.clamp01((ps - 0.22) / 0.25)), 0.0)
+    }
+}
+
+/// Act 5 (30.5s - 36.0s): Official Bloodnote slashed-book logo + BLOODNOTE title lockup & CTA.
+pub fn draw_act5_lockup(
+    lines: CardLines,
+    settings: Settings,
+    sample: bloodshot.Sample,
+    mut stage: bloodshot.Stage,
+    mut v: ui.View<bloodshot.PreviewMsg>,
+) {
+    let now_s = bloodshot.secs(sample.t_ns)
+    let local_s = bloodshot.secs(sample.t_ns - CUT_ACT5_LOCKUP)
+    let pulse_s = if sample.t_ns >= TITLE_HIT_NS { ns_s(TITLE_HIT_NS) } else { ns_s(CUT_ACT5_LOCKUP) }
+    stamp_ink_backdrop(mut stage, now_s, 480.0, 146.0, settings.wine_boost, pulse_s, 0.95)
+    draw_crimson_motes(mut v, "a5m", now_s, 14u64, ui.clamp01(local_s / 0.8) * 0.65)
+
+    // Official Bloodnote book-slash logo floating cleanly above the title
+    let logo_a = ui.clamp01(local_s / 0.45)
+    let logo_u = expo_out(local_s / 0.55)
+    let logo_sz: f32 = 166.0
+    let logo_y = 44.0 + (1.0 - logo_u) * 14.0
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: logo_a })
+    stage.image(LOGO_SLOT, ui.Rect.new(480.0 - logo_sz * 0.5, logo_y, logo_sz, logo_sz), 1.0)
+    stage.layer_effect(bloodshot.gpu.LayerEffect.drop_shadow(bloodshot.gpu.DropShadow {
+        radius_px: 14.0, spread_px: 0.5, dx_px: 0.0, dy_px: 0.0, tint: BLOOD_CTA
+    }))
+    stage.layer_end(v)
+
+    if sample.t_ns >= TITLE_HIT_NS {
+        let ts = bloodshot.secs(sample.t_ns - TITLE_HIT_NS)
+        let rise = bloodshot.MaskedRise { since_s: ts + 0.01, gap_s: 0.022, response_s: 0.44, damping: 0.90, travel_em: 0.45 }
+        let land = bloodshot.WordLanding {
+            since_s: ts + 0.01, stagger: .CenterOut, gap_s: 0.016, response_s: 0.46, damping: 0.92
+            from_scale: 1.10, from_track_em: 0.08
+        }
+        let spot = bloodshot.DisplaySpot {
+            x: 480.0, y: lines.hero_title.baseline_for_center(264.0), align: 0.5, ink: BONE_INK, seat_sole: true
+        }
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+        lines.hero_title.draw_with(mut stage, spot) { i, n =>
+            rise.pose(i, n, lines.hero_title.face.size_pt).then(land.pose(i, n, lines.hero_title.face.size_pt))
+        }
+        stage.layer_effect(bloodshot.gpu.LayerEffect.drop_shadow(bloodshot.gpu.DropShadow {
+            radius_px: 18.0, spread_px: 1.5, dx_px: 0.0, dy_px: 0.0, tint: BLOOD_CTA
+        }))
+        stage.layer_end(v)
+
+        let line_u = expo_out(ts / 0.42)
+        draw_crimson_beam(mut stage, 200.0, 316.0, 560.0, line_u, 1.0, 0.42, now_s, ui.clamp01(ts / 0.30) * 0.78)
+
+        let jp_a = ui.clamp01((ts - 0.35) / 0.40)
+        draw_centered_text(mut v, mut stage, "a5-jp", "血 の ノ ー ト", 480.0, 332.0,
+            lines.w_jp_title, 16.0, FONT_JP, with_a(BLOOD_TEXT, jp_a), 0.0)
+    }
+
+    if sample.t_ns >= TAGLINE_NS {
+        let gs = bloodshot.secs(sample.t_ns - TAGLINE_NS)
+        let ga = ui.clamp01(gs / 0.40)
+        let lift = (1.0 - expo_out(gs / 0.45)) * 8.0
+        let mv: f32 = if lift > 0.05 { 1.0 } else { 0.0 }
+        draw_centered_text(mut v, mut stage, "a5-t1", "A native notebook for learning Blood.", 480.0, 374.0 + lift,
+            lines.w_tag1, 18.0, FONT_SERIF, with_a(BONE_INK, ga), mv)
+        let ga2 = ui.clamp01((gs - 0.32) / 0.38)
+        draw_centered_text(mut v, mut stage, "a5-t2", "Start your 5 years today.", 480.0, 406.0 + lift,
+            lines.w_tag2, 17.0, FONT_MONO, with_a(BLOOD_TEXT, ga2), mv)
+        let ga3 = ui.clamp01((gs - 0.60) / 0.42)
+        draw_centered_text(mut v, mut stage, "a5-url", "github.com/JTCorrin/bloodnote  •  macOS & Linux  •  Made with Bloodshot", 480.0, 464.0,
+            lines.w_url, 11.5, FONT_MONO, with_a(MUTED_INK, ga3), 0.0)
+    }
+}

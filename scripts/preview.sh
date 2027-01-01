@@ -23,20 +23,20 @@ settings="$HOME/.config/bloodnote/settings.json"
 xdotool mousemove 1020 744 click 1
 sleep 0.6
 import -window root "$RUNNER_TEMP/settings.png"
-xdotool mousemove 738 339 click 1
+xdotool mousemove 738 302 click 1
 sleep 0.6
-grep -q 'false' "$settings"
-xdotool mousemove 738 339 click 1
+grep -q '"hints":false' "$settings"
+xdotool mousemove 738 302 click 1
 sleep 0.6
-grep -q 'true' "$settings"
+grep -q '"hints":true' "$settings"
 # Exercise the on-demand check. GitHub may rate-limit a shared runner.
-xdotool mousemove 700 410 click 1
+xdotool mousemove 700 452 click 1
 xdotool mousemove 1020 744
 sleep 3
 import -window root "$RUNNER_TEMP/settings-check.png"
 # The status must change, even if the request failed. Compare just the message.
-before=$(convert "$RUNNER_TEMP/settings.png" -crop 434x19+322+439 +repage -format '%#' info:)
-after=$(convert "$RUNNER_TEMP/settings-check.png" -crop 434x19+322+439 +repage -format '%#' info:)
+before=$(convert "$RUNNER_TEMP/settings.png" -crop 434x19+322+483 +repage -format '%#' info:)
+after=$(convert "$RUNNER_TEMP/settings-check.png" -crop 434x19+322+483 +repage -format '%#' info:)
 [[ $before != "$after" ]]
 xdotool key Escape
 sleep 0.4
@@ -297,6 +297,18 @@ sleep 1.5
 import -window root "$RUNNER_TEMP/titled.png"
 test -f "$HOME/Bloodnote/Shopping list - week 1.bnotes"
 test ! -e "$HOME/Bloodnote/Untitled.bnotes"
+# Suggestions follow the typing. Tab accepts one, and the text lands in the file.
+xdotool mousemove 400 175 click 1
+sleep 0.4
+xdotool type --delay 60 'std.nu'
+sleep 0.6
+xdotool key Tab
+xdotool type --delay 60 '.parse_u6'
+sleep 0.6
+import -window root "$RUNNER_TEMP/suggestions.png"
+xdotool key Tab
+sleep 1.5
+grep -q '"std.num.parse_u64"' "$HOME/Bloodnote/Shopping list - week 1.bnotes"
 # An agent edits a saved file while its tab stays open. Export reads the
 # in-memory notebook, so it only sees the new cell after a successful reload.
 shopping="$HOME/Bloodnote/Shopping list - week 1"

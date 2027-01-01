@@ -122,3 +122,22 @@ test "real language server resolves an earlier declaration from a notebook call"
         assert position(p2, n.cells[2], 13) is .Some(end) && end.character == 3
     }
 }
+
+/// When this fails after a Blood upgrade, the server can suggest names itself. Ask it from
+/// `suggest` in apps/desktop/suggest.blood and drop pkg/completion's own lookup.
+test "the pinned language server has no completion of its own yet" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("blood-notes-lsp-abilities")?
+        defer dir.close_quiet()
+        let jobs = Vec.new_linear<Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let n = notebook.starter()
+        jobs.push_linear(inspect(dir.path(), execution.plan(n, 2), Position { line: 0, character: 0 })?)
+        loop {
+            if poll(mut jobs) is .Some(out) {
+                assert out.text.contains("hoverProvider") && !out.text.contains("completionProvider")
+                break
+            }
+        }
+    }
+}

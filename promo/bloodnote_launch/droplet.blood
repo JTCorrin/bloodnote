@@ -1,0 +1,189 @@
+/// Reusable visual motifs: Bloodnote's 21-slice draining crimson droplet, Japanese hanko stamps,
+/// viewport-safe crimson ash motes, and crisp text/panel helpers.
+namespace bloodshot.bloodnote_launch
+
+/// Draws Bloodnote's authentic 21-slice droplet (ported from apps/desktop/views.blood).
+pub fn draw_droplet(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    key: str,
+    cx: f32,
+    top_y: f32,
+    scale: f32,
+    drain_level: u64,
+    alpha: f32,
+) {
+    let a = ui.clamp01(alpha)
+    if a <= 0.004 || scale <= 0.01 { return }
+    for j in 0..21u64 {
+        let y = j.to_f32()
+        let half = if j < 13 {
+            0.6 + y * 0.54
+        } else {
+            let dy = y - 13.0
+            let rad2 = std.f32.max(0.0, 56.25 - dy * dy)
+            std.f32.sqrt(rad2)
+        }
+        let ink = if j < drain_level { with_a(BLOOD_DRAINED, a) } else { with_a(BLOOD_BRIGHT, a) }
+        let w = std.f32.max(1.2, 2.0 * half * scale)
+        let h = std.f32.max(1.1, 1.32 * scale)
+        let rect = ui.Rect.new(cx - w * 0.5, top_y + (y + 2.0) * scale, w, h)
+        let _ = bloodshot.draw_panel_spec(mut v, "$key-d$j", rect, bloodshot.PanelSpec {
+            radius: h * 0.45, fill: ink
+        })
+    }
+}
+
+/// Draws a Death Note-style vertical Japanese stamp in a hairline crimson hanko border.
+/// Uses high-contrast `BLOOD_TEXT` so characters always clear WCAG contrast over dark panels.
+pub fn draw_jp_stamp(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    chars: [str],
+    x: f32,
+    y: f32,
+    size_pt: f32,
+    alpha: f32,
+    bright: bool,
+) {
+    let a = ui.clamp01(alpha)
+    if a <= 0.02 || chars.len == 0 { return }
+    let step = size_pt * 1.18
+    let pad_x = size_pt * 0.44
+    let pad_y = size_pt * 0.40
+    let box_w = size_pt + pad_x * 2.0
+    let box_h = chars.len.to_f32() * step + pad_y * 1.6
+    let border_ink = if bright { with_a(BLOOD_BRIGHT, a * 0.90) } else { with_a(BLOOD_CTA, a * 0.72) }
+    let fill_ink = with_a(BG_VOID, a * 0.78)
+    let _ = bloodshot.draw_panel_spec(mut v, "$key-box", ui.Rect.new(x, y, box_w, box_h), bloodshot.PanelSpec {
+        radius: 3.0, fill: fill_ink, border: border_ink, border_w: 1.25
+    })
+    let text_ink = if bright { with_a(BLOOD_TEXT, a) } else { with_a(BLOOD_TEXT, a * 0.90) }
+    for i in 0..chars.len {
+        let ch = chars[i]
+        let gy = y + pad_y + i.to_f32() * step
+        draw_text_exact(mut v, mut stage, "$key-c$i", ch, x + pad_x, gy, size_pt, FONT_JP, text_ink, 0.0)
+    }
+}
+
+/// Subtle seeded crimson ash / dust motes drifting upward strictly inside viewport bounds.
+pub fn draw_crimson_motes(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    key: str,
+    t_s: f32,
+    count: u64,
+    alpha: f32,
+) {
+    let a = ui.clamp01(alpha)
+    if a <= 0.008 { return }
+    let n = bloodshot.Noise { seed: 4049u32 }
+    for i in 0..count {
+        let h1 = n.hash1((i * 3 + 1).to_u32())
+        let h2 = n.hash1((i * 3 + 2).to_u32())
+        let h3 = n.hash1((i * 3 + 3).to_u32())
+        let speed = 10.0 + 18.0 * h3
+        let phase = bloodshot.fract01(h2 + t_s * speed / 480.0)
+        // Strict interior band [32, 508] so no mote ever touches or clips the viewport edge.
+        let raw_y = 508.0 - phase * 476.0
+        let x = std.num.clamp<f32>(36.0 + h1 * 888.0 + std.f32.sin(t_s * (0.7 + h3) + h1 * 6.283) * 12.0, 20.0, 940.0)
+        let r = 1.1 + 1.5 * h3
+        let edge_fade = ui.clamp01((raw_y - 32.0) / 64.0) * ui.clamp01((508.0 - raw_y) / 64.0)
+        let mote_a = a * edge_fade * (0.24 + 0.46 * h3)
+        if mote_a <= 0.01 { continue }
+        let ink = if i % 3 == 0 { with_a(BLOOD_BRIGHT, mote_a) } else { with_a(BLOOD_CTA, mote_a * 0.78) }
+        let _ = bloodshot.draw_panel_spec(mut v, "$key-m$i", ui.Rect.new(x - r, raw_y - r, r * 2.0, r * 2.0), bloodshot.PanelSpec {
+            radius: r, fill: ink
+        })
+    }
+}
+
+/// Draws a single thin horizontal rule centered at `cx`.
+pub fn draw_h_rule(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    key: str,
+    cx: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    ink: ui.Color,
+) {
+    if w <= 0.5 || ink.a <= 0.004 { return }
+    let _ = bloodshot.draw_panel_spec(mut v, key, ui.Rect.new(cx - w * 0.5, y, w, h), bloodshot.PanelSpec {
+        fill: ink
+    })
+}
+
+/// Draws a single text line with generous width padding for registered custom fonts
+/// (avoids `text_overflow` when Serif/Mono/JP glyphs are wider than SF Pro estimates).
+pub fn draw_text_exact(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    text: str,
+    x: f32,
+    y: f32,
+    size_pt: f32,
+    face: u8,
+    ink: ui.Color,
+    loose: f32,
+) {
+    if text.len == 0 || ink.a <= 0.004 || size_pt <= 0.0 { return }
+    let est = bloodshot.text_w(text, size_pt, face)
+    let w = std.f32.min(940.0 - std.f32.max(0.0, x), est * 1.45 + 28.0)
+    let lh = size_pt * 1.38 + 4.0
+    let g = stage.place_at(mut v, key, x, y, std.f32.max(16.0, w), lh)
+    let txt_st = v.style(ui.Style { font: ui.Font.sized(size_pt, face), color: .Some(ink) })
+    v.text_box("t", text, ui.Sizing.Fixed { pt: std.f32.max(16.0, w) }, ui.Sizing.Fixed { pt: lh }, txt_st)
+    if loose > 0.0 { stage.glide_last_at(v, loose) }
+    v.end(move g)
+}
+
+/// Draws a single centered text run using a pre-measured exact width (1 TextRun, exact kerning).
+pub fn draw_centered_text(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    text: str,
+    cx: f32,
+    y: f32,
+    measured_w: f32,
+    size_pt: f32,
+    face: u8,
+    ink: ui.Color,
+    loose: f32,
+) {
+    if ink.a <= 0.005 { return }
+    let w = measured_w + 24.0
+    let lh = size_pt * 1.38 + 4.0
+    let g = stage.place_at(mut v, key, cx - measured_w * 0.5, y, w, lh)
+    let txt_st = v.style(ui.Style { font: ui.Font.sized(size_pt, face), color: .Some(ink) })
+    v.text_box("t", text, ui.Sizing.Fixed { pt: w }, ui.Sizing.Fixed { pt: lh }, txt_st)
+    if loose > 0.0 { stage.glide_last_at(v, loose) }
+    v.end(move g)
+}
+
+/// Draws a subtle crimson optical slash horizontally across the screen.
+pub fn draw_crimson_beam(
+    mut stage: bloodshot.Stage,
+    x0: f32,
+    y: f32,
+    len: f32,
+    head: f32,
+    flare: f32,
+    glow: f32,
+    time_s: f32,
+    alpha: f32,
+) {
+    let a = ui.clamp01(alpha)
+    if a <= 0.005 || head <= 0.005 { return }
+    let rect = bloodshot.gpu.optical_beam_rect(x0, y, len, 38.0)
+    stage.shader(rect, bloodshot.gpu.ShaderKind.OpticalBeam {
+        head: ui.clamp01(head)
+        flare_energy: flare
+        tint: bloodshot.gpu.BEAM_CRIMSON
+        glow
+        core_pt: 0.9
+        needle_pt: 28.0
+        seed: 7.0
+    }, time_s, a)
+}

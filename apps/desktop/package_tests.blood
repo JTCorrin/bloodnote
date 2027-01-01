@@ -18,6 +18,7 @@ test "review and cancellation do not fetch, edit, run or grant trust" {
         update(mut s, .Packages(.Close), mut jobs)
         assert s.book.packages.manifest.is_empty() && !s.trusted && !s.dirty
         s.book.packages = dependencies.Packages { manifest: "deps: [Dep { name: \"csv\", source: .Blood }]", lock: "pin" }
+        s.settings.allow_all_runs = true
         update(mut s, .Run(2), mut jobs)
         assert s.deps.open && s.deps.review.is_some() && jobs.is_empty() && !s.packages_ready
         update(mut s, .Packages(.Close), mut jobs)

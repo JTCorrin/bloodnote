@@ -1,0 +1,118 @@
+namespace completion
+
+/// Suggestions at the `^` in the last cell.
+priv fn at_mark(cells: Vec<str>) -> List {
+    let n = notebook.Notebook { title: "Test" }
+    for c in cells { n.append(.Code, c.replace("^", "")) }
+    let last = cells.len() - 1
+    complete(n, last, std.text.find(cells[last], "^") ?? 0)
+}
+
+priv fn labels(list: List) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in list.items { out.push(item.label.clone()) }
+    move out
+}
+
+priv fn first(source: str) -> str {
+    let list = at_mark([source.clone()])
+    if list.items.is_empty() { "" } else { list.items[0].label.clone() }
+}
+
+test "names come from this cell and the ones above, nearest first" {
+    let list = at_mark(["fn total(xs: Vec<u64>) -> u64 { 0 }\nlet tone = 1", "struct Toy { pub n: u64 }", "let token: str = \"a\"\nlet tot = 2\nto^\nfn top() {}"])
+    let found = labels(list)
+    assert found[0] == "tot" && found[1] == "token" && found.contains("top") && found.contains("Toy") && found.contains("total")
+    // A local in another cell isn't shared.
+    assert !found.contains("tone") && list.sure
+    for item in list.items {
+        if item.label == "total" { assert item.kind == .Function && item.detail == "(xs: Vec<u64>) -> u64" }
+        if item.label == "token" { assert item.kind == .Variable && item.detail == "str" }
+    }
+    let n = notebook.Notebook { title: "Test" }
+    n.append(.Code, "la")
+    n.append(.Code, "fn later() {}")
+    assert !labels(complete(n, 0, 2)).contains("later")
+}
+
+test "scopes open and close, and a value cannot see its own name" {
+    assert first("fn f(count: u64, mut other: str) -> u64 needs { std.sys.Fs } fails { Bad } {\n    cou^") == "count"
+    assert first("fn f(count: u64) { 1 }\ncou^") != "count"
+    assert first("for (index, item) in items { ind^ }") == "index"
+    assert first("for index in 0..3 { }\nind^") != "index"
+    assert first("if x is .Some(found) { fou^") == "found"
+    assert first("match x { .Some(value) => val^") == "value"
+    assert first("items.map(|entry| ent^") == "entry"
+    assert first("v.col(\"a\", b) { mut view => vie^") == "view"
+    assert first("let big = if a {\n    1\n} else { 2 }\nbi^") == "big"
+    assert first("let number = num^") != "number"
+    assert first("let (left, right) = pair\nrig^") == "right"
+}
+
+test "nothing is suggested for new names, text, comments, numbers or the middle of a word" {
+    for source in ["let na^", "let mut na^", "fn st^", "struct St^", "for it^", "// le^", "\"le^\"", "12^", "1.^", "le^t", "l^", "^", "f(x).le^", "nothing.le^"] {
+        assert at_mark(["let name = 1", source.clone()]).items.is_empty()
+    }
+    assert !at_mark(["bump(mut na^"]).sure
+    let n = notebook.Notebook { title: "Test" }
+    n.append(.Markdown, "let")
+    assert complete(n, 0, 2).items.is_empty()
+}
+
+test "library paths open one part at a time" {
+    let top = labels(at_mark(["std.^"]))
+    assert top.contains("text") && top.contains("num") && !top.contains("rt")
+    assert labels(at_mark(["std.te^"])) == ["text"]
+    let text = at_mark(["let at = std.text.fin^"])
+    assert text.items[0].label == "find" && text.items[0].detail == "(s: str, needle: str) -> u64 fails" && text.from == 18
+    assert labels(at_mark(["std.sys.Stdio.wr^"])).contains("write_out")
+    assert labels(at_mark(["Vec.ne^"])).contains("new")
+    assert labels(at_mark(["ui.Insets.^"])).contains("xy") && labels(at_mark(["ui.Bo^"])).contains("Box")
+    assert at_mark(["std.nowhere.^"]).items.is_empty()
+}
+
+test "a bare word finds library functions, which Enter does not accept" {
+    let list = at_mark(["parse_u^"])
+    assert list.items[0].label == "std.num.parse_u16" && labels(list).contains("std.num.parse_u64") && !list.sure
+    assert !labels(at_mark(["button^"])).contains("ui.View.button")
+}
+
+test "a finished word leaves Enter alone" {
+    assert !at_mark(["let count = 1\nlet counter = 2\ncount^"]).sure
+    assert at_mark(["let zebra = 1\nzebra^"]).items.is_empty()
+    assert at_mark(["fo^"]).sure && !at_mark(["for^"]).sure
+}
+
+test "emoji and unfinished code keep offsets right" {
+    let list = at_mark(["let s = \"🩸é\"\nlet note = 1\nif (s == [ { no^"])
+    assert list.items[0].label == "note" && list.from == 43
+}
+
+test "the word lists match the lexer and the index is sorted" {
+    let lexer = syntax.start("blood")
+    let spans: Vec<syntax.Span> = []
+    for word in KEYWORDS.split(" ") {
+        syntax.lex_line(mut lexer, word, mut spans)
+        assert spans.len() == 1 && spans[0].tone is .Keyword | .Constant
+    }
+    for name in ["Map", "Option", "Result", "Set", "Vec"] { assert LIBRARY.contains("\nstd.$name\t") || LIBRARY.contains("\nstd.$name.") }
+    let last = ""
+    let count: u64 = 0
+    for line in LIBRARY.split("\n") {
+        if line.is_empty() { continue }
+        assert line.split("\t").len() == 4
+        let name = line.split("\t")[0].clone()
+        assert last < name
+        last = move name
+        count += 1
+    }
+    assert count > 3000
+}
+
+test "a long cell still answers between two keystrokes" {
+    let long = std.text.repeat("let line = double(2) + 1 // note\n", 1000)
+    let begun = std.perf.now_ns()
+    let list = at_mark(["fn double(n: u64) -> u64 { n * 2 }", "${long}dou^"])
+    let ms = (std.perf.now_ns() - begun) / 1000000
+    assert list.items[0].label == "double" && ms < 200
+}

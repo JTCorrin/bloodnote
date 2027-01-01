@@ -1,0 +1,178 @@
+/// Procedural 48 kHz Death Note-inspired soundtrack & synced foley for v2 (36.0s director's cut).
+/// Every hit, typing burst, Enter-key shockwave, choir swell, and temple bell locks to palette.blood.
+namespace bloodshot.bloodnote_launch
+
+// D harmonic minor / Phrygian frequencies (Hz)
+priv const D2: f64 = 73.416
+priv const A2: f64 = 110.000
+priv const Bb2: f64 = 116.541
+priv const Cs3: f64 = 138.591
+priv const D3: f64 = 146.832
+priv const E3: f64 = 164.814
+priv const F3: f64 = 174.614
+priv const G3: f64 = 195.998
+priv const A3: f64 = 220.000
+priv const Cs4: f64 = 277.183
+priv const D4: f64 = 293.665
+priv const E4: f64 = 329.628
+priv const F4: f64 = 349.228
+priv const A4: f64 = 440.000
+
+priv fn choir_chord(
+    mut ens: bloodshot.Ensemble,
+    start_s: f64,
+    crest_s: f64,
+    end_s: f64,
+    bass: f64,
+    tenor: f64,
+    alto: f64,
+    soprano: f64,
+    level_db: f32,
+    v0: audio.Vowel,
+    v1: audio.Vowel,
+) {
+    ens.sing_part(bloodshot.Swell { start_s, crest_s, end_s, hz: bass, level_db: level_db - 1.5, pan: -0.25 }, .Bass, v0, v1)
+    ens.sing_part(bloodshot.Swell { start_s, crest_s, end_s, hz: tenor, level_db: level_db - 2.0, pan: 0.22 }, .Tenor, v0, v1)
+    ens.sing_part(bloodshot.Swell { start_s, crest_s, end_s, hz: alto, level_db: level_db - 2.5, pan: -0.35 }, .Alto, v0, v1)
+    ens.sing_part(bloodshot.Swell { start_s, crest_s, end_s, hz: soprano, level_db: level_db - 3.0, pan: 0.35 }, .Soprano, v0, v1)
+}
+
+priv fn build_cathedral_stem() -> audio.Buffer {
+    let ens = bloodshot.Ensemble.new(DURATION_NS)
+
+    // ── Act 1a-1b (0.0s - 4.8s): Ominous cello drone + horror anime realization sting ────────
+    ens.bow(bloodshot.Swell { start_s: 0.15, crest_s: 2.40, end_s: 4.80, hz: D2, level_db: -13.0, pan: -0.2 })
+    ens.bow(bloodshot.Swell { start_s: 0.55, crest_s: 2.60, end_s: 4.75, hz: A2, level_db: -16.0, pan: 0.2 })
+    // Eerie high dissonant string gliss during Anime Clip 1 (horror realization, 2.5s - 4.8s)
+    ens.bow(bloodshot.Swell { start_s: 2.50, crest_s: 4.45, end_s: 4.82, hz: F4, level_db: -14.5, pan: 0.15, slide_st: 1.5 })
+    ens.drum(0.50, 52.0, 0.42, -9.5)
+    ens.drum(0.85, 48.0, 0.35, -13.0)
+    ens.drum(2.50, 50.0, 0.55, -8.0)
+    ens.drum(3.40, 48.0, 0.40, -11.0)
+
+    // ── Act 1c (4.8s - 7.2s): "BLOOD IS 0.0.25." crimson slam ────────────────────────────────
+    ens.drum(4.80, 45.0, 0.95, -5.0)
+    ens.bronze(bloodshot.Swell { start_s: 4.80, crest_s: 4.92, end_s: 7.15, hz: D3, level_db: -11.5, pan: 0.0 })
+    ens.brass(bloodshot.Swell { start_s: 4.82, crest_s: 5.35, end_s: 7.05, hz: D2, level_db: -14.5, pan: 0.0 }, 7.0, 0.34)
+
+    // ── Act 2 (7.2s - 12.7s): 3D Grimoire drop + Death Note gothic choir swells ──────────────
+    ens.drum(7.85, 42.0, 1.15, -4.0)
+    ens.bronze(bloodshot.Swell { start_s: 7.85, crest_s: 7.98, end_s: 10.20, hz: A2, level_db: -13.0, pan: -0.15 })
+    choir_chord(mut ens, 7.75, 8.85, 9.85, D2, A2, F3, D4, -10.5, .A, .O)
+    choir_chord(mut ens, 9.70, 10.65, 11.55, Bb2, D3, F3, D4, -10.0, .O, .A)
+    choir_chord(mut ens, 11.35, 12.15, 12.85, A2, Cs3, E3, Cs4, -9.5, .A, .U)
+    ens.bow(bloodshot.Swell { start_s: 9.65, crest_s: 11.20, end_s: 12.80, hz: D3, level_db: -15.0, pan: -0.3 })
+    ens.bow(bloodshot.Swell { start_s: 10.10, crest_s: 11.80, end_s: 12.80, hz: F3, level_db: -16.5, pan: 0.3 })
+
+    // ── Act 3 (12.7s - 23.7s): 3 AM Maniacal Grind -> Bloodnote UI -> ENTER STRIKE -> Output 5
+    ens.drum(12.70, 48.0, 0.65, -6.5)
+    ens.bow(bloodshot.Swell { start_s: 12.70, crest_s: 15.20, end_s: 19.65, hz: D2, level_db: -13.5, pan: -0.15 })
+    ens.bow(bloodshot.Swell { start_s: 16.50, crest_s: 19.50, end_s: 20.42, hz: A3, level_db: -14.5, pan: 0.25, slide_st: 2.0 })
+    // MONSTROUS ENTER KEY SHOCKWAVE at 20.40s (exact muse3 finger impact!)
+    ens.drum(20.40, 40.0, 1.25, -3.0)
+    ens.bronze(bloodshot.Swell { start_s: 20.40, crest_s: 20.52, end_s: 23.20, hz: D3, level_db: -10.5, pan: 0.0 })
+    ens.brass(bloodshot.Swell { start_s: 20.42, crest_s: 21.10, end_s: 23.40, hz: D2, level_db: -11.5, pan: 0.0 }, 7.0, 0.50)
+    choir_chord(mut ens, 20.42, 21.85, 23.65, D2, A2, F3, F4, -8.5, .A, .O)
+
+    // ── Act 4 (23.7s - 30.40s): Fortissimo anime montage climax -> hard cutoff before Act 5 ──
+    ens.drum(23.70, 50.0, 0.65, -5.5)
+    ens.drum(24.45, 56.0, 0.55, -7.0)
+    ens.drum(25.90, 48.0, 0.65, -5.0)
+    ens.drum(28.10, 44.0, 0.75, -4.5)
+    ens.drum(29.20, 42.0, 0.85, -4.0)
+    choir_chord(mut ens, 23.70, 24.80, 25.95, D2, A2, F3, A4, -8.5, .A, .O)
+    choir_chord(mut ens, 25.85, 27.00, 28.15, Bb2, D3, G3, F4, -8.0, .O, .A)
+    choir_chord(mut ens, 28.05, 29.35, 30.30, A2, Cs3, E3, E4, -7.5, .A, .E)
+    ens.brass(bloodshot.Swell { start_s: 23.70, crest_s: 25.60, end_s: 28.00, hz: D2, level_db: -12.5, pan: 0.0 }, 7.0, 0.45)
+    ens.brass(bloodshot.Swell { start_s: 28.10, crest_s: 29.40, end_s: 30.30, hz: A2, level_db: -11.5, pan: 0.0 }, 7.0, 0.52)
+
+    // ── Act 5 (30.5s - 36.0s): Silence -> bronze temple bell -> quiet haunting resolution ────
+    ens.bronze(bloodshot.Swell { start_s: 31.15, crest_s: 31.28, end_s: 34.80, hz: D3, level_db: -10.5, pan: 0.0 })
+    ens.drum(31.15, 44.0, 0.90, -7.5)
+    choir_chord(mut ens, 31.45, 32.95, 35.10, D2, A2, F3, D4, -13.5, .O, .U)
+
+    ens.hall(2.1, -9.5).to_buffer()
+}
+
+/// Tense 120 BPM D-minor staccato ostinato running from Act 3a (12.7s) through Act 4c (30.1s).
+priv fn build_ostinato_stem() -> audio.Buffer {
+    let dur_ns = bloodshot.ms(17400)
+    let sc = audio.Score.new(audio.Groove.straight(120.0), audio.Key.d_minor(), dur_ns)
+    let pluck_rack = audio.Rack.glass_fm_pluck().tight(0.72).grit(0.28).room(0.25)
+    let kit = audio.Rack.braun_kit().tight(0.8).punch(0.75)
+
+    sc.pluck(pluck_rack, 1u32, 4u32, "1.5.6.5.1.5.8.5.", "7.5.6.5.8.5.7.5.", 3)
+    sc.pluck(pluck_rack, 5u32, 8u32, "1.5.6.8.7.5.6.5.", "8.6.7.9.8.6.7.6.", 4)
+    sc.drums(kit, .Kick, 1u32, 8u32, "x...x...x...x...", "7...5...8...5...")
+    sc.drums(kit, .ClosedHat, 2u32, 8u32, "..x...x...x...x.", "..5...4...6...4.")
+    sc.bounce_raw(audio.KitBank.empty())
+}
+
+pub fn render_soundtrack(wav_path: str) -> bloodshot.MixReport
+    needs { std.sys.Fs } fails { bloodshot.Error } {
+    let mix = bloodshot.MixGraph.new(DURATION_NS, 48000u32)
+    mix.target_lufs = -16.5
+    mix.max_dbtp = -1.6
+    mix.room_tone_dbfs = -120.0
+
+    let cathedral = build_cathedral_stem()
+    let ostinato = build_ostinato_stem()
+    mix.add_music(cathedral, 0u64, 0u64, DURATION_NS, -1.5)
+    mix.add_music(ostinato, CUT_ACT3_ANIME, 0u64, bloodshot.ms(17400), -11.5)
+
+    // ── Foley bus (precision synced to every anime cut, keypress, and UI lock) ───────────────
+    // Act 1: horror cut + crimson slam
+    mix.foley.add_anticipation_riser(4.80, 0.36, -17.0)
+    mix.foley.stamp_thunk(CUT_ACT1_SLAM, 0.0, 0.85)
+    mix.foley.add_cinema_impact(4.80, 0.85, -8.5)
+
+    // Act 2: 3D book drop + page flip + 3 rule thunks
+    mix.foley.add_anticipation_riser(7.85, 0.28, -19.0)
+    mix.foley.add_cinema_impact(7.85, 0.72, -6.5)
+    mix.foley.page_flip(CUT_ACT2_RULES, -0.15, 0.75)
+    mix.foley.stamp_thunk(RULE1_NS, -0.2, 0.45)
+    mix.foley.stamp_thunk(RULE2_NS, 0.0, 0.48)
+    mix.foley.stamp_thunk(RULE3_NS, 0.2, 0.55)
+
+    // Act 3a: frantic 3 AM anime mechanical keyboard hammer (12.7s - 15.6s)
+    for i in 0..28u64 {
+        let at = CUT_ACT3_ANIME + 120_000_000u64 + i * 95_000_000u64
+        let pan = -0.35 + (i % 7).to_f32() * 0.12
+        mix.foley.key_tick(at, pan, 0.52)
+    }
+
+    // Act 3b: Bloodnote UI typing bursts + cursor clicks Run droplet
+    for i in 0..22u64 {
+        let pause: u64 = if i >= 12 { 260_000_000u64 } else { 0u64 }
+        let at = UI_TYPE_START_NS + i * 100_000_000u64 + pause
+        let pan = -0.25 + (i % 5).to_f32() * 0.12
+        mix.foley.key_tick(at, pan, 0.42)
+    }
+    mix.foley.mouse_click(UI_CLICK_NS, -0.25, 0.85)
+
+    // Act 3c: THE ENTER KEY STRIKE (muse3 impact at 20.40s!)
+    mix.foley.add_anticipation_riser(20.40, 0.62, -15.0)
+    mix.foley.add_cinema_impact(20.40, 0.66, -4.5)
+    mix.foley.stamp_thunk(KEY_STRIKE_NS, 0.0, 0.95)
+
+    // Act 3d: Result "5" locks in on Bloodnote UI
+    mix.foley.add_harmonic_tick(21.72, 660.0, 0.15, -8.5)
+    mix.foley.stamp_thunk(UI_OUTPUT_NS, 0.30, 0.60)
+
+    // Act 4: test pass chime, LSP inspect pop, meta slam thunks
+    mix.foley.mouse_click(CUT_ACT4_TEST + 300_000_000u64, -0.2, 0.75)
+    mix.foley.verify_chime(TEST_PASS_NS, .Accent)
+    mix.foley.stamp_thunk(TEST_PASS_NS, 0.3, 0.55)
+    mix.foley.modal_pop(CUT_ACT4_INSPECT + 220_000_000u64, 0.65)
+    mix.foley.stamp_thunk(CUT_ACT4_META, 0.0, 0.80)
+    mix.foley.add_cinema_impact(29.20, 0.90, -7.5)
+    mix.foley.stamp_thunk(META_PUNCH_NS, 0.0, 0.85)
+
+    // Act 5: Official logo + BLOODNOTE title bell
+    mix.foley.add_bronze_gong(TITLE_HIT_NS, 0.55)
+    mix.foley.add_harmonic_tick(31.15, 587.33, 0.0, -13.0)
+
+    let bounce = mix.bounce_report()
+    bloodshot.write_wav_i16(wav_path, bounce.buffer)?
+    bounce.report
+}

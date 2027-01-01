@@ -1,0 +1,225 @@
+/// Bloodnote launch clip v2 — palette, 36s master clock, typography slots, assets, and FilmParams.
+/// Stage coordinates: 960 x 540 logical points (1920 x 1080 px at 2x).
+namespace bloodshot.bloodnote_launch
+
+// ── Exact Bloodnote sRGB palette (lifted from apps/desktop/views.blood & brand/README.md) ────
+
+pub const BG_VOID: ui.Color = ui.Color.srgb(11u8, 11u8, 11u8, 1.0)
+pub const BG_RAIL: ui.Color = ui.Color.srgb(18u8, 18u8, 18u8, 1.0)
+pub const BG_CELL: ui.Color = ui.Color.srgb(19u8, 19u8, 19u8, 1.0)
+pub const BG_BTN: ui.Color = ui.Color.srgb(29u8, 29u8, 29u8, 1.0)
+pub const BORDER_RAIL: ui.Color = ui.Color.srgb(49u8, 49u8, 49u8, 1.0)
+pub const BORDER_CELL: ui.Color = ui.Color.srgb(59u8, 59u8, 59u8, 1.0)
+pub const BORDER_SEL: ui.Color = ui.Color.srgb(114u8, 114u8, 114u8, 1.0)
+
+pub const BLOOD_BRIGHT: ui.Color = ui.Color.srgb(240u8, 56u8, 68u8, 1.0)
+pub const BLOOD_BRAND: ui.Color = ui.Color.srgb(240u8, 8u8, 38u8, 1.0)
+pub const BLOOD_TEXT: ui.Color = ui.Color.srgb(255u8, 112u8, 122u8, 1.0)
+pub const BLOOD_CTA: ui.Color = ui.Color.srgb(192u8, 34u8, 45u8, 1.0)
+pub const BLOOD_DRAINED: ui.Color = ui.Color.srgb(91u8, 29u8, 34u8, 1.0)
+pub const BLOOD_DEEP: ui.Color = ui.Color.srgb(128u8, 18u8, 26u8, 1.0)
+pub const BLOOD_SEL: ui.Color = ui.Color.srgb(220u8, 70u8, 96u8, 0.36)
+
+pub const BONE_INK: ui.Color = ui.Color.srgb(242u8, 237u8, 228u8, 1.0)
+pub const WHITE_INK: ui.Color = ui.Color.srgb(248u8, 248u8, 248u8, 1.0)
+pub const MUTED_INK: ui.Color = ui.Color.srgb(182u8, 182u8, 188u8, 1.0)
+pub const DIM_INK: ui.Color = ui.Color.srgb(142u8, 142u8, 148u8, 1.0)
+
+pub const SYN_KEYWORD: ui.Color = ui.Color.srgb(255u8, 108u8, 122u8, 1.0)
+pub const SYN_TYPE: ui.Color = ui.Color.srgb(240u8, 186u8, 128u8, 1.0)
+pub const SYN_NUM: ui.Color = ui.Color.srgb(204u8, 164u8, 255u8, 1.0)
+pub const SYN_FUNC: ui.Color = ui.Color.srgb(134u8, 200u8, 245u8, 1.0)
+pub const SYN_STR: ui.Color = ui.Color.srgb(155u8, 210u8, 170u8, 1.0)
+pub const SYN_PLAIN: ui.Color = ui.Color.srgb(235u8, 235u8, 238u8, 1.0)
+pub const SYN_PUNCT: ui.Color = ui.Color.srgb(196u8, 196u8, 202u8, 1.0)
+pub const PASS_GREEN: ui.Color = ui.Color.srgb(126u8, 230u8, 154u8, 1.0)
+
+// ── Staged Media Assets (synced into target/bloodnote_assets/ by render-promo.sh) ────────────
+
+pub const LOGO_SLOT: u32 = 1u32
+pub const LOGO_PATH: str = "target/bloodnote_assets/bloodnote_logo.png"
+pub const CLIP1_PATH: str = "target/bloodnote_assets/muse.mp4"
+pub const CLIP2_PATH: str = "target/bloodnote_assets/muse2.mp4"
+pub const CLIP3_PATH: str = "target/bloodnote_assets/muse3.mp4"
+
+// ── Typography slots (registered at build time) ──────────────────────────────────────────────
+
+pub const FONT_SERIF: u8 = 16u8
+pub const FONT_JP: u8 = 17u8
+pub const FONT_MONO: u8 = 18u8
+pub const FONT_STAMP: u8 = 19u8
+
+pub const SERIF_PATH: str = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
+pub const JP_PATH: str = "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf"
+pub const MONO_PATH: str = "assets/fonts/ibm-plex-mono-400.ttf"
+pub const STAMP_PATH: str = "assets/fonts/anton.ttf"
+
+pub fn register_fonts() -> Vec<bloodshot.FontSpec> needs { bloodshot.TextHost } {
+    let _ = bloodshot.register_font_file(SERIF_PATH, FONT_SERIF)
+    let _ = bloodshot.register_font_file(JP_PATH, FONT_JP)
+    let _ = bloodshot.register_font_file(MONO_PATH, FONT_MONO)
+    let _ = bloodshot.register_font_file(STAMP_PATH, FONT_STAMP)
+    [
+        bloodshot.FontSpec { slot: FONT_SERIF, spec: SERIF_PATH, weight: 3u8 }
+        bloodshot.FontSpec { slot: FONT_JP, spec: JP_PATH, weight: 2u8 }
+        bloodshot.FontSpec { slot: FONT_MONO, spec: MONO_PATH, weight: 0u8 }
+        bloodshot.FontSpec { slot: FONT_STAMP, spec: STAMP_PATH, weight: 3u8 }
+    ]
+}
+
+// ── Master 120 BPM Clock & Act Cut Boundaries (36.0 s = 72 beats = 2160 frames @ 60 fps) ─────
+
+pub fn master_clock() -> bloodshot.BeatGrid { bloodshot.BeatGrid.new(120.0) }
+
+pub const DURATION_NS: u64 = 36_000_000_000u64
+
+// Editorial hard cuts (all declared in Scene.cuts)
+pub const CUT_ACT1_ANIME: u64 = 2_500_000_000u64    // Anime Clip 1: horror realization (2.3s)
+pub const CUT_ACT1_SLAM: u64 = 4_800_000_000u64     // BLOOD IS 0.0.25. (2.4s)
+pub const CUT_ACT2_BOOK: u64 = 7_200_000_000u64     // 3D Grimoire drop (2.5s)
+pub const CUT_ACT2_RULES: u64 = 9_700_000_000u64    // Death Note HOW TO USE IT (3.0s)
+pub const CUT_ACT3_ANIME: u64 = 12_700_000_000u64   // Anime Clip 2: 3 AM maniac typing (3.0s)
+pub const CUT_ACT3_UI: u64 = 15_700_000_000u64      // Live Bloodnote UI typing & click (4.0s)
+pub const CUT_ACT3_STRIKE: u64 = 19_700_000_000u64  // Anime Clip 3: Enter key shockwave (2.0s)
+pub const CUT_ACT3_RESULT: u64 = 21_700_000_000u64  // Bloodnote UI Output 5 (2.0s)
+pub const CUT_ACT4_TEST: u64 = 23_700_000_000u64    // Inline test pass (2.2s)
+pub const CUT_ACT4_INSPECT: u64 = 25_900_000_000u64 // LSP Inspect + 12 Lessons + Table (2.2s)
+pub const CUT_ACT4_META: u64 = 28_100_000_000u64    // Meta Bloodshot flex (2.4s)
+pub const CUT_ACT5_LOCKUP: u64 = 30_500_000_000u64  // Official Bloodnote Logo + Title CTA (5.5s)
+
+// Key sync moments inside acts
+pub const BOOK_LAND_NS: u64 = 7_850_000_000u64
+pub const RULE1_NS: u64 = 10_100_000_000u64
+pub const RULE2_NS: u64 = 10_850_000_000u64
+pub const RULE3_NS: u64 = 11_600_000_000u64
+pub const UI_TYPE_START_NS: u64 = 16_000_000_000u64
+pub const UI_CLICK_NS: u64 = 19_200_000_000u64
+pub const KEY_STRIKE_NS: u64 = 20_400_000_000u64    // Exact Enter key hit in muse3 (source t=1.65s)
+pub const UI_OUTPUT_NS: u64 = 21_700_000_000u64
+pub const TEST_PASS_NS: u64 = 24_450_000_000u64
+pub const META_PUNCH_NS: u64 = 29_200_000_000u64
+pub const TITLE_HIT_NS: u64 = 31_150_000_000u64
+pub const TAGLINE_NS: u64 = 32_550_000_000u64
+pub const HOLD_START_NS: u64 = 34_600_000_000u64
+
+pub fn scene_cuts() -> Vec<u64> {
+    [
+        CUT_ACT1_ANIME
+        CUT_ACT1_SLAM
+        CUT_ACT2_BOOK
+        CUT_ACT2_RULES
+        CUT_ACT3_ANIME
+        CUT_ACT3_UI
+        CUT_ACT3_STRIKE
+        CUT_ACT3_RESULT
+        CUT_ACT4_TEST
+        CUT_ACT4_INSPECT
+        CUT_ACT4_META
+        CUT_ACT5_LOCKUP
+    ]
+}
+
+pub fn scene_holds() -> Vec<bloodshot.Span> {
+    [bloodshot.Span { start_ns: HOLD_START_NS, end_ns: DURATION_NS }]
+}
+
+// ── Live Iteration Controls (--params / --set) ───────────────────────────────────────────────
+
+@derive(Copy)
+pub struct Settings {
+    pub spp: u32
+    pub grain: f32
+    pub wine_boost: f32
+    pub key_x: f32
+    pub rim_gain: f32
+    pub book_3d: bool
+}
+
+pub fn default_settings() -> Settings {
+    Settings {
+        spp: 12u32
+        grain: 0.72
+        wine_boost: 1.35
+        key_x: -2.6
+        rim_gain: 0.72
+        book_3d: true
+    }
+}
+
+pub fn bind_settings(mut params: bloodshot.FilmParams) -> Settings fails { bloodshot.Error } {
+    let spp_f = params.float(bloodshot.FloatParam {
+        name: "spp", domain: .Look, initial: 12.0, min: 4.0, max: 128.0
+        help: "Path-tracing samples per pixel for the Act 2 3D grimoire"
+    })?
+    let grain = params.float(bloodshot.FloatParam {
+        name: "grain", domain: .Look, initial: 0.72, min: 0.0, max: 1.0
+        help: "Film grain amount on dark crimson gradients"
+    })?
+    let wine = params.float(bloodshot.FloatParam {
+        name: "wine_boost", domain: .Look, initial: 1.35, min: 0.4, max: 2.5
+        help: "InkWater crimson plume visibility"
+    })?
+    let key_x = params.float(bloodshot.FloatParam {
+        name: "key_x", domain: .Look, initial: -2.6, min: -5.0, max: 5.0
+        help: "3D key light horizontal offset in scene units"
+    })?
+    let rim = params.float(bloodshot.FloatParam {
+        name: "rim_gain", domain: .Look, initial: 0.72, min: 0.2, max: 2.5
+        help: "3D crimson rim light intensity multiplier"
+    })?
+    let use_3d = params.float(bloodshot.FloatParam {
+        name: "book_3d", domain: .Look, initial: 1.0, min: 0.0, max: 1.0
+        help: "Set 1 for 3D path-traced grimoire in Act 2, 0 for fast 2.5D slate"
+    })?
+    Settings {
+        spp: spp_f.to_u32()
+        grain: grain.to_f32()
+        wine_boost: wine.to_f32()
+        key_x: key_x.to_f32()
+        rim_gain: rim.to_f32()
+        book_3d: use_3d >= 0.5
+    }
+}
+
+// ── Shared helpers ───────────────────────────────────────────────────────────────────────────
+
+pub fn ns_s(ns: u64) -> f32 { bloodshot.secs(ns) }
+
+pub fn with_a(c: ui.Color, a: f32) -> ui.Color {
+    ui.Color { r: c.r, g: c.g, b: c.b, a: ui.clamp01(c.a * a) }
+}
+
+pub fn expo_out(u: f32) -> f32 {
+    let x = ui.clamp01(u)
+    if x >= 1.0 { 1.0 } else { 1.0 - std.f32.pow(2.0, -10.0 * x) }
+}
+
+pub fn stamp_ink_backdrop(
+    mut stage: bloodshot.Stage,
+    now_s: f32,
+    drop_x: f32,
+    drop_y: f32,
+    wine_boost: f32,
+    pulse_s: f32,
+    pulse_strength: f32,
+) {
+    let p0 = bloodshot.gpu.InkPulse.fired(drop_x, drop_y, pulse_s, now_s, pulse_strength)
+    let field = bloodshot.gpu.InkWater {
+        emerge: 1.0
+        drop_x
+        drop_y
+        wine_boost
+        pulse_boost: 1.25
+        stir: 0.18
+        ground: BG_VOID
+        pulses: [
+            p0
+            bloodshot.gpu.InkPulse.none()
+            bloodshot.gpu.InkPulse.none()
+            bloodshot.gpu.InkPulse.none()
+            bloodshot.gpu.InkPulse.none()
+            bloodshot.gpu.InkPulse.none()
+        ]
+    }
+    stage.ink_water(stage.canvas, field, now_s)
+}

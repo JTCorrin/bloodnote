@@ -16,7 +16,7 @@ test "typing works during a run, and its result is marked stale when the code ch
         let count = s.book.cells.len()
         update(mut s, .Delete(0), mut jobs)
         assert s.book.cells.len() == count && s.status == "Cell 3 is still busy. Press Stop first."
-        assert s.journal.lines[s.journal.lines.len() - 1].contains("Delete a cell")
+        assert s.journal.lines[s.journal.lines.len() - 1].contains("Delete a cell blocked. Cell 3 is still busy")
         // Panels are what someone reaches for when the app seems stuck.
         update(mut s, .Show(.Logs), mut jobs)
         assert s.panel == .Some(.Logs)
@@ -29,10 +29,62 @@ test "typing works during a run, and its result is marked stale when the code ch
         update(mut s, .Run(2), mut jobs)
         assert s.confirm == .Some(2)
         update(mut s, .New, mut jobs)
-        assert s.tabs.is_empty() && s.status.starts_with("Answer the question")
+        assert s.tabs.is_empty() && s.status.contains("Trust and run")
         update(mut s, .Title("Still editable"), mut jobs)
         assert s.book.title == "Still editable" && s.confirm == .Some(2)
         for line in s.journal.lines { assert !line.contains("later") && !line.contains("editable") }
+    }
+}
+
+test "a closed assistant draft survives a repeated run, cancellation and trust approval" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("bloodnote-trust")?
+        defer dir.close_quiet()
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let children = Vec.new_linear<std.sys.IoChild>()
+        defer children.drain_with { move child => std.sys.IoChild.abort(move child) }
+        let s = fresh(dir.path(), dir.path())
+        s.trusted = false
+        open_chat(mut s, 0)
+        s.chat.threads[0].draft = "Unfinished prompt"
+        chat_action(mut s, .Hide(0), mut children)
+        assert !s.chat.drawer && s.reply.is_none()
+        update(mut s, .Run(1), mut jobs)
+        assert s.status.contains("Trust and run") && s.journal.lines[0].contains("cell [2]")
+        update(mut s, .Run(1), mut jobs)
+        assert s.confirm == .Some(1) && jobs.is_empty() && !s.trusted
+        assert s.journal.lines[1].contains("Run cell at position 2 blocked") && s.journal.lines[1].contains("Trust and run")
+        let scene = ui.Scene.new<Msg>(720.0, 600.0)
+        scene.prefer(.Instant)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let choices = ui.key("app").child("window").child("work").child("trust").child("choices")
+        for key in ["yes", "no"] {
+            assert scene.rect_of(choices.child(key)) is .Some(r) && r.w > 0.0 && r.x + r.w <= 720.0 && r.bottom() <= 600.0
+        }
+        scene.input_with(mut s, .Key { key: .Escape, mods: ui.Mods {} }, draw, enqueue)
+        let escape = std.mem.replace(mut s.messages, [])
+        for msg in move escape { update(mut s, move msg, mut jobs) }
+        assert s.confirm.is_none() && !s.trusted && jobs.is_empty() && s.status == "Run cancelled"
+        update(mut s, .All, mut jobs)
+        assert s.status.contains("all cells") && s.all && jobs.is_empty()
+        update(mut s, .Dismiss, mut jobs)
+        update(mut s, .Inspect(1), mut jobs)
+        assert s.status.contains("Inspect once") && !s.all && jobs.is_empty()
+        update(mut s, .Dismiss, mut jobs)
+        assert !s.inspecting && !s.trusted && s.confirm.is_none()
+        update(mut s, .Run(2), mut jobs)
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        click(mut scene, mut s, choices.child("yes"))
+        let messages = std.mem.replace(mut s.messages, [])
+        for msg in move messages { update(mut s, move msg, mut jobs) }
+        assert s.trusted && s.confirm.is_none() && s.active == .Some(2)
+        while s.active.is_some() { update(mut s, .Tick, mut jobs) }
+        assert s.book.cells[2].output is .Some(out) && out.ok && out.text.trim() == "42"
+        assert s.chat.threads[0].draft == "Unfinished prompt"
+        for line in s.journal.lines { assert !line.contains("Unfinished") }
     }
 }
 
