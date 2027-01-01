@@ -10,7 +10,7 @@ The UI and compiler run on the same machine. The notebook and execution packages
 | 2 · Runner | Shared definitions, scoped locals, cancellation, diagnostics, Run all | Map all compiler diagnostics and add clickable locations |
 | 3 · Editor | Multiline editing, source and result copying, undo, syntax highlighting, Markdown preview, keyboard navigation | Refine long-document scrolling, input method composition and inline Markdown styling |
 | 4 · Learning | Thirteen working notebooks, hints, undoable exercise reset, offline reference and architecture walkthrough | Try the exercises on macOS and Wayland |
-| 5 · Developer tools | On-demand Blood LSP inspection and definition jumps, notebook search, tabs, table and Markdown previews, Markdown export, inferred types, settings and a log of slow steps | Try large notebooks and multi-tab workflows on target desktops |
+| 5 · Developer tools | On-demand Blood LSP inspection and definition jumps, notebook search, tabs, table and Markdown previews, Markdown export, suggestions while typing, inferred types, settings and a log of slow steps | Try large notebooks and multi-tab workflows on target desktops |
 | 6 · Distribution | Workspace folders, drag and drop, file renaming, action icons, Bloodnote packages, archive checks and optional signing | Verify Developer ID signing with credentials and test on target hardware |
 | 7 · UI playground | Counter lesson, previews that respond on the page and in a resizable drawer | Check keyboard focus and scaling on physical Apple Silicon and Wayland desktops |
 | 8 · Media output | SVG drawings, PNG, JPEG, GIF and WebP pictures, and WAV playback | Listen to a sound on macOS and on PipeWire |

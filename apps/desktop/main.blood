@@ -22,7 +22,7 @@ priv enum Msg {
     Input { id: u64, ev: ui.InputEvent, advance: f32, width: u64 },
     Focus { target: ui.Id }, Select { index: u64 },
     Learn { index: u64 }, ToggleLessons, ToggleHint, Reset { index: u64 },
-    Reference, Search { query: str }, CopyExample { index: u64 }
+    Reference, Search { query: str }, CopyExample { index: u64 }, Pick { index: u64 }
 }
 
 priv struct State {
@@ -85,6 +85,7 @@ priv struct State {
     panel: Option<Panel> = .None
     journal: Journal = Journal {}
     types: Types = Types {}
+    suggest: Option<Suggest> = .None
     /// This app's own program, which draws SVG results. Tests draw in place.
     painter: str = ""
     sketching: bool = false
@@ -274,7 +275,7 @@ priv fn conclude(mut s: State, mut jobs: Vec<compiler.Job>, i: u64, status: str)
 priv fn calm(msg: Msg) -> bool {
     msg is .Input { .. } | .Title(_) | .Select(_) | .Save | .Raw(_) | .RenderMarkdown(_) | .HideFind | .FindText(_)
         | .StepMatch(_) | .ToggleHint | .Reference | .Search(_) | .CopyExample(_) | .HideInspection | .ToggleSpace(_)
-        | .ResizePreview { .. } | .Show(_) | .SetHints(_) | .SetAllowAllRuns(_) | .CopyLogs | .KeepFile | .ClosePanel | .Draft(_)
+        | .ResizePreview { .. } | .Show(_) | .SetHints(_) | .SetAllowAllRuns(_) | .CopyLogs | .KeepFile | .ClosePanel | .Draft(_) | .Pick(_)
 }
 
 priv fn permission_action(s: State) -> str {
@@ -326,6 +327,8 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         if s.sketching { finish_sketch(mut s, mut jobs, i, move out) } else { finish(mut s, mut jobs, i, move out) }
         return
     }
+    // Anything but typing and choosing closes an open list.
+    if !(msg is .Input { .. } | .Pick(_)) { s.suggest = .None }
     if s.deps.open && !(msg is .Packages(_)) {
         if msg is .KeepFile | .Cancel { package_action(mut s, .Close, mut jobs) }
         return
@@ -534,6 +537,7 @@ priv fn update(mut s: State, move msg: Msg, mut jobs: Vec<compiler.Job>)
         .Up(i) => { if i > 0 { s.book.swap(i, i - 1); s.selected = i - 1 } }
         .Down(i) => { if i + 1 < s.book.cells.len() { s.book.swap(i, i + 1); s.selected = i + 1 } }
         .Focus(_) => return
+        .Pick(n) => { if !pick_suggestion(mut s, n) { return } }
         .Input { id, ev, advance, width } => {
             if !handle_input(mut s, id, ev, advance, width) { return }
         }
@@ -742,6 +746,8 @@ priv fn receive(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         cmds.focus(target)
         return
     }
+    // The press on the list may have moved the focus. Typing goes on in the cell.
+    if msg is .Pick(_) && s.suggest is .Some(g) && index_of_cell(s, g.cell) is .Some(i) { cmds.focus(source_key(s, i)) }
     if msg is .Chat(.Draft { id, value }) {
         if thread_index(s.chat, id) is .Some(k) { s.chat.threads[k].draft = value.clone() }
         return

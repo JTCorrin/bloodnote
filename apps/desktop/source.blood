@@ -7,6 +7,7 @@ priv fn source_view(s: State, i: u64, parent: ui.Id, near: bool, mut v: ui.View<
     let advance = std.num.max(6.0, v.measure_text("0000000000", ui.Font.sized(15.0, ui.FACE_MONO)) / 10.0)
     let width = (std.num.max(96.0, work_width(s, v.width()) - 336.0) / advance).to_u64()
     let dragging = buffer_index(s.buffers, id) is .Some(k) && s.buffers[k].dragging
+    let open = s.focused == id && suggesting(s)
     let multiple = buffer_index(s.buffers, id) is .Some(k) && !s.buffers[k].extra.is_empty()
     v.col("source", ui.Box {}) { mut v =>
         v.spacer(mark_key(cell_mark(s, i, v.width())), .Fixed(0.0), .Fixed(0.0))
@@ -17,7 +18,7 @@ priv fn source_view(s: State, i: u64, parent: ui.Id, near: bool, mut v: ui.View<
             draw_source(s, item, advance, width, mut v)
         }
     }
-    v.on_input { move ev => route_input(id, move ev, advance, width, dragging, multiple) }
+    v.on_input { move ev => route_input(id, move ev, advance, width, dragging, multiple || open) }
     if item.kind != .Markdown {
         v.on_key(.Char('i'), ui.Mods { cmd: true }, .Inspect(i))
         v.on_key(.Enter, ui.Mods { shift: true }, .Run(i))

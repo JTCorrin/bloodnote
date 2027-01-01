@@ -395,6 +395,14 @@ code changed meanwhile. Adding, moving and deleting cells waits until the run en
 60 seconds, or 180 while a UI cell is building. Drawing an SVG stops after 20. Output stops at 256 KiB,
 or 2 MiB for pictures and sound.
 
+### Suggestions
+
+A list opens as you type. It has the names in this cell and the ones above, Blood's keywords, and the
+standard library and UI toolkit with their signatures. Type `std.` to look around, or part of a function's
+name, such as `parse_u`, to find where it lives. **Tab** or **Enter** accepts, **↑** and **↓** move, and
+**Escape** closes the list. Tab still indents when no list is open. Fields and methods of a value, as in
+`name.`, are not suggested yet.
+
 ### Inferred types
 
 Names without a written type show the one Blood worked out, in grey: `let total: u64 = double(21)`. It is
@@ -416,6 +424,7 @@ macOS and `~/.local/state/bloodnote/bloodnote.log` on Linux.
 | Run the focused cell | ⌘ Enter or Shift Enter | Ctrl Enter or Shift Enter |
 | Run all | ⌘ Shift Enter | Ctrl Shift Enter |
 | Cancel a run | Escape | Escape |
+| Accept a suggestion | Tab or Enter | Tab or Enter |
 | Move between cells | ⌘ ↑ / ↓ | Ctrl ↑ / ↓ |
 | Find in this notebook | ⌘ F | Ctrl F |
 | Inspect the symbol at the caret | ⌘ I | Ctrl I |

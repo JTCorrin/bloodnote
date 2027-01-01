@@ -1,0 +1,241 @@
+namespace completion
+
+/// The code as bytes, with strings and comments blanked out. Offsets stay the same.
+priv fn plain(source: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let lexer = syntax.start("blood")
+    let spans: Vec<syntax.Span> = []
+    let first = true
+    for line in source.split("\n") {
+        if !first { out.push('\n') }
+        first = false
+        syntax.lex_line(mut lexer, line, mut spans)
+        for span in spans {
+            let hidden = span.tone is .StringLit | .Comment
+            for i in span.start..span.end { out.push(if hidden { ' ' } else { line.byte(i) }) }
+        }
+    }
+    move out
+}
+
+/// What a walk through a cell has found so far. It reads tokens, not syntax trees, so it also
+/// works while the code is half typed. Being wrong only costs a suggestion.
+priv struct Walk {
+    /// Functions, types and constants at the top level, which other cells can use.
+    shared: Vec<Item> = []
+    /// Names in scope, newest last, with the number of names each open block started with.
+    locals: Vec<Item> = []
+    blocks: Vec<u64> = []
+    /// Parameters and loop names, waiting for the block they belong to.
+    waiting: Vec<Item> = []
+    /// `let` names. They count from the next line on, not in their own value.
+    fresh: Vec<Item> = []
+    fresh_depth: u64 = 0
+}
+
+priv fn word_end(code: Vec<u8>, at: u64, end: u64) -> u64 {
+    let stop = at
+    while stop < end && (letter(code[stop]) || digit(code[stop])) { stop += 1 }
+    stop
+}
+
+priv fn skip_space(code: Vec<u8>, at: u64, end: u64) -> u64 {
+    let next = at
+    while next < end && (code[next] == ' ' || code[next] == '\n') { next += 1 }
+    next
+}
+
+/// Read a type or signature up to where it stops at the outer level.
+priv fn clause(source: str, code: Vec<u8>, at: u64, end: u64) -> (str, u64) {
+    let depth: u64 = 0
+    let stop = at
+    while stop < end {
+        let b = code[stop]
+        if b == '(' || b == '[' || b == '<' { depth += 1 }
+        else if b == ')' || b == ']' || (b == '>' && code[stop - 1] != '-') {
+            if depth == 0 { break }
+            depth -= 1
+        } else if depth == 0 && (b == ',' || b == '=' || b == '{' || b == '\n' || b == '|') { break }
+        stop += 1
+    }
+    (source[at..stop].trim().clone(), stop)
+}
+
+/// The names a pattern binds: `(i, mut x)`, `.Some(k)` or `Point { x, y }`.
+priv fn bind(mut out: Vec<Item>, source: str, code: Vec<u8>, from: u64, end: u64) {
+    let at = from
+    while at < end {
+        if !letter(code[at]) { at += 1; continue }
+        let stop = word_end(code, at, end)
+        let word = source[at..stop]
+        if word == "if" { return }
+        let b = code[at]
+        let name = !(b >= 'A' && b <= 'Z') && word != "_" && word != "mut" && word != "move" && word != "in"
+            && (at == 0 || code[at - 1] != '.') && (stop == end || code[stop] != '.')
+        at = stop
+        let next = skip_space(code, stop, end)
+        let detail = ""
+        if next < end && code[next] == ':' {
+            let (kind, after) = clause(source, code, next + 1, end)
+            detail = kind
+            at = after
+        }
+        if name { out.push(Item { label: word.clone(), insert: word.clone(), kind: .Variable, detail }) }
+    }
+}
+
+/// The position after the bracket that closes the one at `at`.
+priv fn closing(code: Vec<u8>, at: u64, end: u64) -> u64 {
+    let depth: u64 = 0
+    let next = at
+    while next < end {
+        let b = code[next]
+        if b == '(' || b == '[' { depth += 1 }
+        if b == ')' || b == ']' { depth -= 1; if depth == 0 { return next + 1 } }
+        next += 1
+    }
+    end
+}
+
+priv fn commit(mut w: Walk) {
+    if w.blocks.len() > w.fresh_depth { return }
+    if w.blocks.len() == w.fresh_depth { for item in w.fresh { w.locals.push(item.clone()) } }
+    w.fresh.clear()
+}
+
+/// Read a cell up to `end`.
+priv fn walk(source: str, code: Vec<u8>, end: u64) -> Walk {
+    let w = Walk {}
+    let at: u64 = 0
+    // Where the current match arm or closure head could have started.
+    let arm: u64 = 0
+    let round: u64 = 0
+    let contract = false
+    let last: u8 = '\n'
+    while at < end {
+        let b = code[at]
+        if letter(b) {
+            let stop = word_end(code, at, end)
+            let word = source[at..stop]
+            let from = skip_space(code, stop, end)
+            if last == '.' { at = stop; last = 'a'; continue }
+            if word == "fn" || word == "struct" || word == "enum" || word == "const" || word == "trait" || word == "service" {
+                let name_end = word_end(code, from, end)
+                let next = name_end
+                let detail = word.clone()
+                if word == "fn" {
+                    // Type parameters come between the name and the parameters.
+                    while next < end && code[next] != '(' && code[next] != '{' && code[next] != '\n' { next += 1 }
+                    let open = next
+                    if open < end && code[open] == '(' {
+                        next = closing(code, open, end)
+                        w.waiting.clear()
+                        if next > open + 1 { bind(mut w.waiting, source, code, open + 1, next - 1) }
+                    }
+                    detail = "${source[name_end..next]}${clause(source, code, next, end).0.replace("->", " ->")}"
+                } else if word == "const" && name_end < end && code[name_end] == ':' {
+                    detail = clause(source, code, name_end + 1, end).0
+                }
+                if name_end > from && w.blocks.is_empty() {
+                    let name = source[from..name_end].clone()
+                    let kind = if word == "fn" { Kind.Function } else if word == "const" { Kind.Constant } else { Kind.Type }
+                    w.shared.push(Item { label: name.clone(), insert: name, kind, detail })
+                }
+                contract = false
+                at = std.num.max(next, stop)
+                last = 'a'
+                continue
+            }
+            if word == "let" {
+                let stop_at = from
+                let depth: u64 = 0
+                while stop_at < end && code[stop_at] != '=' && (depth > 0 || code[stop_at] != '\n') {
+                    if code[stop_at] == '(' { depth += 1 }
+                    if code[stop_at] == ')' && depth > 0 { depth -= 1 }
+                    stop_at += 1
+                }
+                w.fresh.clear()
+                w.fresh_depth = w.blocks.len()
+                bind(mut w.fresh, source, code, from, stop_at)
+                at = stop_at
+                last = 'a'
+                continue
+            }
+            if word == "for" {
+                let stop_at = from
+                while stop_at < end && code[stop_at] != '\n' && code[stop_at] != '{'
+                    && !(code[stop_at] == ' ' && std.text.matches_at(source, stop_at, " in ")) { stop_at += 1 }
+                w.waiting.clear()
+                bind(mut w.waiting, source, code, from, stop_at)
+                at = stop_at
+                last = 'a'
+                continue
+            }
+            if word == "is" {
+                let open = from
+                while open < end && (letter(code[open]) || digit(code[open]) || code[open] == '.') { open += 1 }
+                if open < end && code[open] == '(' {
+                    let next = closing(code, open, end)
+                    bind(mut w.locals, source, code, open + 1, next)
+                    at = next
+                    last = ')'
+                    continue
+                }
+            }
+            if word == "needs" || word == "fails" { contract = true }
+            at = stop
+            last = 'a'
+            continue
+        }
+        if b == '=' && at + 1 < end && code[at + 1] == '>' {
+            bind(mut w.locals, source, code, arm, at)
+            at += 2
+            arm = at
+            last = '>'
+            continue
+        }
+        if b == '|' && (last == '(' || last == ',' || last == '=' || last == '{') {
+            let stop = at + 1
+            while stop < end && code[stop] != '|' && code[stop] != '\n' { stop += 1 }
+            bind(mut w.locals, source, code, at + 1, stop)
+            at = std.num.min(stop + 1, end)
+            last = '|'
+            continue
+        }
+        if b == '{' {
+            w.blocks.push(w.locals.len())
+            if !contract { for item in w.waiting { w.locals.push(item.clone()) }; w.waiting.clear() }
+            contract = false
+            arm = at + 1
+        } else if b == '}' {
+            let kept = w.blocks.pop() ?? 0
+            w.locals.truncate(kept)
+            if w.fresh_depth > w.blocks.len() { w.fresh.clear() }
+            arm = at + 1
+        } else if b == '(' || b == '[' { round += 1 }
+        else if (b == ')' || b == ']') && round > 0 { round -= 1 }
+        else if b == '\n' || b == ';' { commit(mut w); if round == 0 { arm = at + 1 } }
+        else if b == ',' && round == 0 { arm = at + 1 }
+        if b != ' ' { last = b }
+        at += 1
+    }
+    move w
+}
+
+/// Everything in scope at the caret, nearest last.
+priv fn visible(n: notebook.Notebook, at: u64, caret: u64) -> Vec<Item> {
+    let names: Vec<Item> = []
+    for i in 0..at + 1 {
+        if n.cells[i].kind == .Markdown { continue }
+        let source = n.cells[i].source
+        let code = plain(source)
+        let whole = walk(source, code, code.len())
+        for item in whole.shared { names.push(item.clone()) }
+        if i == at {
+            let near = walk(source, code, caret)
+            // The word being typed isn't in scope yet.
+            for item in near.locals { names.push(item.clone()) }
+        }
+    }
+    move names
+}

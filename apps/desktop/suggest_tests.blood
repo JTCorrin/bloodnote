@@ -1,0 +1,124 @@
+namespace desktop
+
+/// Send one event to the cell and carry out what it asks for, as the run loop does.
+priv fn press(mut scene: ui.Scene<Msg>, mut s: State, event: ui.Input, mut jobs: Vec<compiler.Job>)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env, ui.WindowHost } {
+    scene.input_with(mut s, event, draw, enqueue)
+    let messages = std.mem.replace(mut s.messages, [])
+    for msg in move messages { update(mut s, move msg, mut jobs) }
+    show(mut scene, mut s)
+}
+
+priv fn show(mut scene: ui.Scene<Msg>, mut s: State) needs { ui.WindowHost } {
+    let shell = ui.Window.headless(.Dark)
+    // The first frame draws the caret and the second one the list beside it.
+    for _ in 0..2 {
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let _ = place_suggestions(mut s, scene)
+    }
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+}
+
+priv fn list_key() -> ui.Id { ui.key("app").child("suggestions").child("line").child("panel") }
+
+test "typing opens a list that keys choose from, and undo takes a choice back in one step" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let s = State { book: notebook.starter(), folder: ".", file: "demo.bnotes", scratch: "." }
+        s.book.append(.Code, "let doubled = 1\n")
+        let i = s.book.cells.len() - 1
+        let id = s.book.cells[i].id
+        let k = select_cell(mut s, i)
+        s.buffers[k].place(s.book.cells[i].source.len(), false)
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        show(mut scene, mut s)
+        press(mut scene, mut s, .Focus(source_key(s, i)), mut jobs)
+        assert s.focused == id
+        press(mut scene, mut s, .Commit { text: "d" }, mut jobs)
+        assert !suggesting(s)
+        press(mut scene, mut s, .Commit { text: "o" }, mut jobs)
+        assert s.book.cells[i].source == "let doubled = 1\ndo"
+        assert suggesting(s)
+        assert s.suggest is .Some(p) && p.spot.is_some()
+        assert scene.rect_of(list_key()).is_some()
+        assert s.suggest is .Some(g) && g.list.items[0].label == "doubled" && g.list.items[1].label == "double"
+        // The list stays inside the window and next to the word.
+        let area = scene.rect_of(list_key()) ?? ui.Rect.zero()
+        assert area.y > 0.0 && area.bottom() <= 780.0 && area.x + area.w <= 1080.0
+        press(mut scene, mut s, .Key { key: .Down }, mut jobs)
+        press(mut scene, mut s, .Key { key: .Tab }, mut jobs)
+        assert s.book.cells[i].source == "let doubled = 1\ndouble" && !suggesting(s) && scene.rect_of(list_key()).is_none()
+        // Without a list, the keys do what they always did.
+        press(mut scene, mut s, .Key { key: .Tab }, mut jobs)
+        assert s.book.cells[i].source == "let doubled = 1\ndouble    "
+        press(mut scene, mut s, .Key { key: .Char('z'), mods: ui.Mods { cmd: true } }, mut jobs)
+        press(mut scene, mut s, .Key { key: .Char('z'), mods: ui.Mods { cmd: true } }, mut jobs)
+        assert s.book.cells[i].source == "let doubled = 1\ndo"
+        assert s.focused == id
+    }
+}
+
+test "escape closes the list, a finished word keeps Enter, and a click picks" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let s = State { book: notebook.Notebook { title: "Test" }, folder: ".", file: "demo.bnotes", scratch: "." }
+        s.book.append(.Code, "")
+        s.finding = true
+        let _ = select_cell(mut s, 0)
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        show(mut scene, mut s)
+        press(mut scene, mut s, .Focus(source_key(s, 0)), mut jobs)
+        for c in ["s", "t"] { press(mut scene, mut s, .Commit { text: c.clone() }, mut jobs) }
+        assert suggesting(s)
+        press(mut scene, mut s, .Key { key: .Escape }, mut jobs)
+        // The first Escape is for the list only.
+        assert !suggesting(s)
+        assert s.finding
+        assert s.book.cells[0].source == "st"
+        press(mut scene, mut s, .Commit { text: "d" }, mut jobs)
+        assert suggesting(s) == false || (s.suggest is .Some(g) && g.chosen.is_none())
+        press(mut scene, mut s, .Key { key: .Enter }, mut jobs)
+        assert s.book.cells[0].source == "std\n"
+        for c in ["s", "t", "d", ".", "t", "e", "x"] { press(mut scene, mut s, .Commit { text: c.clone() }, mut jobs) }
+        assert suggesting(s) && s.suggest is .Some(g) && g.list.items[0].label == "text"
+        let item = scene.rect_of(list_key().child("item-0")) ?? ui.Rect.zero()
+        press(mut scene, mut s, .Down { x: item.x + 80.0, y: item.y + 10.0 }, mut jobs)
+        press(mut scene, mut s, .Up { x: item.x + 80.0, y: item.y + 10.0 }, mut jobs)
+        assert s.book.cells[0].source == "std\nstd.text" && s.focused == s.book.cells[0].id
+        press(mut scene, mut s, .Commit { text: "." }, mut jobs)
+        assert suggesting(s)
+        // Moving away or pasting leaves no list behind.
+        press(mut scene, mut s, .Key { key: .Left }, mut jobs)
+        assert !suggesting(s)
+        press(mut scene, mut s, .Commit { text: "let a = 1\nlet ab = 2" }, mut jobs)
+        assert !suggesting(s)
+    }
+}
+
+test "a list near the bottom of the window opens upwards" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let jobs = Vec.new_linear<compiler.Job>()
+        defer jobs.drain_with { move job => std.sys.IoChild.abort(move job.child) }
+        let s = State { book: notebook.Notebook { title: "Test" }, folder: ".", file: "demo.bnotes", scratch: "." }
+        s.book.append(.Code, std.text.repeat("1\n", 20))
+        let k = select_cell(mut s, 0)
+        s.buffers[k].place(40, false)
+        let scene = ui.Scene.new<Msg>(1080.0, 780.0)
+        scene.prefer(.Instant)
+        show(mut scene, mut s)
+        press(mut scene, mut s, .Focus(source_key(s, 0)), mut jobs)
+        for c in ["s", "t", "d", "."] { press(mut scene, mut s, .Commit { text: c.clone() }, mut jobs) }
+        let row = scene.rect_of(source_key(s, 0).child(caret_key(44))) ?? ui.Rect.zero()
+        assert suggesting(s)
+        let area = scene.rect_of(list_key()) ?? ui.Rect.zero()
+        assert area.h > 100.0
+        assert area.bottom() <= row.y
+        assert area.y > 0.0
+    }
+}

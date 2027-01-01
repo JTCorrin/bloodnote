@@ -140,6 +140,19 @@ starts only from a click.
 [Deleting a notebook](../apps/desktop/delete_file.blood) removes the file first and its tab second, and drops
 unsaved edits so autosave can't bring it back. The menu and warning cover the window and block what is under them.
 
+### Suggestions
+
+Blood 0.0.25's language server has no completion, so [completion](../pkg/completion/completion.blood) finds
+names itself. It reads tokens with the syntax highlighter's lexer instead of parsing, so half-typed code still
+works. [A generated index](../pkg/completion/library.blood) lists the public names of `std` and `ui`. Run
+`scripts/library-index.py` after changing the Blood version.
+
+The package is meant to be replaced. `List` and `Item` have the shape of the protocol's completion list, and
+[`suggest`](../apps/desktop/suggest.blood) is the only function in the app that asks for one. A language server
+would be asked there, and its answer passed to `offer`. The drawing, keys and undo stay as they are. A list
+belongs to one caret position in one version of the text, so a late answer cannot land in the wrong place. A
+test in [lsp.blood](../pkg/compiler/lsp.blood) fails as soon as the pinned server announces completion.
+
 ### Inferred types
 
 Blood 0.0.25's language server does not answer requests for inferred types, but its checker names a type

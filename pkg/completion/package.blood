@@ -1,0 +1,1 @@
+Package { name: "completion", caps: [], deps: [Dep { name: "notebook" }, Dep { name: "syntax", source: .Blood }] }

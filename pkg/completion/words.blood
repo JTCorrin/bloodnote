@@ -1,0 +1,90 @@
+namespace completion
+
+priv const KEYWORDS: str = "as assert break catch const continue defer else enum fail fails false fn for if impl in is let loop match move mut needs priv provide pub return struct test trait true try while"
+priv const TYPES: str = "bool f32 f64 i8 i16 i32 i64 str u8 u16 u32 u64 Map Option Result Set Vec"
+
+priv fn builtins(mut list: List, word: str) {
+    for name in KEYWORDS.split(" ") {
+        if begins(name, 0, name.len(), word) { add(mut list, Item { label: name.clone(), insert: name.clone(), kind: .Keyword }) }
+    }
+    for name in TYPES.split(" ") {
+        if begins(name, 0, name.len(), word) { add(mut list, Item { label: name.clone(), insert: name.clone(), kind: .Type }) }
+    }
+    if begins("preview", 0, 7, word) {
+        add(mut list, Item { label: "preview", insert: "preview", kind: .Function, detail: "(model, draw, update)", doc: "Show a UI in the notebook" })
+    }
+    for root in ["std", "ui"] {
+        if begins(root, 0, root.len(), word) { add(mut list, Item { label: root.clone(), insert: root.clone(), kind: .Module }) }
+    }
+}
+
+/// The end of the line that starts at `at`.
+priv fn line_end(at: u64) -> u64 { std.text.find_from(LIBRARY, "\n", at) ?? LIBRARY.len() }
+
+priv fn field(line: str, index: u64) -> str {
+    let parts = line.split("\t")
+    if index < parts.len() { parts[index].clone() } else { "" }
+}
+
+priv fn entry(from: u64, end: u64, label: str, insert: str) -> Item {
+    let line = LIBRARY[from..end]
+    let kind = match field(line, 1) { "f" => Kind.Function, "c" => Kind.Constant, _ => Kind.Type }
+    Item { label: label.clone(), insert: insert.clone(), kind, detail: field(line, 2), doc: field(line, 3) }
+}
+
+/// What a dotted path contains. `Vec.` means `std.Vec.`, as it does in code.
+priv fn members(mut list: List, path: str, word: str) {
+    let head = path.byte(0)
+    let whole = if head >= 'A' && head <= 'Z' { "std.$path." } else { "$path." }
+    let at: u64 = 0
+    if !LIBRARY.starts_with(whole) { at = (std.text.find(LIBRARY, "\n$whole") ?? { return }) + 1 }
+    let last = ""
+    while at < LIBRARY.len() && std.text.matches_at(LIBRARY, at, whole) {
+        let end = line_end(at)
+        let from = at + whole.len()
+        let stop = from
+        while LIBRARY.byte(stop) != '.' && LIBRARY.byte(stop) != '\t' { stop += 1 }
+        if begins(LIBRARY, from, stop, word) && LIBRARY[from..stop] != last {
+            last = LIBRARY[from..stop].clone()
+            if LIBRARY.byte(stop) == '\t' { add(mut list, entry(at, end, last, last)) }
+            else { add(mut list, Item { label: last.clone(), insert: last.clone(), kind: .Module }) }
+        }
+        at = end + 1
+    }
+}
+
+priv fn everyday(at: u64) -> bool {
+    for path in ["std.num.", "std.text.", "std.json.", "std.sys.Stdio.", "std.sys.Fs."] {
+        if std.text.matches_at(LIBRARY, at, path) { return true }
+    }
+    false
+}
+
+/// Library functions whose own name starts with the word. Typing `parse_u` finds `std.num.parse_u64`.
+priv fn functions(mut list: List, word: str) {
+    library_functions(mut list, word, true)
+    library_functions(mut list, word, false)
+}
+
+priv fn library_functions(mut list: List, word: str, common: bool) {
+    let found: u64 = 0
+    let at: u64 = 0
+    while at < LIBRARY.len() && found < 8 {
+        let end = line_end(at)
+        let tab = std.text.find_from(LIBRARY, "\t", at) ?? { return }
+        let dot = tab
+        while LIBRARY.byte(dot - 1) != '.' { dot -= 1 }
+        // Methods need a value in front, so leave out names below a type.
+        let above = dot - 1
+        while above > at && LIBRARY.byte(above - 1) != '.' { above -= 1 }
+        let b = LIBRARY.byte(above)
+        let service = std.text.matches_at(LIBRARY, at, "std.sys.")
+        if LIBRARY.byte(tab + 1) == 'f' && (service || !(b >= 'A' && b <= 'Z')) && begins(LIBRARY, dot, tab, word)
+            && everyday(at) == common {
+            let name = LIBRARY[at..tab].clone()
+            add(mut list, entry(at, end, name, name))
+            found += 1
+        }
+        at = end + 1
+    }
+}

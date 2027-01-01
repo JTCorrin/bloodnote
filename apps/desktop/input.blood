@@ -120,19 +120,31 @@ priv fn handle_input(mut s: State, id: u64, ev: ui.InputEvent, advance: f32, wid
     if ev.kind is .Down { .. } | .Move {
         for row in editor.rows(s.book.cells[i].source, width) { rows.push(ghosts(s, s.book.cells[i], row, width)) }
     }
-    edit(mut s.buffers[k], rows, ev, advance, width, s.host)
+    let open = suggesting(s)
+    let (used, accepted) = suggest_key(mut s, k, ev)
+    if !used { edit(mut s.buffers[k], rows, ev, advance, width, s.host) }
     if ev.kind is .Key { key: .Char(ch), .. } && (ev.mods.cmd || ev.mods.ctrl) && (ch == 'd' || ch == 'l' || ch == 'L') {
         let target = source_key(s, i)
         aim(mut s, i, target, true)
     }
     if s.buffers[k].doc.rev() == rev { return false }
+    keep_source(mut s, i, k)
+    // Typing opens the list. Deleting only narrows one that is open.
+    if s.buffers[k].extra.is_empty() && !accepted && ((ev.kind is .Text(typed) && typed.len() < 32 && !typed.contains("\n")) || (open && ev.kind is .Key { key: .Backspace, .. })) {
+        suggest(mut s, i, k, advance, width)
+    } else { s.suggest = .None }
+    true
+}
+
+/// The notebook takes over what its editor holds.
+priv fn keep_source(mut s: State, i: u64, k: u64) {
+    let id = s.book.cells[i].id
     let before = s.book.cells[i].source.clone()
     let after = s.buffers[k].doc.to_str()
     shift_hints(mut s, id, before, after)
     s.book.edit(i, move after)
     // A run in progress used the text from before.
-    if s.active is .Some(k) && i <= k { s.touched = true }
-    true
+    if s.active is .Some(running) && i <= running { s.touched = true }
 }
 
 priv fn route_input(id: u64, move ev: ui.InputEvent, advance: f32, width: u64, dragging: bool, escape: bool) -> ui.Reply<Msg> {

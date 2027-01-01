@@ -1,0 +1,124 @@
+/// Suggestions for the word before the caret.
+///
+/// Blood's language server has no completion yet, so this package finds the names itself.
+/// The types here have the shape of the protocol's `CompletionList` and `CompletionItem`. When
+/// the server offers completion, its answer can fill a `List` and only `complete` goes away.
+namespace completion
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Keyword, Variable, Function, Type, Constant, Module }
+
+pub struct Item {
+    /// What the list shows.
+    pub label: str
+    /// What replaces the text between `List.from` and the caret.
+    pub insert: str
+    pub kind: Kind
+    /// A signature or a declared type.
+    pub detail: str = ""
+    pub doc: str = ""
+}
+
+pub struct List {
+    pub from: u64 = 0
+    pub items: Vec<Item> = []
+    /// Whether the first item is a likely match, so that Enter may accept it. A guess needs Tab.
+    pub sure: bool = false
+}
+
+pub const LIMIT: u64 = 200
+
+priv fn letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' }
+priv fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn small(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32 } else { b } }
+
+/// Whether `text` has `part` at `at`, taking capital and small letters as equal.
+priv fn begins(text: str, at: u64, end: u64, part: str) -> bool {
+    if part.len() > end - at { return false }
+    for i in 0..part.len() { if small(text.byte(at + i)) != small(part.byte(i)) { return false } }
+    true
+}
+
+priv fn add(mut list: List, move item: Item) {
+    if list.items.len() >= LIMIT { return }
+    for old in list.items { if old.insert == item.insert { return } }
+    list.items.push(move item)
+}
+
+/// Suggestions at `caret` in one cell. Names come from this cell and the ones above, then
+/// from Blood. Later cells stay out, because a run doesn't see them either.
+pub fn complete(n: notebook.Notebook, at: u64, caret: u64) -> List {
+    let source = n.cells[at].source
+    let list = List { from: caret }
+    if n.cells[at].kind == .Markdown || caret > source.len() || caret == 0 { return list }
+    if caret < source.len() && (letter(source.byte(caret)) || digit(source.byte(caret))) { return list }
+    let code = plain(source)
+    // The byte before the caret has to be code, not part of a string or a comment.
+    if code[caret - 1] != source.byte(caret - 1) { return list }
+    let start = caret
+    while start > 0 && (letter(code[start - 1]) || digit(code[start - 1])) { start -= 1 }
+    let word = source[start..caret].clone()
+    if !word.is_empty() && digit(word.byte(0)) { return list }
+    list.from = start
+    if start > 0 && code[start - 1] == '.' {
+        let path = owner(source, code, start - 1)
+        if !path.is_empty() { members(mut list, path, word) }
+        list.sure = !list.items.is_empty()
+        settle(mut list, word)
+        return list
+    }
+    if word.len() < 2 || naming(source, code, start) { return list }
+    let known = visible(n, at, caret)
+    let k = known.len()
+    while k > 0 {
+        k -= 1
+        if begins(known[k].label, 0, known[k].label.len(), word) { add(mut list, known[k].clone()) }
+    }
+    builtins(mut list, word)
+    list.sure = !list.items.is_empty()
+    settle(mut list, word)
+    if word.len() >= 3 { functions(mut list, word) }
+    move list
+}
+
+/// A finished word needs no help. Put it first, and let Enter start a new line.
+priv fn settle(mut list: List, word: str) {
+    for i in 0..list.items.len() {
+        if list.items[i].insert == word {
+            if list.items.len() == 1 { list.items.clear() }
+            list.sure = false
+            return
+        }
+    }
+}
+
+/// The dotted path in front of a dot, or nothing when a value is there: `std.text` but not `f(x)`.
+priv fn owner(source: str, code: Vec<u8>, dot: u64) -> str {
+    let from = dot
+    while from > 0 {
+        let b = code[from - 1]
+        if !letter(b) && !digit(b) && b != '.' { break }
+        from -= 1
+    }
+    if from == dot || !letter(code[from]) { return "" }
+    source[from..dot].clone()
+}
+
+/// Whether a new name is being typed, which nothing can guess.
+priv fn naming(source: str, code: Vec<u8>, start: u64) -> bool {
+    let end = start
+    while end > 0 && code[end - 1] == ' ' { end -= 1 }
+    let from = end
+    while from > 0 && letter(code[from - 1]) { from -= 1 }
+    if end == start { return false }
+    let before = source[from..end]
+    if before == "mut" {
+        // `let mut n` names something, `f(mut n)` uses it.
+        let last = from
+        while last > 0 && code[last - 1] == ' ' { last -= 1 }
+        return last >= 3 && source[last - 3..last] == "let"
+    }
+    before == "let" || before == "fn" || before == "struct" || before == "enum" || before == "const"
+        || before == "trait" || before == "service" || before == "for" || before == "type"
+}

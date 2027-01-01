@@ -227,6 +227,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                 chat_panel(s, s.chat.threads[k], true, mut v)
             } else if s.play.drawer != 0 { preview_drawer(s, mut v) }
         }
+        suggestion_list(s, mut v)
         if s.org.menu is .Some(menu) { file_menu(menu, mut v) }
         if s.org.doomed is .Some(file) { delete_warning(file, mut v) }
         if s.panel is .Some(.Sources { id, epoch }) { source_sheet(s, id, epoch, mut v) }

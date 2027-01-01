@@ -1,0 +1,176 @@
+namespace desktop
+
+/// The open suggestion list. It belongs to one caret position in one version of a cell, so any
+/// other edit, click or jump makes it disappear without having to be told.
+priv struct Suggest {
+    cell: u64
+    generation: u64
+    rev: u64
+    caret: u64
+    list: completion.List
+    chosen: Option<u64>
+    /// The width of a letter and of the text, to find the place on screen.
+    advance: f32
+    width: u64
+    /// Where the word starts on screen, once a frame has drawn the caret.
+    spot: Option<Spot> = .None
+}
+
+@derive(Copy, Eq)
+priv struct Spot {
+    x: f32
+    y: f32
+}
+
+priv const SUGGEST_ROWS: u64 = 8
+priv const SUGGEST_WIDTH: f32 = 560.0
+
+/// Look up suggestions for the caret. Only this function knows where they come from. A language
+/// server would be asked here instead, and its answer passed to `offer` when it arrives.
+priv fn suggest(mut s: State, i: u64, k: u64, advance: f32, width: u64) {
+    let caret = s.buffers[k].caret
+    let list = completion.complete(s.book, i, caret)
+    offer(mut s, k, caret, move list, advance, width)
+}
+
+/// Show a list for the text as it was at `caret`.
+priv fn offer(mut s: State, k: u64, caret: u64, move list: completion.List, advance: f32, width: u64) {
+    if list.items.is_empty() { s.suggest = .None; return }
+    let chosen: Option<u64> = if list.sure { .Some(0) } else { .None }
+    // Keep the place while the same word grows, so the list doesn't blink.
+    let spot: Option<Spot> = if s.suggest is .Some(old) && old.cell == s.buffers[k].id && old.list.from == list.from { old.spot } else { .None }
+    s.suggest = .Some(Suggest { cell: s.buffers[k].id, generation: s.generation, rev: s.buffers[k].doc.rev(), caret,
+        list: move list, chosen, advance, width, spot })
+}
+
+priv fn suggesting(s: State) -> bool {
+    let .Some(g) = s.suggest else { return false }
+    let .Some(k) = buffer_index(s.buffers, g.cell) else { return false }
+    let b = s.buffers[k]
+    g.generation == s.generation && s.focused == g.cell && b.doc.rev() == g.rev && b.caret == g.caret && b.anchor == g.caret
+        && s.panel.is_none() && s.org.menu.is_none() && s.org.doomed.is_none()
+}
+
+priv fn move_choice(mut s: State, down: bool) {
+    let .Some(g) = s.suggest.take() else { return }
+    let count = g.list.items.len()
+    g.chosen = .Some(if g.chosen is .Some(at) { (at + if down { 1 } else { count - 1 }) % count } else if down { 0 } else { count - 1 })
+    s.suggest = .Some(move g)
+}
+
+/// Replace the word with a suggestion, as one step for Undo.
+priv fn accept(mut s: State, k: u64, n: u64) {
+    let .Some(g) = s.suggest.take() else { return }
+    if n >= g.list.items.len() { return }
+    s.buffers[k].place(g.list.from, false)
+    s.buffers[k].place(g.caret, true)
+    s.buffers[k].replace(g.list.items[n].insert)
+}
+
+/// Keys that belong to an open list. The answer says whether the key is used up, and whether
+/// it changed the text.
+priv fn suggest_key(mut s: State, k: u64, ev: ui.InputEvent) -> (bool, bool) {
+    let .Key { key, .. } = ev.kind else { return (false, false) }
+    if ev.mods.cmd || ev.mods.shift || !suggesting(s) { return (false, false) }
+    if key is .Up | .Down { move_choice(mut s, key is .Down); return (true, false) }
+    if key is .Escape { s.suggest = .None; return (true, false) }
+    if key is .Tab | .Enter {
+        let chosen: Option<u64> = if s.suggest is .Some(g) { g.chosen } else { .None }
+        // Nothing is chosen when the word may be finished already. Enter then starts a new line.
+        let n = chosen ?? if key is .Tab { 0 } else { return (false, false) }
+        accept(mut s, k, n)
+        return (true, true)
+    }
+    (false, false)
+}
+
+/// A click on a suggestion. The press may already have taken the focus from the cell.
+priv fn pick_suggestion(mut s: State, n: u64) -> bool {
+    let cell = if s.suggest is .Some(g) { g.cell } else { return false }
+    s.focused = cell
+    if !suggesting(s) { return false }
+    let k = buffer_index(s.buffers, cell) ?? { return false }
+    let i = index_of_cell(s, cell) ?? { return false }
+    accept(mut s, k, n)
+    keep_source(mut s, i, k)
+    true
+}
+
+/// Find the word on the last frame. Returns whether the list has to move.
+priv fn place_suggestions(mut s: State, scene: ui.Scene<Msg>) -> bool {
+    if !suggesting(s) { return false }
+    let .Some(g) = s.suggest else { return false }
+    let i = index_of_cell(s, g.cell) ?? { return false }
+    let .Some(row) = scene.rect_of(source_key(s, i).child(caret_key(g.caret))) else { return false }
+    let .Some(port) = scene.rect_of(scroll_key()) else { return false }
+    let source = s.book.cells[i].source
+    let lines = editor.rows(source, g.width)
+    let line = lines[editor.row_index(lines, g.caret)]
+    let from = std.num.max(line.start, g.list.from)
+    let columns = editor.column(source, line.start, from) + pushed(ghosts(s, s.book.cells[i], line, g.width), from)
+    let shown = row.y >= port.y - 1.0 && row.y + ROW <= port.bottom() + 1.0
+    let spot: Option<Spot> = if shown { .Some(Spot { x: row.x + 36.0 + columns.to_f32() * g.advance, y: row.y }) } else { .None }
+    if g.spot == spot { return false }
+    let .Some(open) = s.suggest.take() else { return false }
+    open.spot = spot
+    s.suggest = .Some(move open)
+    true
+}
+
+priv fn kind_mark(kind: completion.Kind) -> (str, ui.Color) {
+    match kind {
+        .Keyword => ("key", ui.Color.srgb(255, 104, 119, 1.0))
+        .Variable => ("var", grey(200))
+        .Function => ("fn", ui.Color.srgb(134, 200, 245, 1.0))
+        .Type => ("type", ui.Color.srgb(240, 186, 128, 1.0))
+        .Constant => ("const", ui.Color.srgb(204, 164, 255, 1.0))
+        .Module => ("in", grey(150))
+    }
+}
+
+/// Draw the list over the page, below the word or above it when there is no room.
+priv fn suggestion_list(s: State, mut v: ui.View<Msg>) {
+    if !suggesting(s) { return }
+    let .Some(g) = s.suggest else { return }
+    let .Some(spot) = g.spot else { return }
+    let count = std.num.min(SUGGEST_ROWS, g.list.items.len())
+    let at = g.chosen ?? 0
+    let first = std.num.min(if at < count { 0 } else { at + 1 - count }, g.list.items.len() - count)
+    let doc = g.list.items[at].doc.clone()
+    let height = count.to_f32() * ROW + 10.0 + if doc.is_empty() { 0.0 } else { 26.0 }
+    let below = spot.y + ROW + 2.0
+    let y = if below + height > v.height() - 8.0 && spot.y - height > 0.0 { spot.y - height - 2.0 } else { below }
+    let x = std.num.max(8.0, std.num.min(spot.x - 60.0, v.width() - SUGGEST_WIDTH - 8.0))
+    // The caret and the focus stay in the cell.
+    let through = v.style(ui.Style { overlay: true, blocks_input: false })
+    let frame = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(grey(24)), border: .Some(grey(70)), border_w: 1.0,
+        radius: 6.0, pad: ui.Insets.all(5.0) })
+    let muted = v.style(text(12.0, ui.FACE_MONO, grey(150)))
+    let note = v.style(text(12.0, ui.FACE_REGULAR, grey(190)))
+    v.col("suggestions", ui.Box { style: through, w: .Fill, h: .Fill }) { mut v =>
+        v.spacer("top", .Fixed(0.0), .Fixed(y))
+        v.row("line", ui.Box { h: .Hug }) { mut v =>
+            v.spacer("left", .Fixed(x), .Fixed(0.0))
+            v.col("panel", ui.Box { style: frame, w: .Fixed(SUGGEST_WIDTH), h: .Hug }) { mut v =>
+                for n in first..first + count {
+                    let item = g.list.items[n]
+                    let (mark, ink) = kind_mark(item.kind)
+                    let on = g.chosen == .Some(n)
+                    let row = v.style(ui.Style { bg: .Some(if on { ui.Color.srgb(92, 34, 45, 1.0) } else { grey(24) }), hover_bg: .Some(grey(45)), radius: 3.0 })
+                    v.row("item-$n", ui.Box { style: row, h: .Fixed(ROW), align: .Center, gap: 10.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                        v.text_box("kind", mark, .Fixed(38.0), .Hug, v.style(text(11.0, ui.FACE_MONO, ink)))
+                        v.text("label", item.label, v.style(text(14.0, ui.FACE_MONO, grey(240))))
+                        v.text_box("detail", item.detail, .Fill, .Hug, muted)
+                    }
+                    v.on_input { move ev =>
+                        match ev.kind {
+                            .Down { button: .Left, .. } => .Send(.Pick(n))
+                            _ => .Pass
+                        }
+                    }
+                }
+                if !doc.is_empty() { v.text_box("doc", doc, .Fill, .Fixed(24.0), note) }
+            }
+        }
+    }
+}
